@@ -4,12 +4,11 @@ override WALL_THICKNESS: f32;
 // How much light gets past a grid crossing? Project the distances to the two
 // ends onto the plane perpendicular to the ray. When the centre ray moves off
 // a wall, the neighbouring open edge sees the rest of the same penumbra.
-fn edgeVisibility(owner: vec2i, alongX: bool, hit: vec3f, direction: vec2f,
-                  travel: f32, spread: f32, vertical: f32) -> f32 {
-  let edges = cellAt(owner).edges;
-  let edge = select(edges.y, edges.x, alongX);
-  let tangent = select(vec2i(1,0), vec2i(0,1), alongX);
-  let local = select(hit.x, hit.z, alongX) - f32(select(owner.x, owner.y, alongX)) * CELL;
+// `edge` is what stands on the stretch of grid line the ray crosses, `local` how far along
+// that stretch it crosses, `continuation` whether a wall carries on past each end, and
+// `pillars` half the width of what stands on each end otherwise.
+fn edgeCover(edge: f32, continuation: vec2<bool>, pillars: vec2f, local: f32, alongX: bool,
+             hit: vec3f, direction: vec2f, travel: f32, spread: f32, vertical: f32) -> f32 {
   let cosine = abs(select(direction.y, direction.x, alongX));
   let sine = select(direction.x, direction.y, alongX);
   let ends = vec2f(local, CELL - local);
@@ -18,9 +17,6 @@ fn edgeVisibility(owner: vec2i, alongX: bool, hit: vec3f, direction: vec2f,
   let cap = WALL_THICKNESS * 0.5 * diagonal;
   let radius = max(0.002, travel * spread);
 
-  let prev = cellAt(owner - tangent).edges;
-  let next = cellAt(owner + tangent).edges;
-  let continuation = select(vec2f(prev.y, next.y), vec2f(prev.x, next.x), alongX) > vec2f(0.0);
   // Use the distance to each silhouette corner, not the point where the
   // centre ray crosses the grid. These differ most at grazing angles.
   let side = vec2f(1.0, -1.0);
@@ -41,7 +37,7 @@ fn edgeVisibility(owner: vec2i, alongX: bool, hit: vec3f, direction: vec2f,
   }
   // A narrow column can be smaller than the cone. Its two sides then
   // contribute to the same pixel, letting light wrap around both sides.
-  let halfWidth = select(vec2f(prev.z, edges.z), vec2f(WALL_THICKNESS * 0.5), continuation);
+  let halfWidth = select(pillars, vec2f(WALL_THICKNESS * 0.5), continuation);
   let extent = halfWidth * diagonal;
   let nearDepth = depth + halfWidth * skew;
   let nearWidth = max(vec2f(0.002), nearDepth * spread);
@@ -54,6 +50,18 @@ fn edgeVisibility(owner: vec2i, alongX: bool, hit: vec3f, direction: vec2f,
   let behind = ends - side * sine * travel > halfWidth;
   let mask = select(blocked, vec2f(0.0), behind & (side * sine > vec2f(0.0)));
   return clamp(1.0 - mask.x - mask.y, 0.0, 1.0);
+}
+
+fn edgeVisibility(owner: vec2i, alongX: bool, hit: vec3f, direction: vec2f,
+                  travel: f32, spread: f32, vertical: f32) -> f32 {
+  let edges = cellAt(owner).edges;
+  let tangent = select(vec2i(1,0), vec2i(0,1), alongX);
+  let local = select(hit.x, hit.z, alongX) - f32(select(owner.x, owner.y, alongX)) * CELL;
+  let prev = cellAt(owner - tangent).edges;
+  let next = cellAt(owner + tangent).edges;
+  let continuation = select(vec2f(prev.y, next.y), vec2f(prev.x, next.x), alongX) > vec2f(0.0);
+  return edgeCover(select(edges.y, edges.x, alongX), continuation, vec2f(prev.z, edges.z), local,
+    alongX, hit, direction, travel, spread, vertical);
 }
 
 fn transmission(p: vec3f, q: vec3f, sunlight: bool) -> f32 {
@@ -128,4 +136,53 @@ fn transmission(p: vec3f, q: vec3f, sunlight: bool) -> f32 {
     t += select(vec2f(0.0), stepT, jump != vec2i(0));
   }
   return min(visibility, 1.0 - roofShadow);
+}
+
+override PILLAR_HALF_SIZE: f32;
+override HALL_COLUMN: f32;
+
+// Where each cell's list of panels starts and how many it holds, then the lists.
+// See light-lists.ts for how they are made and packed.
+@group(0) @binding(11) var<storage, read> lightLists: array<u32>;
+
+fn pillarWidth(code: u32) -> f32 {
+  return select(select(PILLAR_HALF_SIZE, HALL_COLUMN, code == 2u), 0.0, code == 0u);
+}
+
+// What `transmission` finds for a panel at q, from the edges listed for the cell that p is
+// in. The edges were picked out when the chunk loaded, so nothing is walked here: each one
+// is either crossed by the ray, and tested as the walk would test it, or passed over.
+fn listedLight(p: vec3f, q: vec3f, home: vec2i, first: u32, end: u32) -> f32 {
+  let delta = q.xz - p.xz;
+  let distance = max(length(delta), 1e-6);
+  let direction = delta / distance;
+  var visibility = 1.0;
+  for (var i = first; i < end; i++) {
+    let word = lightLists[i];
+    let alongX = (word & 1u) == 1u;
+    let line = select(home.y, home.x, alongX) + i32((word >> 1u) & 15u) - 8;
+    let owner = select(home.x, home.y, alongX) + i32((word >> 5u) & 15u) - 8;
+    let at = (f32(line) * CELL - select(p.z, p.x, alongX)) / select(delta.y, delta.x, alongX);
+    let hit = mix(p, q, at);
+    let along = select(hit.x, hit.z, alongX);
+    if (i32(floor(along / CELL)) != owner) { continue; }
+    let radius = max(0.002, at * PANEL_HALF_SIZE);
+    let run = abs(select(delta.y, delta.x, alongX));
+    let vertical = max(0.002, radius * (q.y - p.y) / max(run, 0.001));
+    if ((word & 0x20000u) != 0u) {
+      // A recessed panel can only reach a lower ceiling through its opening.
+      let forward = select(delta.y, delta.x, alongX) > 0.0;
+      let across = select(line, line - 1, forward);
+      let roof = cellAt(select(vec2i(owner, across), vec2i(across, owner), alongX)).ambient.w;
+      visibility = min(visibility, smoothstep(-vertical, vertical, roof - hit.y));
+      if (visibility <= 0.0) { return 0.0; }
+    }
+    let continuation = vec2<bool>((word & 0x800u) != 0u, (word & 0x1000u) != 0u);
+    let pillars = vec2f(pillarWidth((word >> 13u) & 3u), pillarWidth((word >> 15u) & 3u));
+    let visible = edgeCover(f32((word >> 9u) & 3u), continuation, pillars, along - f32(owner) * CELL,
+      alongX, hit, direction, at * distance, PANEL_HALF_SIZE / distance, vertical);
+    visibility = min(visibility, visible);
+    if (visibility <= 0.0) { return 0.0; }
+  }
+  return visibility;
 }

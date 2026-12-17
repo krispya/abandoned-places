@@ -42,10 +42,11 @@ await test('a laptop keeps its 1440p buffer and a phone stops at twice its CSS s
   assert.deepEqual(getRenderSize(1, 1, 2), [1, 1]);
 });
 
-await test('every tier asks the shaders for tap counts they can spread over the disk', () => {
+await test('every tier asks the shaders for tap counts their spiral can supply', () => {
   for (const tier of [FULL, MOBILE]) {
-    assert.ok([6, 8, 12].includes(tier.blockerTaps));
-    assert.equal(16 % tier.filterTaps, 0);
+    // Four of the blocker taps stay close in. The spiral has 32 for the rest, and for the filter.
+    assert.ok(tier.blockerTaps >= 5 && tier.blockerTaps <= 36);
+    assert.ok(tier.filterTaps >= 1 && tier.filterTaps <= 32);
     assert.ok(tier.contactTaps >= 1 && tier.contactTaps <= 9);
   }
 });

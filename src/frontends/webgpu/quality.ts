@@ -36,9 +36,9 @@ export type Quality = {
   step: number;
   /** Shutter fraction at 60 Hz. Zero leaves out motion blur and the two passes that prepare it. */
   motionBlur: number;
-  /** Depth lookups that find what stands between a surface and a light: 6, 8 or 12. */
+  /** Depth lookups that find what stands between a surface and a light, 5 to 36. */
   blockerTaps: number;
-  /** Pairs of comparisons in each soft shadow, a divisor of 16. */
+  /** Comparisons in each soft shadow, up to 32. Fewer show as grain where a shadow is wide. */
   filterTaps: number;
   /** Depth pairs read around each pixel for contact shading, up to 9. */
   contactTaps: number;
@@ -64,7 +64,7 @@ export const FULL: Quality = {
   steps: [],
   step: 0,
   blockerTaps: 12,
-  filterTaps: 16,
+  filterTaps: 24,
   contactTaps: 9,
   fogSlices: 48,
   sharpTextures: true,
@@ -95,7 +95,7 @@ export const MOBILE: Quality = {
   ],
   step: 3,
   blockerTaps: 8,
-  filterTaps: 8,
+  filterTaps: 16,
   contactTaps: 6,
   fogSlices: 32,
   sharpTextures: false,

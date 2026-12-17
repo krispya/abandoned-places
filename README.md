@@ -16,6 +16,12 @@ Audio starts on the first click or tap. On iPhones with audio session support, t
 
 The two files in `public/assets/audio` each contain six walking takes and four heavier takes in 300 ms slots. They were trimmed, filtered and levelled from [mlsulli's carpet footsteps](https://freesound.org/people/mlsulli/sounds/234855/) and SpliceSound's sneakers on tile at a [slow pace](https://freesound.org/people/SpliceSound/sounds/170506/) and a [run](https://freesound.org/people/SpliceSound/sounds/170505/). All three recordings are [CC0](https://creativecommons.org/publicdomain/zero/1.0/).
 
+## Lighting
+
+Every ceiling panel is an area light. When a stretch of floor loads, the game lists for each cell the panels that can reach it. With each panel it lists the walls, doorways and pillars that light could meet on its way to the cell. A pixel reads the list for the cell it is in, so it tests only those. A panel that no part of the cell can see is left off. Both tiers read the same lists, and a change to the floor rebuilds only the cells near it. `src/frontends/webgpu/light-lists.ts` writes the lists and `listedLight` in `shaders/shadows.wgsl` reads them, so the two have to pack a word the same way.
+
+Furniture casts soft shadows from a depth atlas with one view for each panel near the camera. A second map, sixteen times coarser, holds the least depth near each place in the atlas. A surface with nothing between it and its panel finds that out in one lookup. Each pixel turns its shadow samples by its own angle, which trades the banding of a fixed pattern for fine grain.
+
 ## Quality tiers
 
 A computer draws the full picture: every pixel up to 1440p, multisampled. A phone or tablet starts on the mobile tier, sized on an iPhone. It draws the scene at a fraction of the screen without multisampling, and the temporal path of [@pmndrs/upscaler](https://github.com/pmndrs/upscaler) brings it up to size and smooths its edges, with cheaper shadows and half-size textures. Four samples a pixel, with the floating-point targets the scene draws to, made the scene pass ten times slower on an iPhone's GPU.

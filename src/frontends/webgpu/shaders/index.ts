@@ -21,3 +21,4 @@ export const scene = [
   volume,
 ].join('\n');
 export { default as post } from './post.wgsl?raw';
+export { default as cover } from './cover.wgsl?raw';

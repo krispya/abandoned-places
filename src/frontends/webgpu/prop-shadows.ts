@@ -140,9 +140,75 @@ export function createShadowPlan() {
   };
 }
 
+/**
+ * Where nothing stands between a surface and its light, the shader can skip the search
+ * for blockers. The cover map tells it: the atlas reduced sixteen times each way to its
+ * least depth, then spread over the neighbouring blocks. A search under a panel reaches
+ * at most 0.042 of a tile, or 22 texels, and two blocks are 32.
+ */
+function createCover(device: GPUDevice, code: string, atlas: GPUTextureView, textures: GPUTexture[]) {
+  const module = device.createShaderModule({ code });
+  const target = (size: number) => {
+    const texture = device.createTexture({
+      size: [size, size],
+      format: 'depth16unorm',
+      usage: GPUTextureUsage.RENDER_ATTACHMENT | GPUTextureUsage.TEXTURE_BINDING,
+    });
+    textures.push(texture);
+    return texture.createView();
+  };
+  const pipeline = (entryPoint: string) =>
+    device.createRenderPipeline({
+      layout: 'auto',
+      vertex: { module, entryPoint: 'vs' },
+      fragment: { module, entryPoint, targets: [] },
+      depthStencil: { format: 'depth16unorm', depthWriteEnabled: true, depthCompare: 'always' },
+    });
+  const shrink = pipeline('fsShrink');
+  const spread = pipeline('fsSpread');
+  const quarter = target(SIZE / 4);
+  const blocks = target(SIZE / 16);
+  const view = target(SIZE / 16);
+  const steps = (
+    [
+      [shrink, atlas, quarter],
+      [shrink, quarter, blocks],
+      [spread, blocks, view],
+    ] as const
+  ).map(([pipeline, source, target]) => ({
+    pipeline,
+    target,
+    group: device.createBindGroup({
+      layout: pipeline.getBindGroupLayout(0),
+      entries: [{ binding: 0, resource: source }],
+    }),
+  }));
+  return {
+    view,
+    draw(encoder: GPUCommandEncoder) {
+      for (const { pipeline, target, group } of steps) {
+        const pass = encoder.beginRenderPass({
+          colorAttachments: [],
+          depthStencilAttachment: {
+            view: target,
+            depthLoadOp: 'clear',
+            depthStoreOp: 'store',
+            depthClearValue: 1,
+          },
+        });
+        pass.setPipeline(pipeline);
+        pass.setBindGroup(0, group);
+        pass.draw(3);
+        pass.end();
+      }
+    },
+  };
+}
+
 export function createPropShadows(
   device: GPUDevice,
   module: GPUShaderModule,
+  coverShader: string,
   materialLayout: GPUBindGroupLayout,
   frame: GPUBuffer
 ) {
@@ -152,6 +218,8 @@ export function createPropShadows(
     usage: GPUTextureUsage.RENDER_ATTACHMENT | GPUTextureUsage.TEXTURE_BINDING,
   });
   const atlas = texture.createView();
+  const textures = [texture];
+  const cover = createCover(device, coverShader, atlas, textures);
   const layout = device.createBindGroupLayout({
     entries: [{ binding: 0, visibility: GPUShaderStage.VERTEX, buffer: { type: 'uniform' } }],
   });
@@ -189,8 +257,9 @@ export function createPropShadows(
 
   return {
     atlas,
+    cover: cover.view,
     destroy() {
-      texture.destroy();
+      for (const each of textures) each.destroy();
       buffer?.destroy();
     },
     sampler: device.createSampler({
@@ -248,6 +317,7 @@ export function createPropShadows(
         }
       }
       pass.end();
+      cover.draw(encoder);
       return sources;
     },
   };

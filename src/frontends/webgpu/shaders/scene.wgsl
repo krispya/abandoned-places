@@ -250,6 +250,8 @@ fn endlessOffice(p: vec3f) -> vec3f {
 
 @fragment
 fn fs(in: VertexOut, @builtin(front_facing) front: bool) -> SceneOutput {
+  // Jitter changes the turn each frame, for the upscaler to average. Without it the grain is still.
+  turnTaps(in.clip.xy + frame.jitter.xy * 97.0);
 
   // Different rolls jump in UV space. Use the original UV gradients for filtering.
   // A frame drawn below the display size keeps the detail of the size it is shown at.
@@ -379,10 +381,23 @@ fn fs(in: VertexOut, @builtin(front_facing) front: bool) -> SceneOutput {
   }
   let nearest = vec2i(round((p.xz / CELL - 0.5) * 0.5)) * 2;
   let centre = vec2i(floor((frame.cameraPos.xz / CELL - 0.5) * 0.5 + 0.5));
-  // The shadow view weighs what a hidden panel would have given, so it visits them all.
+  // The shadow view weighs what a hidden panel would have given. The lists keep those
+  // panels while it is on.
   let shadowView = frame.params.y > 1.5 && frame.params.y < 2.5;
-  for (var i = 0; i < 9; i++) {
-    let index = nearest + (vec2i(i % 3, i / 3) - 1) * 2;
+  // The panels that can reach this cell, and for each the walls that can stand in its way,
+  // were listed when the chunk loaded.
+  let home = vec2i(floor(p.xz / CELL));
+  let slot = home & vec2i(GRID_SIZE - 1);
+  let listed = lightLists[slot.y * GRID_SIZE + slot.x];
+  var cursor = listed >> 5u;
+  for (var i = 0u; i < (listed & 31u); i++) {
+    let head = lightLists[cursor];
+    let walls = cursor + 1u;
+    cursor = walls + ((head >> 8u) & 31u);
+    let index = home + vec2i(i32(head & 15u), i32((head >> 4u) & 15u)) - 8;
+    // A pixel takes the three sockets nearest it each way. The far half of a cell
+    // between two of them has a fourth on its list.
+    if (any(abs(index - nearest) > vec2i(2))) { continue; }
     let cell = cellAt(index);
     if (cell.panel.w < 0.5) { continue; }
     let xz = (vec2f(index) + 0.5) * CELL;
@@ -390,9 +405,8 @@ fn fs(in: VertexOut, @builtin(front_facing) front: bool) -> SceneOutput {
     let d = length(p - q);
     let reach = max(7.2, q.y+3.2);
     if (q.y <= p.y || d >= reach) { continue; }
-    // A panel behind a wall adds nothing. Find that out first: it costs less than
-    // integrating over the panel.
-    var strength = transmission(p,q,false);
+    // A panel behind a wall adds nothing. Find that out before integrating over the panel.
+    var strength = listedLight(p, q, home, walls, cursor);
     if (strength <= 0.0 && !shadowView) { continue; }
     let light = RectLight(vec4f(q,1), vec4f(PANEL_HALF_SIZE,0,0,0), vec4f(0,0,PANEL_HALF_SIZE,0),
       vec4f(0,-1,0,0),cell.panel);

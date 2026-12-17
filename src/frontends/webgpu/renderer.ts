@@ -33,6 +33,7 @@ import { CHUNK_OVERHANG, buildChunkMesh, type Batch } from './geometry.ts';
 import { loadGltf } from './gltf.ts';
 import { createGpu, drawFullscreen, VERTEX_LAYOUT, type Gpu } from './gpu.ts';
 import { createLighting, FOG_RANGE } from './lighting.ts';
+import { createLightLists } from './light-lists.ts';
 import {
   createMaterialFactory,
   createMaterialLayout,
@@ -123,6 +124,8 @@ type Targets = {
 
 type ChunkMesh = {
   circuit?: Float32Array;
+  /** Its place in the grid of chunks. */
+  chunk: readonly [number, number];
   vertexBuffer: GPUBuffer;
   indexBuffer: GPUBuffer;
   batches: Batch[];
@@ -149,6 +152,8 @@ export type RendererContext = {
   contacts?: ReturnType<typeof createContacts>;
   propShadows: ReturnType<typeof createPropShadows>;
   lighting: ReturnType<typeof createLighting>;
+  /** The panels that light each cell and the walls in their way, worked out as chunks load. */
+  lightLists: ReturnType<typeof createLightLists>;
   settings: {
     /** Blend from the distant light grid to the 3D probe solution. */
     gi: number;
@@ -167,6 +172,8 @@ export type RendererContext = {
   chunks: Map<ChunkPlan, ChunkMesh>;
   visibility: Visibility;
   frameBindGroup: GPUBindGroup;
+  /** Binds the frame's buffers again, after one of them has been replaced. */
+  bindFrame: () => GPUBindGroup;
   pipelines: {
     static: GPURenderPipeline;
     dynamic: GPURenderPipeline;
@@ -244,6 +251,8 @@ export async function createRenderer(
       { binding: 5, visibility: GPUShaderStage.FRAGMENT, texture: { viewDimension: '3d' } },
       { binding: 6, visibility: GPUShaderStage.FRAGMENT, texture: { viewDimension: '3d' } },
       { binding: 7, visibility: GPUShaderStage.FRAGMENT, sampler: {} },
+      { binding: 11, visibility: GPUShaderStage.FRAGMENT, buffer: { type: 'read-only-storage' } },
+      { binding: 12, visibility: GPUShaderStage.FRAGMENT, texture: { sampleType: 'depth' } },
     ],
   });
   const materialLayout = createMaterialLayout(device);
@@ -269,6 +278,8 @@ export async function createRenderer(
           WING_SPAN: SPAN,
           WALL_HEIGHT,
           WALL_THICKNESS,
+          PILLAR_HALF_SIZE,
+          HALL_COLUMN,
           BLOCKER_TAPS: quality.blockerTaps,
           FILTER_TAPS: quality.filterTaps,
         },
@@ -307,7 +318,7 @@ export async function createRenderer(
   device.queue.writeBuffer(instances, 0, motion.instances, 0, INSTANCE_FLOATS);
 
   const frame = uniform(FRAME_FLOATS * 4);
-  const propShadows = createPropShadows(device, sceneModule, materialLayout, frame);
+  const propShadows = createPropShadows(device, sceneModule, shaders.cover, materialLayout, frame);
   const cells = device.createBuffer({
     size: GRID_SIZE * GRID_SIZE * CELL_FLOATS * 4,
     usage: GPUBufferUsage.STORAGE | GPUBufferUsage.COPY_DST,
@@ -321,19 +332,23 @@ export async function createRenderer(
     GRID_SIZE,
     quality.fogSlices
   );
-  const frameBindGroup = device.createBindGroup({
-    layout: frameLayout,
-    entries: [
-      { binding: 0, resource: { buffer: frame } },
-      { binding: 1, resource: { buffer: cells } },
-      { binding: 2, resource: { buffer: instances } },
-      { binding: 3, resource: propShadows.atlas },
-      { binding: 4, resource: propShadows.sampler },
-      { binding: 5, resource: lighting.irradiance },
-      { binding: 6, resource: lighting.direction },
-      { binding: 7, resource: lighting.sampler },
-    ],
-  });
+  const lightLists = createLightLists(device, GRID_SIZE);
+  const bindFrame = () =>
+    device.createBindGroup({
+      layout: frameLayout,
+      entries: [
+        { binding: 0, resource: { buffer: frame } },
+        { binding: 1, resource: { buffer: cells } },
+        { binding: 2, resource: { buffer: instances } },
+        { binding: 3, resource: propShadows.atlas },
+        { binding: 4, resource: propShadows.sampler },
+        { binding: 5, resource: lighting.irradiance },
+        { binding: 6, resource: lighting.direction },
+        { binding: 7, resource: lighting.sampler },
+        { binding: 11, resource: { buffer: lightLists.buffer } },
+        { binding: 12, resource: propShadows.cover },
+      ],
+    });
   return {
     gpu,
     quality,
@@ -341,6 +356,7 @@ export async function createRenderer(
     upscaler,
     step: quality.step,
     lighting,
+    lightLists,
     propShadows,
     textures,
     createMaterial: createMaterialFactory(device, materialLayout, textures, quality.anisotropy),
@@ -359,7 +375,8 @@ export async function createRenderer(
     },
     chunks: new Map(),
     visibility: createVisibility(),
-    frameBindGroup,
+    frameBindGroup: bindFrame(),
+    bindFrame,
     pipelines: {
       static: scenePipeline(true),
       dynamic: scenePipeline(false),
@@ -517,6 +534,16 @@ function writeLights(
       packed[at + 26] = albedo(materialId(cell.ceiling));
       row[at + 27] = cell.wear;
       row[at + 3] = cell.height;
+      const pillar = cell.pillar ? (cell.height === HALL_HEIGHT ? HALL_COLUMN : PILLAR_HALF_SIZE) : 0;
+      renderer.lightLists.set(
+        x * CHUNK_CELLS + i,
+        z * CHUNK_CELLS + j,
+        cell.east,
+        cell.north,
+        pillar,
+        cell.height,
+        cell.light
+      );
       const color = lightColor(cell.hue);
       const energy = PANEL_RADIANCE * cell.intensity;
       row.set(
@@ -527,7 +554,7 @@ function writeLights(
           cell.light,
           cell.east,
           cell.north,
-          cell.pillar ? (cell.height === HALL_HEIGHT ? HALL_COLUMN : PILLAR_HALF_SIZE) : 0,
+          pillar,
           1 - Math.exp(-0.4 * plan.ambient[index * 4 + 3]!),
         ],
         at + 4
@@ -554,6 +581,7 @@ function loadChunk(renderer: RendererContext, plan: ChunkPlan, x: number, z: num
     indexBuffer: upload(mesh.indices, GPUBufferUsage.INDEX),
     batches: mesh.batches,
     walls: mesh.walls,
+    chunk: [x, z],
     x: (x + 0.5) * CHUNK_SIZE,
     z: (z + 0.5) * CHUNK_SIZE,
   };
@@ -572,6 +600,7 @@ function syncChunks(renderer: RendererContext, world: World, activeCircuit: numb
       writeLights(renderer, plan, chunk.x, chunk.z, circuit);
       if (!mesh) {
         mesh = loadChunk(renderer, plan, chunk.x, chunk.z);
+        renderer.lightLists.load(chunk.x, chunk.z);
         renderer.chunks.set(plan, mesh);
         built.push(mesh);
       }
@@ -581,11 +610,16 @@ function syncChunks(renderer: RendererContext, world: World, activeCircuit: numb
   let rebuilt = false;
   for (const [plan, mesh] of renderer.chunks) {
     if (loaded.has(plan)) continue;
-    rebuilt ||= built.some((next) => next.x === mesh.x && next.z === mesh.z);
+    const replaced = built.some((next) => next.x === mesh.x && next.z === mesh.z);
+    rebuilt ||= replaced;
+    if (!replaced) renderer.lightLists.unload(...mesh.chunk);
     mesh.vertexBuffer.destroy();
     mesh.indexBuffer.destroy();
     renderer.chunks.delete(plan);
   }
+  // The shadow view weighs what a hidden panel would have given, so it lists them all.
+  renderer.lightLists.keepHidden(renderer.settings.debug === 2);
+  if (renderer.lightLists.flush()) renderer.frameBindGroup = renderer.bindFrame();
   return rebuilt;
 }
 

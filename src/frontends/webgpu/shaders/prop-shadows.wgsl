@@ -7,6 +7,8 @@ struct ShadowView {
 
 @group(0) @binding(3) var propDepth: texture_depth_2d;
 @group(0) @binding(4) var shadowSampler: sampler_comparison;
+// The least depth anywhere near each place in the atlas, sixteen times coarser. See cover.wgsl.
+@group(0) @binding(12) var propCover: texture_depth_2d;
 
 // 64 texels per metre. The snapped origin always moves by whole texels.
 const SUN_SPAN = 24.0;
@@ -50,21 +52,40 @@ fn fsCaster(in: Caster) -> @builtin(frag_depth) f32 {
   return in.depth;
 }
 
-// How many of the taps below a tier can afford. Fewer are spread over the same disk.
+// How many lookups a tier can afford: depths read in search of what stands between a
+// surface and its light, and comparisons in the soft shadow of what was found.
 override BLOCKER_TAPS: i32 = 12;
-override FILTER_TAPS: i32 = 16;
+override FILTER_TAPS: i32 = 24;
 
 // A panel's shadows are drawn as if it were this fraction of its width. A whole panel
 // spreads the shadow of a chair leg until nothing of it is left to see.
 const PENUMBRA = 0.6;
 
-// Fixed taps in light space keep the filter steady through head motion.
-const DISK = array<vec2f,16>(
-  vec2f(0.00,0.00), vec2f(-0.23,0.21), vec2f(0.04,-0.39), vec2f(0.28,0.37),
-  vec2f(-0.52,-0.09), vec2f(0.49,-0.31), vec2f(-0.16,0.61), vec2f(-0.32,-0.61),
-  vec2f(0.69,0.25), vec2f(-0.72,0.30), vec2f(0.34,-0.73), vec2f(0.26,0.80),
-  vec2f(-0.75,-0.45), vec2f(0.90,-0.20), vec2f(-0.55,0.78), vec2f(-0.13,-0.98)
+// A spiral that turns by the golden angle and reaches sqrt(i + 0.5) on its i-th tap. Its
+// first n taps cover a disk of radius sqrt(n) evenly, whatever n is, up to the 32 here.
+const SPIRAL = array<vec2f,32>(
+  vec2f(0.707,0.000), vec2f(-0.903,0.827), vec2f(0.138,-1.575), vec2f(1.138,1.485),
+  vec2f(-2.089,-0.369), vec2f(1.979,-1.259), vec2f(-0.662,2.462), vec2f(-1.262,-2.430),
+  vec2f(2.739,1.000), vec2f(-2.849,1.176), vec2f(1.373,-2.935), vec2f(1.015,3.236),
+  vec2f(-3.059,-1.773), vec2f(3.589,-0.789), vec2f(-2.190,3.115), vec2f(-0.506,-3.904),
+  vec2f(3.106,2.618), vec2f(-4.180,0.173), vec2f(3.049,-3.034), vec2f(-0.204,4.411),
+  vec2f(-2.901,-3.476), vec2f(4.595,0.618), vec2f(-3.894,2.709), vec2f(1.064,-4.729),
+  vec2f(2.461,4.295), vec2f(-4.811,-1.535), vec2f(4.673,-2.159), vec2f(-2.025,4.837),
+  vec2f(-1.807,-5.023), vec2f(4.808,2.527), vec2f(-5.340,1.408), vec2f(3.035,-4.721)
 );
+
+// Each pixel turns the spiral its own way. Fixed taps print faint copies of a caster's
+// outline across its soft shadow; turned taps trade them for grain finer than the film's.
+var<private> tapTurn: vec2f = vec2f(1.0,0.0);
+
+fn turnTaps(pixel: vec2f) {
+  let angle = 6.2831853 * fract(52.9829189 * fract(dot(pixel, vec2f(0.06711056,0.00583715))));
+  tapTurn = vec2f(cos(angle), sin(angle));
+}
+
+fn turned(v: vec2f) -> vec2f {
+  return vec2f(v.x*tapTurn.x - v.y*tapTurn.y, v.x*tapTurn.y + v.y*tapTurn.x);
+}
 
 fn propVisibility(p: vec3f, light: ShadowView) -> f32 {
   let tile = light.tile;
@@ -86,16 +107,22 @@ fn propVisibility(p: vec3f, light: ShadowView) -> f32 {
   }
   let search = max(tile.w, min(0.035, slope * min(1.1,q.z*0.45)));
   let centre = tile.xy + uv * tile.z;
-  let size = vec2f(textureDimensions(propDepth));
   let depth = q.z - 0.018;
+  // Most surfaces have nothing between them and the light. One lookup says so. The sun's
+  // search is wider than the cover map allows for.
+  if (light.source.w >= 1.0) {
+    let cover = textureLoad(propCover, vec2i(centre * vec2f(textureDimensions(propCover))), 0);
+    if (depth <= cover * DEPTH_SPAN) { return 1.0; }
+  }
+  let size = vec2f(textureDimensions(propDepth));
   var total = 0.0;
   var count = 0.0;
-  let farStride = 8 / (BLOCKER_TAPS - 4);
   for (var i=0; i<BLOCKER_TAPS; i++) {
     // Include the immediate neighbourhood so thin casters survive in a
     // large search disk. The remaining taps find more distant silhouettes.
-    let scale = select(search*1.2, 2.5*tile.w, i<4);
-    let offset = DISK[select(4 + (i-4)*farStride, i, i<4)] * (scale * tile.z);
+    let near = i < 4;
+    let reach = select(search*1.2*inverseSqrt(f32(BLOCKER_TAPS-4)), 2.5*tile.w*0.5, near);
+    let offset = select(turned(SPIRAL[max(i-4,0)]), SPIRAL[i], near) * (reach * tile.z);
     let sampleDepth = textureLoad(propDepth,vec2i((centre+offset)*size),0) * DEPTH_SPAN;
     if (sampleDepth < depth) {
       total += sampleDepth;
@@ -109,11 +136,9 @@ fn propVisibility(p: vec3f, light: ShadowView) -> f32 {
   let widening = select(1.0, q.z / max(blocker,0.1), panel);
   let width = clamp(slope * (q.z-blocker) * widening, tile.w, 0.055);
   var lit = 0.0;
-  let stride = 16 / FILTER_TAPS;
+  let step = width * tile.z * inverseSqrt(f32(FILTER_TAPS));
   for (var i=0; i<FILTER_TAPS; i++) {
-    let offset = DISK[i*stride] * (width * tile.z);
-    lit += textureSampleCompareLevel(propDepth,shadowSampler,centre+offset,depth/DEPTH_SPAN);
-    lit += textureSampleCompareLevel(propDepth,shadowSampler,centre-offset,depth/DEPTH_SPAN);
+    lit += textureSampleCompareLevel(propDepth,shadowSampler,centre+turned(SPIRAL[i])*step,depth/DEPTH_SPAN);
   }
-  return mix(1.0, lit/f32(2*FILTER_TAPS), smoothstep(0.06,0.14,border));
+  return mix(1.0, lit/f32(FILTER_TAPS), smoothstep(0.06,0.14,border));
 }

@@ -9,6 +9,12 @@ const PANEL_BEAM = 2.5;
 const WINDOW_BEAM = 2.6;
 const SUN_BEAM = 2.0;
 
+// Fixed taps in light space, spread over a disk.
+const AIR_TAPS = array<vec2f,8>(
+  vec2f(0.00,0.00), vec2f(0.04,-0.39), vec2f(-0.52,-0.09), vec2f(-0.16,0.61),
+  vec2f(0.69,0.25), vec2f(0.34,-0.73), vec2f(-0.75,-0.45), vec2f(-0.55,0.78)
+);
+
 // A sample of air stands for a volume far larger than a shadow map texel. Average the
 // map over 'reach' metres around it, or a leaf's shadow turns into blocks in the beam.
 fn airShadow(p: vec3f, light: ShadowView, reach: f32) -> f32 {
@@ -27,7 +33,7 @@ fn airShadow(p: vec3f, light: ShadowView, reach: f32) -> f32 {
   let size = vec2f(textureDimensions(propDepth));
   var lit = 0.0;
   for (var i = 0; i < 8; i++) {
-    let at = clamp(uv + DISK[2*i] * radius, vec2f(0.02), vec2f(0.98));
+    let at = clamp(uv + AIR_TAPS[i] * radius, vec2f(0.02), vec2f(0.98));
     let blocker = textureLoad(propDepth,vec2i((light.tile.xy + at*light.tile.z) * size),0) * DEPTH_SPAN;
     lit += 1.0-smoothstep(0.02,0.12,q.z-blocker);
   }
