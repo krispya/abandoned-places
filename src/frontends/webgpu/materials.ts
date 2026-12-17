@@ -2,6 +2,7 @@ import type { MaterialDescription } from '../../level/catalog.ts';
 import type { LoadedTexture, TextureLoader } from './textures.ts';
 
 export type Material = {
+  /** Replaced when one of its textures arrives at full size, so read it at each draw. */
   bindGroup: GPUBindGroup;
   /** Mean surface colour in linear space, what the surface bounces back in the bake. */
   average: [number, number, number];
@@ -53,8 +54,10 @@ export function createMaterialFactory(
       pending.push(arm, arm);
     } else {
       pending.push(
-        description.roughness ? textures.load(description.roughness, false) : Promise.resolve(white),
-        description.ao ? textures.load(description.ao, false) : Promise.resolve(white)
+        description.roughness
+          ? textures.load(description.roughness, false, 1)
+          : Promise.resolve(white),
+        description.ao ? textures.load(description.ao, false, 1) : Promise.resolve(white)
       );
     }
     const [color, normal, rough, ao] = (await Promise.all(pending)) as [
@@ -91,22 +94,23 @@ export function createMaterialFactory(
     });
     device.queue.writeBuffer(buffer, 0, data);
 
-    const bindGroup = device.createBindGroup({
-      layout,
-      entries: [
-        { binding: 0, resource: { buffer } },
-        { binding: 1, resource: sampler },
-        { binding: 2, resource: color.view },
-        { binding: 3, resource: normal.view },
-        { binding: 4, resource: rough.view },
-        { binding: 5, resource: ao.view },
-      ],
-    });
-
-    return {
-      bindGroup,
+    const sources = [color, normal, rough, ao];
+    const bind = () =>
+      device.createBindGroup({
+        layout,
+        entries: [
+          { binding: 0, resource: { buffer } },
+          { binding: 1, resource: sampler },
+          ...sources.map((source, i) => ({ binding: 2 + i, resource: source.view })),
+        ],
+      });
+    const material: Material = {
+      bindGroup: bind(),
       average: [color.average[0] * tint[0], color.average[1] * tint[1], color.average[2] * tint[2]],
       tile: description.tile ?? 1,
     };
+    const rebind = () => (material.bindGroup = bind());
+    for (const source of sources) source.users.add(rebind);
+    return material;
   };
 }

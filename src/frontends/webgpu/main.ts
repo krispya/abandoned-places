@@ -5,6 +5,7 @@ import { createWorld } from '../../world.ts';
 import { createAudioRig } from '../audio/rig.ts';
 import { Audio } from '../audio/traits.ts';
 import { attachControls } from '../controls.ts';
+import { showLoading } from '../loading.ts';
 import '../styles.css';
 import { createGovernor } from './governor.ts';
 import { keepPlaying } from './hot.ts';
@@ -19,8 +20,18 @@ const app = document.getElementById('app')!;
 async function start() {
   const canvas = document.createElement('canvas');
   app.replaceChildren(canvas);
-  const [renderer, physics] = await Promise.all([createRenderer(canvas), createPhysics(wasm)]);
-  await loadCatalog(renderer, materialList, modelList);
+  // The renderer, the physics, every image a material names, and each model with about three more.
+  const images = materialList.flatMap((m) => [m.color, m.normal, m.roughness, m.ao, m.arm]);
+  const loading = showLoading(app, 2 + new Set(images.filter(Boolean)).size + 4 * modelList.length);
+  const { track } = loading;
+  const [renderer, physics] = await Promise.all([
+    track(createRenderer(canvas)),
+    track(createPhysics(wasm)),
+  ]);
+  await loadCatalog(renderer, materialList, modelList, track);
+  loading.remove();
+  // The first frame is drawn with half-size images. A computer swaps in the full ones as it goes.
+  if (renderer.quality.sharpTextures) void renderer.textures.sharpen();
 
   // A shared seed lets two walks start on the same floor plan.
   const seed = new URLSearchParams(location.search).get('seed');

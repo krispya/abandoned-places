@@ -36,8 +36,11 @@ export type Quality = {
   contactTaps: number;
   /** Slices of air between the eye and the end of the fog. */
   fogSlices: number;
-  /** Loaded images are stored at this fraction of their size. */
-  textureScale: number;
+  /**
+   * Every image is first loaded at half size. With this set, the full ones replace them
+   * once the game is running.
+   */
+  sharpTextures: boolean;
   /** Images decoded at once. A phone runs out of memory long before a laptop does. */
   textureDecodes: number;
   anisotropy: number;
@@ -54,7 +57,7 @@ export const FULL: Quality = {
   filterTaps: 16,
   contactTaps: 9,
   fogSlices: 48,
-  textureScale: 1,
+  sharpTextures: true,
   textureDecodes: Infinity,
   anisotropy: 8,
 };
@@ -83,7 +86,7 @@ export const MOBILE: Quality = {
   filterTaps: 8,
   contactTaps: 6,
   fogSlices: 32,
-  textureScale: 0.5,
+  sharpTextures: false,
   textureDecodes: 4,
   anisotropy: 4,
 };

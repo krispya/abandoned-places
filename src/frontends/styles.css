@@ -29,6 +29,37 @@ canvas {
   -webkit-touch-callout: none;
 }
 
+/* A spinner and a percentage until the first frame is ready */
+.loading {
+  position: fixed;
+  inset: 0;
+  display: grid;
+  place-content: center;
+  place-items: center;
+  gap: 14px;
+  font:
+    13px/1 ui-monospace,
+    monospace;
+  font-variant-numeric: tabular-nums;
+  color: #e9dfc099;
+}
+
+.loading i {
+  width: 26px;
+  aspect-ratio: 1;
+  box-sizing: border-box;
+  border: 2px solid #e9dfc026;
+  border-top-color: #e9dfc0b3;
+  border-radius: 50%;
+  animation: spin 0.9s linear infinite;
+}
+
+@keyframes spin {
+  to {
+    transform: rotate(1turn);
+  }
+}
+
 /* Only shown in place of the view, when there is nothing to draw with */
 #app > p {
   margin: 0;

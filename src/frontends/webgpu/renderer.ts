@@ -50,7 +50,7 @@ import {
 } from './motion.ts';
 import { createPropShadows, SHADOW_FLOATS } from './prop-shadows.ts';
 import { getRenderSize, pickQuality, type Quality } from './quality.ts';
-import { createTextureLoader, type TextureLoader } from './textures.ts';
+import { createTextureLoader, type TextureLoader, type Track } from './textures.ts';
 import { createVisibility, type Visibility, type Wall } from './visibility.ts';
 
 const HDR_FORMAT: GPUTextureFormat = 'rgba16float';
@@ -206,7 +206,7 @@ export async function createRenderer(
   const { device } = gpu;
   const postModule = device.createShaderModule({ code: shaders.post });
   const textures = createTextureLoader(device, postModule, {
-    scale: quality.textureScale,
+    small: (url) => url.replace(ASSETS, `${ASSETS}small/`),
     decodes: quality.textureDecodes,
   });
   // Only a tier that draws below the display size downloads the upscaler. It compiles
@@ -416,8 +416,10 @@ const assetUrl = (path: string | undefined) => (path === undefined ? undefined :
 export async function loadCatalog(
   renderer: RendererContext,
   materials: MaterialDescription[],
-  models: ModelDescription[]
+  models: ModelDescription[],
+  track: Track = (work) => work
 ) {
+  renderer.textures.track = track;
   const loadedMaterials = materials.map((description) =>
     renderer.createMaterial({
       ...description,
@@ -428,7 +430,7 @@ export async function loadCatalog(
       arm: assetUrl(description.arm),
     })
   );
-  const loadedModels = models.map((description) => loadModel(renderer, description));
+  const loadedModels = models.map((description) => loadModel(renderer, description, track));
   const [materialsById, modelsById] = await Promise.all([
     Promise.all(loadedMaterials),
     Promise.all(loadedModels),
@@ -455,10 +457,11 @@ export function bindCatalog(renderer: RendererContext, materials: Material[], mo
 
 async function loadModel(
   renderer: RendererContext,
-  description: ModelDescription
+  description: ModelDescription,
+  track: Track
 ): Promise<LoadedModel> {
   const { device } = renderer.gpu;
-  const gltf = await loadGltf(ASSETS + description.url, description.nodes);
+  const gltf = await track(loadGltf(ASSETS + description.url, description.nodes));
   const parts: ModelPart[] = [];
   for (const primitive of gltf.primitives) {
     // Glass needs a pass of its own, which does not exist yet
