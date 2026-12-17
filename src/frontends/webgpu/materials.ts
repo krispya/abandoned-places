@@ -29,7 +29,8 @@ export type MaterialFactory = (description: MaterialDescription) => Promise<Mate
 export function createMaterialFactory(
   device: GPUDevice,
   layout: GPUBindGroupLayout,
-  textures: TextureLoader
+  textures: TextureLoader,
+  anisotropy = 8
 ): MaterialFactory {
   const sampler = device.createSampler({
     addressModeU: 'repeat',
@@ -37,7 +38,7 @@ export function createMaterialFactory(
     minFilter: 'linear',
     magFilter: 'linear',
     mipmapFilter: 'linear',
-    maxAnisotropy: 8,
+    maxAnisotropy: anisotropy,
   });
   const white = textures.solid(1, 1, 1);
   const flatNormal = textures.solid(0.5, 0.5, 1);

@@ -1,3 +1,4 @@
+import type { UpscalerCore } from '@pmndrs/upscaler/core';
 import { R, type World } from 'koota';
 import { vec3, type Mat4, type Vec3 } from 'math';
 import { Camera, View } from '../../camera/traits.ts';
@@ -42,21 +43,23 @@ import { createModelBatches, MODEL_RANGE } from './model-batches.ts';
 import { createModelMesh } from './model-mesh.ts';
 import { createMotionHistory, INSTANCE_FLOATS, MOTION_TILE, VELOCITY_FORMAT } from './motion.ts';
 import { createPropShadows, SHADOW_FLOATS } from './prop-shadows.ts';
+import { getRenderSize, pickQuality, type Quality } from './quality.ts';
 import { createTextureLoader, type TextureLoader } from './textures.ts';
 import { createVisibility, type Visibility, type Wall } from './visibility.ts';
 
 const HDR_FORMAT: GPUTextureFormat = 'rgba16float';
 const DEPTH_FORMAT: GPUTextureFormat = 'depth24plus';
-const SAMPLES = 4;
 // A cell can contain a ring of eight props, five plants and a tree.
 // Instance zero belongs to the building.
 const MAX_INSTANCES = 1 + 14 * (Math.ceil((2 * MODEL_RANGE) / CELL) + 3) ** 2;
 const BLOOM_LEVELS = 5;
 
-const SHADOW_OFFSET = 56;
+const JITTER_OFFSET = 56;
+const SHADOW_OFFSET = 60;
 const FRAME_FLOATS = SHADOW_OFFSET + SHADOW_FLOATS;
 const GRID_SIZE = CHUNK_CELLS * 16;
 const CELL_FLOATS = 28;
+const POST_FLOATS = 16;
 
 export type ModelPart = Awaited<ReturnType<typeof createModelMesh>> & { material: Material };
 
@@ -69,14 +72,29 @@ export type LoadedModel = {
 type Targets = {
   fog: ReturnType<RendererContext['lighting']['createFog']>;
   destroy: () => void;
+  /** The size of the canvas. */
   width: number;
   height: number;
-  color: GPUTextureView;
+  /** The size the scene is drawn and shaded at. Smaller than the canvas when upscaling. */
+  renderWidth: number;
+  renderHeight: number;
+  ratio: number;
+  /** The multisampled colour and velocity, on a tier that has them. */
+  color?: GPUTextureView;
+  multisampledVelocity?: GPUTextureView;
   depth: GPUTextureView;
   resolve: GPUTextureView;
   shaded: GPUTextureView;
+  /** What the upscaler reads, and the bindings that show its output. */
+  upscaled?: {
+    color: GPUTexture;
+    /** Only the temporal path reads depth and motion. */
+    depth?: GPUTexture;
+    velocity?: GPUTexture;
+    threshold: GPUBindGroup;
+    composite: GPUBindGroup;
+  };
   shadeGroup: GPUBindGroup;
-  velocity: GPUTextureView;
   resolvedVelocity: GPUTextureView;
   motionTiles: GPUTextureView;
   tileGroup: GPUBindGroup;
@@ -100,6 +118,13 @@ type ChunkMesh = {
 
 export type RendererContext = {
   gpu: Gpu;
+  quality: Quality;
+  /** Multisampling of the scene pass. */
+  samples: number;
+  /** Brings the frame up to the display size, on a tier that draws below it. */
+  upscaler?: UpscalerCore;
+  /** Index into the tier's upscaling ratios. Written by the resolution governor. */
+  step: number;
   textures: TextureLoader;
   createMaterial: MaterialFactory;
   /** Materials and models by their id in the level's catalog. */
@@ -147,13 +172,16 @@ export type RendererContext = {
   samplers: { linear: GPUSampler };
   targets: Targets | null;
   frameData: Float32Array;
+  /** Last frame's view-projection without its jitter. */
+  previousView: Float32Array;
   motion: ReturnType<typeof createMotionHistory>;
   postData: Float32Array;
 };
 
 export async function createRenderer(
   canvas: HTMLCanvasElement,
-  existing?: Gpu
+  existing?: Gpu,
+  quality = pickQuality()
 ): Promise<RendererContext> {
   // Fetch the shader sources while the adapter and device are being requested.
   const [gpu, shaders] = await Promise.all([
@@ -162,7 +190,29 @@ export async function createRenderer(
   ]);
   const { device } = gpu;
   const postModule = device.createShaderModule({ code: shaders.post });
-  const textures = createTextureLoader(device, postModule);
+  const textures = createTextureLoader(device, postModule, {
+    scale: quality.textureScale,
+    decodes: quality.textureDecodes,
+  });
+  // Only a tier that draws below the display size downloads the upscaler. It compiles
+  // its passes in the background. Until it is ready, or if it never is, the smaller
+  // frame is stretched to the display as it is.
+  let upscaler: UpscalerCore | undefined;
+  if (quality.ratios.length) {
+    try {
+      const { UpscalerCore } = await import('@pmndrs/upscaler/core');
+      if (UpscalerCore.isSupported(device)) {
+        // Motion is stored as a fraction of the screen, with y down.
+        upscaler = new UpscalerCore({ device, motionScale: [1, 1] });
+        upscaler.settings.sharpness = 0.5;
+      }
+    } catch (error) {
+      console.warn('The upscaler is unavailable. Stretching the frame instead.', error);
+    }
+  }
+  // The temporal path reads single samples and anti-aliases them over time.
+  const samples = upscaler && quality.upscaling === 'temporal' ? 1 : 4;
+  const multisample = { count: samples };
 
   const frameLayout = device.createBindGroupLayout({
     entries: [
@@ -203,20 +253,27 @@ export async function createRenderer(
           WING_SPAN: SPAN,
           WALL_HEIGHT,
           WALL_THICKNESS,
+          BLOCKER_TAPS: quality.blockerTaps,
+          FILTER_TAPS: quality.filterTaps,
         },
         targets: sceneTargets,
       },
       // Scanned models are modelled with open backs, so they draw both sides
       primitive: { cullMode: singleSided ? 'back' : 'none' },
       depthStencil: { format: DEPTH_FORMAT, depthWriteEnabled: true, depthCompare: 'less' },
-      multisample: { count: SAMPLES },
+      multisample,
     });
 
-  const postPipeline = (entryPoint: string, format: GPUTextureFormat, blend?: GPUBlendState) =>
+  const postPipeline = (
+    entryPoint: string,
+    format: GPUTextureFormat,
+    blend?: GPUBlendState,
+    constants?: Record<string, number>
+  ) =>
     device.createRenderPipeline({
       layout: 'auto',
       vertex: { module: postModule, entryPoint: 'vs' },
-      fragment: { module: postModule, entryPoint, targets: [{ format, blend }] },
+      fragment: { module: postModule, entryPoint, constants, targets: [{ format, blend }] },
     });
   const additive: GPUBlendState = {
     color: { srcFactor: 'one', dstFactor: 'one' },
@@ -239,7 +296,15 @@ export async function createRenderer(
     size: GRID_SIZE * GRID_SIZE * CELL_FLOATS * 4,
     usage: GPUBufferUsage.STORAGE | GPUBufferUsage.COPY_DST,
   });
-  const lighting = createLighting(device, sceneModule, frame, cells, propShadows.atlas, GRID_SIZE);
+  const lighting = createLighting(
+    device,
+    sceneModule,
+    frame,
+    cells,
+    propShadows.atlas,
+    GRID_SIZE,
+    quality.fogSlices
+  );
   const frameBindGroup = device.createBindGroup({
     layout: frameLayout,
     entries: [
@@ -255,10 +320,14 @@ export async function createRenderer(
   });
   return {
     gpu,
+    quality,
+    samples,
+    upscaler,
+    step: quality.ratio,
     lighting,
     propShadows,
     textures,
-    createMaterial: createMaterialFactory(device, materialLayout, textures),
+    createMaterial: createMaterialFactory(device, materialLayout, textures, quality.anisotropy),
     materials: [],
     models: [],
     settings: {
@@ -288,9 +357,11 @@ export async function createRenderer(
           targets: sceneTargets,
         },
         depthStencil: { format: DEPTH_FORMAT, depthWriteEnabled: false, depthCompare: 'equal' },
-        multisample: { count: SAMPLES },
+        multisample,
       }),
-      shade: postPipeline('fsShade', HDR_FORMAT),
+      shade: postPipeline('fsShade', HDR_FORMAT, undefined, {
+        CONTACT_TAPS: quality.contactTaps,
+      }),
       motionTiles: postPipeline('fsMotionTiles', VELOCITY_FORMAT),
       threshold: postPipeline('fsThreshold', HDR_FORMAT),
       downsample: postPipeline('fsDownsample', HDR_FORMAT),
@@ -302,7 +373,7 @@ export async function createRenderer(
       cells,
       instances,
       // Threshold, each downsample, each upsample, then the composite
-      post: Array.from({ length: BLOOM_LEVELS * 2 }, () => uniform(48)),
+      post: Array.from({ length: BLOOM_LEVELS * 2 }, () => uniform(POST_FLOATS * 4)),
     },
     samplers: {
       linear: device.createSampler({
@@ -313,8 +384,9 @@ export async function createRenderer(
     },
     targets: null,
     frameData: new Float32Array(FRAME_FLOATS),
+    previousView: new Float32Array(16),
     motion,
-    postData: new Float32Array(12),
+    postData: new Float32Array(POST_FLOATS),
   };
 }
 
@@ -359,7 +431,7 @@ export function bindCatalog(renderer: RendererContext, materials: Material[], mo
     renderer.buffers.frame,
     HDR_FORMAT,
     DEPTH_FORMAT,
-    SAMPLES,
+    renderer.samples,
     MAX_INSTANCES
   );
 }
@@ -490,9 +562,14 @@ function syncChunks(renderer: RendererContext, world: World, activeCircuit: numb
   }
 }
 
+/** Builds everything sized to the canvas. The scene is drawn at the size the tier's current
+ * upscaling ratio leaves, and the lens and bloom work at the size of the canvas. */
 export function createTargets(renderer: RendererContext, width: number, height: number): Targets {
   const { device } = renderer.gpu;
-  const { pipelines, buffers, samplers } = renderer;
+  const { pipelines, buffers, samplers, quality, samples, upscaler } = renderer;
+  const temporal = quality.upscaling === 'temporal';
+  const ratio = quality.ratios[renderer.step] ?? 1;
+  const [renderWidth, renderHeight] = getRenderSize(width, height, ratio);
   const attachment = GPUTextureUsage.RENDER_ATTACHMENT;
   const textures: GPUTexture[] = [];
   function texture(descriptor: GPUTextureDescriptor) {
@@ -502,20 +579,21 @@ export function createTargets(renderer: RendererContext, width: number, height: 
   }
   const multisampled = (format: GPUTextureFormat) =>
     texture({
-      size: [width, height],
+      size: [renderWidth, renderHeight],
       format,
-      sampleCount: SAMPLES,
+      sampleCount: samples,
       usage: attachment,
     }).createView();
   const resolved = (format: GPUTextureFormat, divisor = 1) =>
     texture({
-      size: [Math.ceil(width / divisor), Math.ceil(height / divisor)],
+      size: [Math.ceil(renderWidth / divisor), Math.ceil(renderHeight / divisor)],
       format,
       usage: attachment | GPUTextureUsage.TEXTURE_BINDING,
-    }).createView();
-  const resolve = resolved(HDR_FORMAT);
-  const fog = renderer.lighting.createFog(width, height);
-  const shaded = resolved(HDR_FORMAT);
+    });
+  const resolve = resolved(HDR_FORMAT).createView();
+  const fog = renderer.lighting.createFog(renderWidth, renderHeight);
+  const shadedTexture = resolved(HDR_FORMAT);
+  const shaded = shadedTexture.createView();
   const postBuffer = buffers.post[BLOOM_LEVELS * 2 - 1]!;
   const shadeGroup = device.createBindGroup({
     layout: pipelines.shade.getBindGroupLayout(0),
@@ -526,14 +604,22 @@ export function createTargets(renderer: RendererContext, width: number, height: 
       { binding: 6, resource: fog.view },
     ],
   });
-  const resolvedVelocity = resolved(VELOCITY_FORMAT);
-  const motionTiles = resolved(VELOCITY_FORMAT, MOTION_TILE);
+  const velocityTexture = resolved(VELOCITY_FORMAT);
+  const resolvedVelocity = velocityTexture.createView();
+  const motionTiles = resolved(VELOCITY_FORMAT, MOTION_TILE).createView();
   const tileGroup = device.createBindGroup({
     layout: pipelines.motionTiles.getBindGroupLayout(0),
     entries: [
       { binding: 0, resource: { buffer: postBuffer } },
       { binding: 4, resource: resolvedVelocity },
     ],
+  });
+  // A single-sampled depth buffer is also what the upscaler reads.
+  const depthTexture = texture({
+    size: [renderWidth, renderHeight],
+    format: DEPTH_FORMAT,
+    sampleCount: samples,
+    usage: samples > 1 ? attachment : attachment | GPUTextureUsage.TEXTURE_BINDING,
   });
 
   const bloomSizes: [number, number][] = [];
@@ -550,7 +636,7 @@ export function createTargets(renderer: RendererContext, width: number, height: 
     bloom.createView({ baseMipLevel: level, mipLevelCount: 1 })
   );
 
-  const texel = new Float32Array(12);
+  const texel = new Float32Array(POST_FLOATS);
   const group = (
     pipeline: GPURenderPipeline,
     buffer: GPUBuffer,
@@ -568,7 +654,21 @@ export function createTargets(renderer: RendererContext, width: number, height: 
       ],
     });
   };
+  const compositeGroup = (source: GPUTextureView) =>
+    device.createBindGroup({
+      layout: pipelines.composite.getBindGroupLayout(0),
+      entries: [
+        { binding: 0, resource: { buffer: postBuffer } },
+        { binding: 1, resource: source },
+        { binding: 2, resource: samplers.linear },
+        { binding: 3, resource: bloomViews[0]! },
+        { binding: 4, resource: resolvedVelocity },
+        { binding: 5, resource: motionTiles },
+        { binding: 7, resource: resolve },
+      ],
+    });
 
+  // Bloom starts at half the canvas whichever image feeds it.
   const threshold = group(pipelines.threshold, buffers.post[0]!, shaded, [width, height]);
   const downsample: GPUBindGroup[] = [];
   const upsample: GPUBindGroup[] = [];
@@ -592,17 +692,30 @@ export function createTargets(renderer: RendererContext, width: number, height: 
       )
     );
   }
-  const composite = device.createBindGroup({
-    layout: pipelines.composite.getBindGroupLayout(0),
-    entries: [
-      { binding: 0, resource: { buffer: postBuffer } },
-      { binding: 1, resource: shaded },
-      { binding: 2, resource: samplers.linear },
-      { binding: 3, resource: bloomViews[0]! },
-      { binding: 4, resource: resolvedVelocity },
-      { binding: 5, resource: motionTiles },
-    ],
-  });
+
+  let upscaled: Targets['upscaled'];
+  if (upscaler) {
+    // Sizing the upscaler drops its history and reallocates its output.
+    upscaler.configure({
+      displayWidth: width,
+      displayHeight: height,
+      renderWidth,
+      renderHeight,
+      path: quality.upscaling,
+    });
+    const output = upscaler.output.createView();
+    upscaled = {
+      color: shadedTexture,
+      depth: temporal ? depthTexture : undefined,
+      velocity: temporal ? velocityTexture : undefined,
+      threshold: group(pipelines.threshold, buffers.post[0]!, output, [width, height]),
+      composite: compositeGroup(output),
+    };
+    void upscaler.prepare().catch((error: unknown) => {
+      console.warn('The upscaler is unavailable. Stretching the frame instead.', error);
+      if (renderer.upscaler === upscaler) renderer.upscaler = undefined;
+    });
+  }
 
   return {
     fog,
@@ -612,11 +725,15 @@ export function createTargets(renderer: RendererContext, width: number, height: 
     },
     width,
     height,
-    color: multisampled(HDR_FORMAT),
-    depth: multisampled(DEPTH_FORMAT),
-    velocity: multisampled(VELOCITY_FORMAT),
+    renderWidth,
+    renderHeight,
+    ratio,
+    color: samples > 1 ? multisampled(HDR_FORMAT) : undefined,
+    multisampledVelocity: samples > 1 ? multisampled(VELOCITY_FORMAT) : undefined,
+    depth: depthTexture.createView(),
     shaded,
     shadeGroup,
+    upscaled,
     resolvedVelocity,
     motionTiles,
     tileGroup,
@@ -626,30 +743,36 @@ export function createTargets(renderer: RendererContext, width: number, height: 
     threshold,
     downsample,
     upsample,
-    composite,
+    composite: compositeGroup(shaded),
   };
 }
 
 const _cameraPosition = vec3.create();
 
 export function drawFrame(renderer: RendererContext, world: World) {
-  const { gpu, pipelines, buffers, settings } = renderer;
+  const { gpu, pipelines, buffers, settings, quality } = renderer;
   const { device, canvas } = gpu;
   if (canvas.width === 0 || canvas.height === 0) return;
 
   const resized =
     !renderer.targets ||
     renderer.targets.width !== canvas.width ||
-    renderer.targets.height !== canvas.height;
+    renderer.targets.height !== canvas.height ||
+    renderer.targets.ratio !== (quality.ratios[renderer.step] ?? 1);
   if (resized) {
     renderer.targets?.destroy();
     renderer.targets = createTargets(renderer, canvas.width, canvas.height);
   }
   const targets = renderer.targets!;
+  const { renderWidth, renderHeight } = targets;
+  // Stretch the smaller frame for as long as the upscaler's passes are compiling.
+  const upscaler = renderer.upscaler?.isReady ? renderer.upscaler : undefined;
+  const upscaled = upscaler && targets.upscaled;
 
   const view = world.get(View)!;
   const dream = world.get(Dream)!;
   const time = world.get(Time)!;
+  const camera = world.get(Camera)!;
   vec3.copy(_cameraPosition, view.position);
 
   const frame = renderer.frameData;
@@ -661,9 +784,26 @@ export function drawFrame(renderer: RendererContext, world: World) {
   const facing = vp[3]! * frame[3]! + vp[7]! * frame[7]! + vp[11]! * frame[11]!;
   const cut = resized || dx * dx + dy * dy + dz * dz > 1 || facing < 0.8;
   const shutter = renderer.motion.begin(time.current, settings.debug ? 0 : settings.motionBlur, cut);
-  frame.copyWithin(24, 0, 16);
-  frame.set([frame[19]!, frame[22]!, targets.width, targets.height], 40);
-  frame.set(view.viewProjection as Mat4, 0);
+  // Motion is measured between two unjittered views, so a still surface reports none.
+  frame.set(renderer.previousView, 24);
+  renderer.previousView.set(vp as Mat4);
+  frame.set([frame[19]!, frame[22]!, renderWidth, renderHeight], 40);
+  frame.set(vp as Mat4, 0);
+  // On the temporal path each frame samples the scene a fraction of a pixel away from
+  // the last one. The upscaler knows the offsets and resolves them into the larger image.
+  const jitter = upscaled ? upscaler.beginFrame() : null;
+  const jitterX = jitter?.x ?? 0;
+  const jitterY = jitter?.y ?? 0;
+  if (jitter) {
+    const shiftX = (-2 * jitterX) / renderWidth;
+    const shiftY = (2 * jitterY) / renderHeight;
+    for (let column = 0; column < 16; column += 4) {
+      frame[column] = frame[column]! + shiftX * frame[column + 3]!;
+      frame[column + 1] = frame[column + 1]! + shiftY * frame[column + 3]!;
+    }
+  }
+  // Sample the surface maps as finely as the display will show them.
+  frame.set([jitterX, jitterY, upscaled ? renderWidth / targets.width : 1, 0], JITTER_OFFSET);
   frame.set([_cameraPosition[0], _cameraPosition[1], _cameraPosition[2], time.elapsed], 16);
   frame.set([dream.breath, settings.debug, dream.depth, shutter], 20);
   frame[44] = dream.forgetting;
@@ -683,7 +823,7 @@ export function drawFrame(renderer: RendererContext, world: World) {
   // Reject offscreen chunks before projecting their walls. Use the current
   // meshes so removed walls disappear as soon as a chunk regrows.
   const { visibility } = renderer;
-  visibility.begin(view.position, vp, world.get(Camera)!.near);
+  visibility.begin(view.position, vp, camera.near);
   const half = CHUNK_SIZE / 2 + CHUNK_OVERHANG;
   const halfHeight = (HALL_HEIGHT + CHUNK_OVERHANG + MAX_DROP) / 2;
   const visibleChunk = (mesh: ChunkMesh) =>
@@ -697,12 +837,15 @@ export function drawFrame(renderer: RendererContext, world: World) {
   }
   for (const mesh of nearby) visibility.addWalls(mesh.walls);
 
+  // The lens and the film work on the image that is shown, at whatever size it has by then.
+  const shownWidth = upscaled ? targets.width : renderWidth;
+  const shownHeight = upscaled ? targets.height : renderHeight;
   const post = renderer.postData;
   post.set(
     [
-      1 / targets.width,
-      1 / targets.height,
-      settings.debug ? 0 : (2 * Math.tan(view.fov / 2)) / targets.height,
+      1 / shownWidth,
+      1 / shownHeight,
+      settings.debug ? 0 : (2 * Math.tan(view.fov / 2)) / renderHeight,
       frame[51] ? FOG_RANGE : 0,
     ],
     0
@@ -713,6 +856,7 @@ export function drawFrame(renderer: RendererContext, world: World) {
     [settings.distortion, shutter > 0 ? MOTION_TILE : 0, settings.vignette, settings.grain],
     8
   );
+  post[12] = shutter;
   device.queue.writeBuffer(buffers.post[BLOOM_LEVELS * 2 - 1]!, 0, post);
 
   const encoder = device.createCommandEncoder();
@@ -741,28 +885,28 @@ export function drawFrame(renderer: RendererContext, world: World) {
   device.queue.writeBuffer(buffers.frame, 0, frame);
   if (frame[51]! > 0) targets.fog.draw(encoder);
 
+  // Without multisampling the scene is drawn straight into what the later passes read.
+  const attachment = (
+    multisampled: GPUTextureView | undefined,
+    single: GPUTextureView,
+    alpha: number
+  ): GPURenderPassColorAttachment => ({
+    view: multisampled ?? single,
+    resolveTarget: multisampled ? single : undefined,
+    clearValue: [0, 0, 0, alpha],
+    loadOp: 'clear',
+    storeOp: multisampled ? 'discard' : 'store',
+  });
   const pass = encoder.beginRenderPass({
     colorAttachments: [
-      {
-        view: targets.color,
-        resolveTarget: targets.resolve,
-        clearValue: [0, 0, 0, 1],
-        loadOp: 'clear',
-        storeOp: 'discard',
-      },
-      {
-        view: targets.velocity,
-        resolveTarget: targets.resolvedVelocity,
-        clearValue: [0, 0, 0, 0],
-        loadOp: 'clear',
-        storeOp: 'discard',
-      },
+      attachment(targets.color, targets.resolve, 1),
+      attachment(targets.multisampledVelocity, targets.resolvedVelocity, 0),
     ],
     depthStencilAttachment: {
       view: targets.depth,
       depthClearValue: 1,
       depthLoadOp: 'clear',
-      depthStoreOp: 'discard',
+      depthStoreOp: upscaled?.depth ? 'store' : 'discard',
     },
   });
   pass.setBindGroup(0, renderer.frameBindGroup);
@@ -812,14 +956,31 @@ export function drawFrame(renderer: RendererContext, world: World) {
 
   screen(targets.shaded, pipelines.shade, targets.shadeGroup);
   if (shutter > 0) screen(targets.motionTiles, pipelines.motionTiles, targets.tileGroup);
-  screen(targets.bloomViews[0]!, pipelines.threshold, targets.threshold);
+  if (upscaled) {
+    upscaler.encode(
+      encoder,
+      {
+        color: upscaled.color,
+        depth: upscaled.depth,
+        velocity: upscaled.velocity,
+        deltaTime: time.delta,
+        reset: cut,
+      },
+      { near: camera.near, far: camera.far, perspective: true }
+    );
+  }
+  screen(targets.bloomViews[0]!, pipelines.threshold, upscaled?.threshold ?? targets.threshold);
   for (let level = 1; level < BLOOM_LEVELS; level++) {
     screen(targets.bloomViews[level]!, pipelines.downsample, targets.downsample[level - 1]!);
   }
   for (let level = BLOOM_LEVELS - 2, i = 0; level >= 0; level--, i++) {
     screen(targets.bloomViews[level]!, pipelines.upsample, targets.upsample[i]!, true);
   }
-  screen(gpu.context.getCurrentTexture().createView(), pipelines.composite, targets.composite);
+  screen(
+    gpu.context.getCurrentTexture().createView(),
+    pipelines.composite,
+    upscaled?.composite ?? targets.composite
+  );
 
   device.queue.submit([encoder.finish()]);
 }

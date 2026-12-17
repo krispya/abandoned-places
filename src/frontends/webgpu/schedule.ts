@@ -1,6 +1,6 @@
 import { schedule as appSchedule } from '../../schedule.ts';
 import { playFootsteps, updateWind, updateHums, updateListener } from '../audio/systems.ts';
-import { renderWorld, resizeViewport } from './systems.ts';
+import { governResolution, renderWorld, resizeViewport } from './systems.ts';
 
 export const schedule = [
   resizeViewport,
@@ -9,5 +9,6 @@ export const schedule = [
   updateHums,
   updateWind,
   playFootsteps,
+  governResolution,
   renderWorld,
 ];

@@ -11,6 +11,9 @@ importers:
       '@pmndrs/klipp':
         specifier: ^0.20.0
         version: 0.20.0
+      '@pmndrs/upscaler':
+        specifier: ^0.6.1
+        version: 0.6.1
       koota:
         specifier: 0.7.0-canary.6b21363
         version: 0.7.0-canary.6b21363
@@ -203,6 +206,14 @@ packages:
     cpu: [x64]
     os: [win32]
 
+  '@pmndrs/downsampler@0.1.1':
+    resolution: {integrity: sha512-WIeAeJn4CAfDpZaXo0yXyrrqF8tehcpnzVJUPX//S+V1r5+7FcqxZp+4PQsU3Rphoxg0/3z4x2aBY2T44us1sg==}
+    peerDependencies:
+      three: '>=0.170.0'
+    peerDependenciesMeta:
+      three:
+        optional: true
+
   '@pmndrs/klipp@0.20.0':
     resolution: {integrity: sha512-3ach6Roe1F+J2E4HRDBErBSxxfRSzBew7bVtyEpVFxFgGYd5crqwQlHL0nZqfXLj9fQeW1HGwriIQE0k+yo/VQ==}
     peerDependencies:
@@ -221,6 +232,20 @@ packages:
       three:
         optional: true
       vue:
+        optional: true
+
+  '@pmndrs/upscaler@0.6.1':
+    resolution: {integrity: sha512-xUkoI1gPldP+oYYH+KL2too6cm3Sb6MN51eEVYjTyDSQuA5Nk3+eyw0yeHGnGTpjvnm2HRaFOvHlogpkOqn2Wg==}
+    peerDependencies:
+      '@babylonjs/core': '>=9.31.0 <10'
+      pixi.js: '>=8.22.0 <9'
+      three: '>=0.184.0'
+    peerDependenciesMeta:
+      '@babylonjs/core':
+        optional: true
+      pixi.js:
+        optional: true
+      three:
         optional: true
 
   '@rolldown/binding-android-arm-eabi@1.4.0':
@@ -758,9 +783,15 @@ snapshots:
   '@oxlint/binding-win32-x64-msvc@1.98.0':
     optional: true
 
+  '@pmndrs/downsampler@0.1.1': {}
+
   '@pmndrs/klipp@0.20.0':
     dependencies:
       math: 0.0.0-canary-20261203-14f51529
+
+  '@pmndrs/upscaler@0.6.1':
+    dependencies:
+      '@pmndrs/downsampler': 0.1.1
 
   '@rolldown/binding-android-arm-eabi@1.4.0':
     optional: true

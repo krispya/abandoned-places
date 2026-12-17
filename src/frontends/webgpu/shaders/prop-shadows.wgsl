@@ -50,6 +50,10 @@ fn fsCaster(in: Caster) -> @builtin(frag_depth) f32 {
   return in.depth;
 }
 
+// How many of the taps below a tier can afford. Fewer are spread over the same disk.
+override BLOCKER_TAPS: i32 = 12;
+override FILTER_TAPS: i32 = 16;
+
 // Fixed taps in light space keep the filter steady through head motion.
 const DISK = array<vec2f,16>(
   vec2f(0.00,0.00), vec2f(-0.23,0.21), vec2f(0.04,-0.39), vec2f(0.28,0.37),
@@ -82,11 +86,12 @@ fn propVisibility(p: vec3f, light: ShadowView) -> f32 {
   let depth = q.z - 0.018;
   var total = 0.0;
   var count = 0.0;
-  for (var i=0; i<12; i++) {
+  let farStride = 8 / (BLOCKER_TAPS - 4);
+  for (var i=0; i<BLOCKER_TAPS; i++) {
     // Include the immediate neighbourhood so thin casters survive in a
     // large search disk. The remaining taps find more distant silhouettes.
     let scale = select(search*1.2, 2.5*tile.w, i<4);
-    let offset = DISK[i] * (scale * tile.z);
+    let offset = DISK[select(4 + (i-4)*farStride, i, i<4)] * (scale * tile.z);
     let sampleDepth = textureLoad(propDepth,vec2i((centre+offset)*size),0) * DEPTH_SPAN;
     if (sampleDepth < depth) {
       total += sampleDepth;
@@ -100,10 +105,11 @@ fn propVisibility(p: vec3f, light: ShadowView) -> f32 {
   let widening = select(1.0, q.z / max(blocker,0.1), panel);
   let width = clamp(slope * (q.z-blocker) * widening, tile.w, 0.055);
   var lit = 0.0;
-  for (var i=0; i<16; i++) {
-    let offset = DISK[i] * (width * tile.z);
+  let stride = 16 / FILTER_TAPS;
+  for (var i=0; i<FILTER_TAPS; i++) {
+    let offset = DISK[i*stride] * (width * tile.z);
     lit += textureSampleCompareLevel(propDepth,shadowSampler,centre+offset,depth/DEPTH_SPAN);
     lit += textureSampleCompareLevel(propDepth,shadowSampler,centre-offset,depth/DEPTH_SPAN);
   }
-  return mix(1.0, lit/32.0, smoothstep(0.06,0.14,border));
+  return mix(1.0, lit/f32(2*FILTER_TAPS), smoothstep(0.06,0.14,border));
 }

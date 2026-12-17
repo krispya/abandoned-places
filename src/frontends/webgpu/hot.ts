@@ -67,6 +67,7 @@ function release(renderer: RendererContext, keepModels: boolean) {
   renderer.contacts?.destroy();
   renderer.propShadows.destroy();
   renderer.lighting.destroy();
+  renderer.upscaler?.dispose();
   const { frame, cells, instances, post } = renderer.buffers;
   for (const buffer of [frame, cells, instances, ...post]) buffer.destroy();
   for (const mesh of renderer.chunks.values()) {
@@ -92,7 +93,8 @@ async function replaceRenderer(live: Live) {
   device.pushErrorScope('validation');
   let next: RendererContext | undefined;
   try {
-    next = await createRenderer(canvas, current.gpu);
+    next = await createRenderer(canvas, current.gpu, current.quality);
+    next.step = current.step;
     if (reuse) bindCatalog(next, current.materials, current.models);
     else await loadCatalog(next, materialList, modelList);
     // Validate the auto-generated bind group layouts for post effects too.

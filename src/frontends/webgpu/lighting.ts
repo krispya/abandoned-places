@@ -11,7 +11,6 @@ import {
 // from ankle height to the top of the column hall.
 const PROBE_WIDTH = 32;
 const LAYERS = 9;
-const SLICES = 48;
 export const FOG_RANGE = 32;
 
 /** The trace and both sampling passes must use the same origin even at
@@ -43,7 +42,8 @@ export function createLighting(
   frame: GPUBuffer,
   cells: GPUBuffer,
   shadows: GPUTextureView,
-  gridSize: number
+  gridSize: number,
+  fogSlices = 48
 ) {
   const volume = (label: string, size: [number, number, number]) =>
     device.createTexture({
@@ -113,7 +113,7 @@ export function createLighting(
     createFog(width: number, height: number) {
       const w = Math.ceil(width / 12),
         h = Math.ceil(height / 12);
-      const texture = volume('Integrated scattering', [w, h, SLICES]);
+      const texture = volume('Integrated scattering', [w, h, fogSlices]);
       const view = texture.createView();
       const group = device.createBindGroup({
         layout: scatter.getBindGroupLayout(0),

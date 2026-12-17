@@ -37,6 +37,9 @@ struct Frame {
   probeOrigin: vec2f, // in floor-plan cells
   fogRange: f32,
   minFloor: f32,
+  // Sub-pixel offset of this frame's samples in pixels (x right, y down), and
+  // how much finer than the pixel grid the surface maps are filtered.
+  jitter: vec4f,
   lights: array<ShadowView, 27>,
 };
 
@@ -172,11 +175,12 @@ struct SceneOutput {
 
 // Interpolate homogeneous coordinates before dividing. This also handles long walls
 // seen at a grazing angle and rotating models whose corners move at different speeds.
+// The result is a fraction of the screen moved since the last frame, with y down.
+// Both ends leave out the jitter, so a still surface reports exactly zero.
 fn motionVector(pixel: vec2f, old: vec4f) -> vec2f {
   let previousUv = old.xy / max(old.w, 0.001) * vec2f(0.5, -0.5) + 0.5;
-  let pixels = pixel - previousUv * frame.history.zw;
-  let sweep = select(vec2f(0.0), pixels * frame.params.w, old.w > 0.0);
-  return clamp(sweep, vec2f(-128.0), vec2f(128.0));
+  let uv = (pixel + frame.jitter.xy) / frame.history.zw;
+  return select(vec2f(0.0), uv - previousUv, old.w > 0.0);
 }
 
 fn sceneOutput(in: VertexOut, color: vec3f) -> SceneOutput {
@@ -237,8 +241,9 @@ fn endlessOffice(p: vec3f) -> vec3f {
 fn fs(in: VertexOut, @builtin(front_facing) front: bool) -> SceneOutput {
 
   // Different rolls jump in UV space. Use the original UV gradients for filtering.
-  let dx = dpdx(in.uv);
-  let dy = dpdy(in.uv);
+  // A frame drawn below the display size keeps the detail of the size it is shown at.
+  let dx = dpdx(in.uv) * frame.jitter.z;
+  let dy = dpdy(in.uv) * frame.jitter.z;
   let metres = in.uv * material.detail.z;
   let paper = material.detail.x == 1.0;
   var batch = 0.0;

@@ -7,6 +7,8 @@ struct Post {
   params: vec4f,
   // barrel distortion, motion tile width in pixels, light falloff, grain
   lens: vec4f,
+  // shutter fraction
+  motion: vec4f,
 };
 
 @group(0) @binding(0) var<uniform> post: Post;
@@ -16,6 +18,11 @@ struct Post {
 @group(0) @binding(4) var velocity: texture_2d<f32>;
 @group(0) @binding(5) var motionTiles: texture_2d<f32>;
 @group(0) @binding(6) var air: texture_3d<f32>;
+// The scene as it was drawn, which keeps linear view depth in its alpha.
+@group(0) @binding(7) var depthSource: texture_2d<f32>;
+
+// Depth pairs read around each pixel for contact shading.
+override CONTACT_TAPS: i32 = 9;
 
 struct ScreenOut {
   @builtin(position) clip: vec4f,
@@ -117,8 +124,8 @@ fn contactShade(center: vec2i, z: f32) -> f32 {
   // Rotate a short spiral per pixel to avoid bands along straight edges.
   let theta = 3.14159 * fract(52.982 * fract(dot(vec2f(center), vec2f(0.06711056, 0.00583715))));
   var axis = vec2f(cos(theta), sin(theta));
-  for (var i = 0; i < 9; i++) {
-    let t = (f32(i) + 1.0) / 10.0;
+  for (var i = 0; i < CONTACT_TAPS; i++) {
+    let t = (f32(i) + 1.0) / (f32(CONTACT_TAPS) + 1.0);
     let stepPx = round(axis * (1.0 + pixels * t * t));
     let offset = vec2i(stepPx);
     let a = textureLoad(source, clamp(center + offset, vec2i(0), size - 1), 0).a;
@@ -132,7 +139,9 @@ fn contactShade(center: vec2i, z: f32) -> f32 {
     obscurance += max(0.0, cosines.x + cosines.y - 0.08) * weight;
     axis = mat2x2f(0.3624, 0.9320, -0.9320, 0.3624) * axis;
   }
-  return 1.0 - min(0.6, 0.087 * obscurance) * (1.0 - smoothstep(10.0, 18.0, z));
+  // Fewer taps each stand for more of the disk.
+  let shade = 0.087 * obscurance * (9.0 / f32(CONTACT_TAPS));
+  return 1.0 - min(0.6, shade) * (1.0 - smoothstep(10.0, 18.0, z));
 }
 
 // Accumulate the shadow with its surface during the shutter interval.
@@ -148,7 +157,9 @@ fn fsShade(in: ScreenOut) -> @location(0) vec4f {
     let fog = textureSampleLevel(air,linearSampler,vec3f(in.uv,(layer+0.5)/slices),0);
     color = color*fog.a + fog.rgb;
   }
-  return vec4f(color, scene.a);
+  // Opaque for the upscaler, which carries alpha as coverage. Later passes
+  // read depth from the scene itself.
+  return vec4f(color, 1.0);
 }
 
 // Find fast silhouettes even on pixels just outside a moving object. Each tile
@@ -160,15 +171,22 @@ fn longest(a: vec2f, b: vec2f) -> vec2f {
 @fragment
 fn fsMotionTiles(in: ScreenOut) -> @location(0) vec2f {
   let size = i32(post.lens.y);
+  let grid = textureDimensions(velocity);
   let start = vec2i(in.clip.xy) * size;
-  let end = min(start + size, vec2i(textureDimensions(velocity)));
+  let end = min(start + size, vec2i(grid));
   var motion = vec2f(0.0);
   for (var y = start.y; y < end.y; y++) {
     for (var x = start.x; x < end.x; x++) {
-      motion = longest(motion, textureLoad(velocity, vec2i(x, y), 0).xy);
+      // Compare lengths in pixels. A fraction of the screen is longer across than up.
+      motion = longest(motion, textureLoad(velocity, vec2i(x, y), 0).xy * vec2f(grid));
     }
   }
   return motion;
+}
+
+// Pixels per frame to the pixels swept while the shutter is open.
+fn exposed(motion: vec2f) -> vec2f {
+  return clamp(motion * post.motion.x, vec2f(-128.0), vec2f(128.0));
 }
 
 // How much of a pixel at offset d is covered by the shutter path [-v, v]?
@@ -177,12 +195,15 @@ fn coverage(v: vec2f, d: vec2f) -> f32 {
   return 1.0 - smoothstep(0.0, 1.0, length(d - t * v));
 }
 
+// Measure the blur in the pixels the scene was drawn in, which are the pixels of
+// the velocity buffer. The source may have been upscaled since.
 fn motionBlur(uv: vec2f) -> vec3f {
-  let center = textureSampleLevel(source, linearSampler, uv, 0.0);
+  let center = textureSampleLevel(source, linearSampler, uv, 0.0).rgb;
   let tileSize = post.lens.y;
-  if (tileSize == 0.0) { return center.rgb; }
-  let pixel = uv / post.texel.xy;
-  let local = textureLoad(velocity, vec2i(pixel), 0).xy * 0.5;
+  if (tileSize == 0.0) { return center; }
+  let grid = vec2f(textureDimensions(velocity));
+  let pixel = uv * grid;
+  let local = exposed(textureLoad(velocity, vec2i(pixel), 0).xy * grid) * 0.5;
   let base = vec2i(floor(pixel / tileSize - 0.5));
   let edge = vec2i(textureDimensions(motionTiles)) - 1;
   var nearby = vec2f(0.0);
@@ -190,28 +211,32 @@ fn motionBlur(uv: vec2f) -> vec3f {
     let tile = clamp(base + vec2i(i % 2, i / 2), vec2i(0), edge);
     nearby = longest(nearby, textureLoad(motionTiles, tile, 0).xy);
   }
+  nearby = exposed(nearby);
   // Prefer the actual surface motion. Borrow a search direction only when a
   // much faster silhouette could cross this pixel during the exposure.
   let path = select(local, nearby * 0.5, length(nearby) > 3.0 * length(local));
   let speed = length(path);
-  if (speed < 0.5) { return center.rgb; }
+  if (speed < 0.5) { return center; }
   let radius = min(speed, tileSize * 0.5);
   let steps = i32(ceil(radius));
   let stride = path * (radius / (speed * (f32(steps) + 0.5)));
-  let tolerance = max(0.01, center.a * 0.02);
-  var sum = center.rgb;
+  let depth = textureSampleLevel(depthSource, linearSampler, uv, 0.0).a;
+  let tolerance = max(0.01, depth * 0.02);
+  let margin = 0.5 * post.texel.xy;
+  var sum = center;
   for (var i = -steps; i <= steps; i++) {
     if (i == 0) { continue; }
     let d = f32(i) * stride;
-    let tap = clamp(uv + d * post.texel.xy, 0.5 * post.texel.xy, 1.0 - 0.5 * post.texel.xy);
-    let sample = textureSampleLevel(source, linearSampler, tap, 0.0);
-    let other = textureLoad(velocity, vec2i(tap / post.texel.xy), 0).xy * 0.5;
+    let tap = clamp(uv + d / grid, margin, 1.0 - margin);
+    let sample = textureSampleLevel(source, linearSampler, tap, 0.0).rgb;
+    let sampleDepth = textureSampleLevel(depthSource, linearSampler, tap, 0.0).a;
+    let other = exposed(textureLoad(velocity, vec2i(tap * grid), 0).xy * grid) * 0.5;
     // Only the nearer surface can expose or hide the farther one.
-    let front = smoothstep(-tolerance, tolerance, center.a - sample.a);
+    let front = smoothstep(-tolerance, tolerance, depth - sampleDepth);
     let weight = mix(coverage(local, d), coverage(other, d), front);
-    sum += mix(center.rgb, sample.rgb, weight);
+    sum += mix(center, sample, weight);
   }
-  return mix(center.rgb, sum / f32(2 * steps + 1), smoothstep(0.5, 1.0, speed));
+  return mix(center, sum / f32(2 * steps + 1), smoothstep(0.5, 1.0, speed));
 }
 
 @fragment

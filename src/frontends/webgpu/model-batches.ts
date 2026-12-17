@@ -40,7 +40,7 @@ export function createModelBatches(models: LoadedModel[]) {
     const { viewProjection: vp, position: camera } = world.get(View)!;
     const { visible } = renderer.visibility;
     const vertical = Math.hypot(vp[1]!, vp[5]!, vp[9]!);
-    const focalPixels = (vertical * renderer.targets!.height) / 2;
+    const focalPixels = (vertical * renderer.targets!.renderHeight) / 2;
 
     const tables = world.query(R(WorldMatrix, Model)).tables();
     for (let t = 0; t < tables.length; t++) {

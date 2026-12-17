@@ -8,6 +8,12 @@ On a phone, hold it upright and put one thumb anywhere on the screen. Drag up to
 
 Each visit generates a new layout. Share a route by adding a seed to the URL, like [this office](https://krispya.github.io/abandoned-places/?seed=47).
 
+## Quality tiers
+
+A computer draws the full picture: every pixel up to 1440p, multisampled. A phone or tablet starts on the mobile tier, sized for an iPhone 16. It draws the scene at a fraction of the screen and sharpens it up to size with the spatial path of [@pmndrs/upscaler](https://github.com/pmndrs/upscaler), with cheaper shadows and half-size textures. While it runs it lowers that fraction when frames arrive late and raises it again after a smooth spell.
+
+Add `?quality=full` or `?quality=mobile` to the URL to pick a tier yourself, and `?upscaling=temporal` to try the upscaler's temporal path on the mobile tier. The tiers are defined in `src/frontends/webgpu/quality.ts`.
+
 ## Project Architecture
 
 This project uses [Vite](https://vitejs.dev/) as the bundler for fast development and optimized production builds.

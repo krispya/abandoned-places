@@ -6,10 +6,11 @@ import { createAudioRig } from '../audio/rig.ts';
 import { Audio } from '../audio/traits.ts';
 import { attachControls } from '../controls.ts';
 import '../styles.css';
+import { createGovernor } from './governor.ts';
 import { keepPlaying } from './hot.ts';
 import { createRenderer, loadCatalog } from './renderer.ts';
 import { schedule } from './schedule.ts';
-import { WebGPURenderer } from './traits.ts';
+import { ResolutionGovernor, WebGPURenderer } from './traits.ts';
 
 const app = document.getElementById('app')!;
 
@@ -26,6 +27,8 @@ async function start() {
     seed && /^\d+$/.test(seed) && Number(seed) <= 0xffffffff ? Number(seed) : undefined
   );
   world.add(WebGPURenderer(renderer), Audio(createAudioRig()));
+  const { ratios, ratio } = renderer.quality;
+  if (ratios.length > 1) world.add(ResolutionGovernor(createGovernor(ratios.length, ratio)));
   // A browser only lets sound start from a gesture, and the click that takes the pointer is one
   const engage = () => void world.get(Audio)!.context.resume();
   const game = {

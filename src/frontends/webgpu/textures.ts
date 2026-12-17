@@ -15,7 +15,41 @@ function srgbToLinear(value: number) {
   return c <= 0.04045 ? c / 12.92 : Math.pow((c + 0.055) / 1.055, 2.4);
 }
 
-export function createTextureLoader(device: GPUDevice, module: GPUShaderModule): TextureLoader {
+export type TextureOptions = {
+  /** Store each image at this fraction of its size. */
+  scale?: number;
+  /** How many images may be decoded at once. */
+  decodes?: number;
+};
+
+const DECODE: ImageBitmapOptions = { colorSpaceConversion: 'none', premultiplyAlpha: 'none' };
+
+/** Runs at most `limit` tasks at a time, in the order they were asked for. */
+function createQueue(limit: number) {
+  const waiting: (() => void)[] = [];
+  let running = 0;
+  return async function run<T>(task: () => Promise<T>): Promise<T> {
+    // A finished task hands its place straight to whoever has waited longest.
+    if (running >= limit) await new Promise<void>((resolve) => waiting.push(resolve));
+    else running++;
+    try {
+      return await task();
+    } finally {
+      const next = waiting.shift();
+      if (next) next();
+      else running--;
+    }
+  };
+}
+
+export function createTextureLoader(
+  device: GPUDevice,
+  module: GPUShaderModule,
+  { scale = 1, decodes = Infinity }: TextureOptions = {}
+): TextureLoader {
+  // A decoded image is many times the size of its file. Holding a hundred of
+  // them at once is more than a phone will give a page.
+  const decode = createQueue(decodes);
   const sampler = device.createSampler({ minFilter: 'linear', magFilter: 'linear' });
   const pipelines = new Map<GPUTextureFormat, GPURenderPipeline>();
   const cache = new Map<string, Promise<LoadedTexture>>();
@@ -66,10 +100,22 @@ export function createTextureLoader(device: GPUDevice, module: GPUShaderModule):
   async function loadImage(url: string, srgb: boolean): Promise<LoadedTexture> {
     const response = await fetch(url);
     if (!response.ok) throw new Error(`Could not load ${url}`);
-    const bitmap = await createImageBitmap(await response.blob(), {
-      colorSpaceConversion: 'none',
-      premultiplyAlpha: 'none',
-    });
+    const blob = await response.blob();
+    return decode(() => upload(blob, srgb));
+  }
+
+  async function upload(blob: Blob, srgb: boolean): Promise<LoadedTexture> {
+    let bitmap = await createImageBitmap(blob, DECODE);
+    if (scale < 1) {
+      const full = bitmap;
+      bitmap = await createImageBitmap(full, {
+        ...DECODE,
+        resizeWidth: Math.max(1, Math.round(full.width * scale)),
+        resizeHeight: Math.max(1, Math.round(full.height * scale)),
+        resizeQuality: 'high',
+      });
+      full.close();
+    }
     const size = [bitmap.width, bitmap.height];
     const texture = device.createTexture({
       size,

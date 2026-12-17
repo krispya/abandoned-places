@@ -53,11 +53,14 @@ struct SkyVertex {
 fn vsSky(@builtin(vertex_index) vertex: u32) -> SkyVertex {
   let corner = vec2f(f32((vertex << 1u) & 2u), f32(vertex & 2u)) * 2.0 - 1.0;
   let rows = transpose(frame.viewProj);
-  let right = rows[0].xyz;
-  let up = rows[1].xyz;
+  // Take the jitter back out of the projection, and aim through the sample it moved.
+  let shift = vec2f(-2.0, 2.0) * frame.jitter.xy / frame.history.zw;
+  let right = rows[0].xyz - shift.x * rows[3].xyz;
+  let up = rows[1].xyz - shift.y * rows[3].xyz;
+  let aim = corner - shift;
   // Invert perspective on the three vertices. Zero homogeneous weight keeps
   // both the sky and its motion vectors independent of camera translation.
-  let ray = rows[3].xyz + right * (corner.x / dot(right,right)) + up * (corner.y / dot(up,up));
+  let ray = rows[3].xyz + right * (aim.x / dot(right,right)) + up * (aim.y / dot(up,up));
   return SkyVertex(vec4f(corner,1,1), ray, frame.previousViewProj * vec4f(ray,0));
 }
 
