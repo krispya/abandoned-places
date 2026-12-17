@@ -1,5 +1,5 @@
 import { required, trait } from 'koota';
 import type { AudioRig } from './rig.ts';
 
-/** The speakers. A world trait. Its context stays suspended until a gesture resumes it. */
+/** The speakers, added on the first gesture that can start sound. */
 export const Audio = trait(required<AudioRig>());

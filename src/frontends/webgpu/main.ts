@@ -40,12 +40,15 @@ async function start() {
     physics,
     seed && /^\d+$/.test(seed) && Number(seed) <= 0xffffffff ? Number(seed) : undefined
   );
-  world.add(WebGPURenderer(renderer), Audio(createAudioRig()), FramePacer(createPacer()));
+  world.add(WebGPURenderer(renderer), FramePacer(createPacer()));
   const { steps, step } = renderer.quality;
   if (steps.length > 1)
     world.add(ResolutionGovernor(createGovernor(steps.map(getStepCost), step, 120)));
-  // A browser only lets sound start from a gesture, and the click that takes the pointer is one
-  const engage = () => void world.get(Audio)!.context.resume();
+  // Leave the audio buffers and room responses unbuilt until the first gesture.
+  const engage = () => {
+    if (!world.has(Audio)) world.add(Audio(createAudioRig()));
+    void world.get(Audio)!.context.resume();
+  };
   const game = {
     world,
     renderer,
@@ -75,7 +78,7 @@ async function start() {
   void renderer.gpu.device.lost.then(() => {
     cancelAnimationFrame(frameId);
     game.detachControls();
-    void world.get(Audio)!.context.close();
+    void world.get(Audio)?.context.close();
     world.destroy();
     showError(new Error('The graphics device was lost. Reload to try again.'));
   });

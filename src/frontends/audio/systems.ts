@@ -4,12 +4,14 @@ import { View } from '../../camera/traits.ts';
 import { Dream } from '../../dream/traits.ts';
 import { flickerAt } from '../../level/flicker.ts';
 import { centre } from '../../level/layout.ts';
-import { CELL } from '../../level/maze.ts';
+import { CELL, cellAt } from '../../level/maze.ts';
 import { DoorCycle, Flicker, FloorPlan, Outage, RectLight } from '../../level/traits.ts';
 import { Gait, IsPlayer } from '../../player/traits.ts';
 import { Transform } from '../../spatial/traits.ts';
 import { Time } from '../../time/traits.ts';
-import { createHum, playStep, playStrike } from './rig.ts';
+import { roomSound } from './acoustics.ts';
+import { playStep, selectFloor } from './footsteps.ts';
+import { createHum, playStrike } from './rig.ts';
 import { Audio } from './traits.ts';
 
 const _forward = vec3.create();
@@ -17,8 +19,8 @@ const _up = vec3.create();
 
 /** Puts the ears where the camera is, and brings the sound up as the player wakes. */
 export function updateListener(world: World) {
-  const rig = world.get(Audio)!;
-  if (rig.context.state !== 'running') return;
+  const rig = world.get(Audio);
+  if (rig?.context.state !== 'running') return;
   const view = world.get(View)!;
   const { wake, forgetting } = world.get(Dream)!;
 
@@ -43,8 +45,8 @@ export function updateListener(world: World) {
 
 /** Reuse a small pool of voices for nearby lights as chunks stream in and out. */
 export function updateHums(world: World) {
-  const rig = world.get(Audio)!;
-  if (rig.context.state !== 'running') return;
+  const rig = world.get(Audio);
+  if (rig?.context.state !== 'running') return;
   const { elapsed } = world.get(Time)!;
   const { power, locked } = world.get(DoorCycle)!;
   const outage = world.get(Outage)!;
@@ -85,28 +87,51 @@ export function updateHums(world: World) {
 /** Plays every footfall the walk cycle has counted since the last frame. */
 export function playFootsteps(world: World) {
   world.query(R(Gait), Global(Audio), IsPlayer).each((gait, rig) => {
-    if (rig.context.state !== 'running' || gait.steps - rig.steps > 2) {
+    if (rig.steps === undefined || rig.context.state !== 'running' || gait.steps - rig.steps > 2) {
       // Nothing to catch up on after a pause
       rig.steps = gait.steps;
       return;
     }
     while (rig.steps < gait.steps) {
       rig.steps++;
-      playStep(rig, 0.35 + 0.5 * Math.min(gait.amount, 1.8), rig.steps % 2 === 0);
+      playStep(rig, gait.amount, rig.steps % 2 === 0);
     }
   });
 }
 
-export function updateWind(world: World) {
-  const rig = world.get(Audio)!;
-  if (rig.context.state !== 'running') return;
-  const [x, , z] = world.get(View)!.position;
-  const { room } = world.get(FloorPlan)!.at(Math.floor(x / CELL), Math.floor(z / CELL));
-  let wind = 0;
-  if (room.kind === 'garden') {
-    const dx = x - (centre(room.x, room.width) + 0.5) * CELL;
-    const dz = z - (centre(room.z, room.length) + 0.5) * CELL;
-    wind = 0.09 * Math.max(0, 1 - Math.hypot(dx, dz) / 5) * world.get(Dream)!.breath;
-  }
-  rig.wind.gain.setTargetAtTime(wind, rig.context.currentTime, 0.65);
+/** Use the floor under the player, even when the camera lags behind on a stair or threshold. */
+export function updateRoom(world: World) {
+  const rig = world.get(Audio);
+  if (rig?.context.state !== 'running') return;
+  const plan = world.get(FloorPlan)!;
+  const now = rig.context.currentTime;
+  const { breath } = world.get(Dream)!;
+  world.query(R(Transform), IsPlayer).each(({ position }) => {
+    const x = position.$0,
+      z = position.$2;
+    const col = Math.floor(x / CELL),
+      row = Math.floor(z / CELL);
+    const site = plan.at(col, row);
+    // An anteroom swap replaces its sites even if the player has not moved.
+    if (site !== rig.site) {
+      rig.site = site;
+      const cell = cellAt(plan, col, row);
+      if (cell.floor === 'linoleum' || cell.floor === 'carpet') void selectFloor(rig, cell.floor);
+      else rig.footsteps.floor = undefined;
+      const sound = roomSound(site.room, cell);
+      rig.room.near.gain.setTargetAtTime(sound.near, now, 0.09);
+      rig.room.far.gain.setTargetAtTime(sound.far, now, 0.09);
+      rig.room.damping.frequency.setTargetAtTime(sound.cutoff, now, 0.12);
+      rig.duct.frequency.setTargetAtTime(sound.air, now, 0.65);
+    }
+    const { room } = site;
+    let wind = 0;
+    if (room.kind === 'garden') {
+      const dx = x - (centre(room.x, room.width) + 0.5) * CELL;
+      const dz = z - (centre(room.z, room.length) + 0.5) * CELL;
+      wind = 0.09 * Math.max(0, 1 - Math.hypot(dx, dz) / 5) * breath;
+    }
+    rig.wind.gain.setTargetAtTime(wind, now, 0.65);
+    rig.draft.gain.setTargetAtTime(0.075 + (breath - 1) * 0.38, now, 0.45);
+  });
 }

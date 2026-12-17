@@ -1,4 +1,4 @@
-import { playFootsteps, updateWind, updateHums, updateListener } from '../audio/systems.ts';
+import { playFootsteps, updateRoom, updateHums, updateListener } from '../audio/systems.ts';
 import { governResolution, renderWorld, resizeViewport, runApp } from './systems.ts';
 
 export const schedule = [
@@ -8,8 +8,8 @@ export const schedule = [
   resizeViewport,
   runApp,
   updateListener,
+  updateRoom,
   updateHums,
-  updateWind,
   playFootsteps,
   renderWorld,
 ];

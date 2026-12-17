@@ -4,9 +4,17 @@
 
 Click to enter the office. Move with WASD or the arrow keys, look with the mouse, and hold Shift to sprint. Press Escape to release the mouse.
 
-On a phone, hold it upright and put one thumb anywhere on the screen. Drag up to walk, farther up to run, or down to back up. Hold left or right to turn, even while walking. Lift your thumb to stop and hide the stick.
+On a phone, hold it upright and tap the scene once for sound. Drag up anywhere to walk, farther up to run, or down to back up. Hold left or right to turn, even while walking. Lift your thumb to stop and hide the stick.
 
 Each visit generates a new layout. Share a route by adding a seed to the URL, like [this office](https://krispya.github.io/abandoned-places/?seed=47).
+
+## Sound
+
+Footsteps blend recordings with a synthesized scuff and thud. The floor underfoot and the pace of the walk select the recording. The lights, footsteps and air in the ducts share the room's reflections, which change with the floor finish, room dimensions and ceiling height.
+
+Audio starts on the first click or tap. On iPhones with audio session support, the game uses media volume even in Silent Mode. Each floor loads one small mono MP3 on first contact. The synthesized footsteps play on their own until the recording is ready.
+
+The two files in `public/assets/audio` each contain six walking takes and four heavier takes in 300 ms slots. They were trimmed, filtered and levelled from [mlsulli's carpet footsteps](https://freesound.org/people/mlsulli/sounds/234855/) and SpliceSound's sneakers on tile at a [slow pace](https://freesound.org/people/SpliceSound/sounds/170506/) and a [run](https://freesound.org/people/SpliceSound/sounds/170505/). All three recordings are [CC0](https://creativecommons.org/publicdomain/zero/1.0/).
 
 ## Quality tiers
 

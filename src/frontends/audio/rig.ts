@@ -1,3 +1,7 @@
+import type { Site } from '../../level/layout.ts';
+import { createRoomSound } from './acoustics.ts';
+import type { Footsteps } from './footsteps.ts';
+
 export type Hum = {
   gain: GainNode;
   panner: PannerNode;
@@ -11,15 +15,29 @@ export type AudioRig = {
   master: GainNode;
   lowpass: BiquadFilterNode;
   noise: AudioBuffer;
+  room: ReturnType<typeof createRoomSound>;
+  site?: Site;
+  footsteps: Footsteps;
   /** One per light, made the first time the world is heard. */
   hums: Hum[] | null;
   /** Footfalls already played. */
-  steps: number;
+  steps?: number;
   wind: GainNode;
+  duct: BiquadFilterNode;
+  draft: GainNode;
 };
 
-/** Everything here is synthesized: there are no sound files. The context starts suspended. */
+/** One set of voices and room responses for the lifetime of the audio context. */
 export function createAudioRig(): AudioRig {
+  // iOS can silence a running Web Audio graph in Silent Mode. Use media volume
+  // on touch devices, and only request playback when the player engages.
+  try {
+    const { audioSession } = navigator as Navigator & { audioSession?: { type: string } };
+    if (navigator.maxTouchPoints > 0 && audioSession) audioSession.type = 'playback';
+  } catch {
+    // Keep the browser's default session if it disallows changing the type.
+  }
+
   const context = new AudioContext({ latencyHint: 'interactive' });
   const master = context.createGain();
   master.gain.value = 0;
@@ -29,7 +47,8 @@ export function createAudioRig(): AudioRig {
   lowpass.Q.value = -3;
   master.connect(lowpass).connect(context.destination);
 
-  const noise = context.createBuffer(1, context.sampleRate * 2, context.sampleRate);
+  const room = createRoomSound(context, master);
+  const noise = context.createBuffer(1, context.sampleRate * 9, context.sampleRate);
   const samples = noise.getChannelData(0);
   for (let i = 0; i < samples.length; i++) samples[i] = Math.random() * 2 - 1;
 
@@ -45,6 +64,15 @@ export function createAudioRig(): AudioRig {
   air.connect(rumble).connect(airGain).connect(master);
   air.start();
 
+  // A little air leaks out of the ducts. Larger rooms carry a lower resonance.
+  const duct = context.createBiquadFilter();
+  duct.type = 'bandpass';
+  duct.Q.value = 2.5;
+  const draft = context.createGain();
+  draft.gain.value = 0;
+  air.connect(duct).connect(draft).connect(master);
+  draft.connect(room.input);
+
   // A faint draught through a missing ceiling panel.
   const wind = context.createGain();
   wind.gain.value = 0;
@@ -58,8 +86,11 @@ export function createAudioRig(): AudioRig {
     master,
     lowpass,
     noise,
+    room,
+    footsteps: { recordings: {}, previous: -1 },
+    duct,
+    draft,
     hums: null,
-    steps: 0,
     wind,
   };
 }
@@ -78,6 +109,7 @@ export function createHum(rig: AudioRig, position: readonly number[], failing: b
   panner.positionY.value = position[1]!;
   panner.positionZ.value = position[2]!;
   gain.connect(panner).connect(rig.master);
+  panner.connect(rig.room.input);
 
   // No two ballasts are quite in tune
   const detune = (Math.random() - 0.5) * 14;
@@ -125,36 +157,4 @@ export function playStrike(rig: AudioRig, hum: Hum) {
   envelope.gain.exponentialRampToValueAtTime(0.001, now + 0.03);
   source.connect(high).connect(envelope).connect(hum.panner);
   source.start(now, Math.random(), 0.04);
-}
-
-/** A shoe on carpet: a dull scuff and the thud of weight under it. amount is how hard, around 1. */
-export function playStep(rig: AudioRig, amount: number, left: boolean) {
-  const { context } = rig;
-  const now = context.currentTime;
-  const out = context.createStereoPanner();
-  out.pan.value = left ? -0.14 : 0.14;
-  out.connect(rig.master);
-
-  const scuff = context.createBufferSource();
-  scuff.buffer = rig.noise;
-  scuff.playbackRate.value = 0.8 + Math.random() * 0.4;
-  const soft = context.createBiquadFilter();
-  soft.type = 'lowpass';
-  soft.frequency.value = 520 + Math.random() * 260;
-  const scuffGain = context.createGain();
-  scuffGain.gain.setValueAtTime(0, now);
-  scuffGain.gain.linearRampToValueAtTime(0.55 * amount, now + 0.012);
-  scuffGain.gain.exponentialRampToValueAtTime(0.001, now + 0.16);
-  scuff.connect(soft).connect(scuffGain).connect(out);
-  scuff.start(now, Math.random(), 0.2);
-
-  const thud = context.createOscillator();
-  thud.frequency.setValueAtTime(82, now);
-  thud.frequency.exponentialRampToValueAtTime(44, now + 0.09);
-  const thudGain = context.createGain();
-  thudGain.gain.setValueAtTime(0.4 * amount, now);
-  thudGain.gain.exponentialRampToValueAtTime(0.001, now + 0.11);
-  thud.connect(thudGain).connect(out);
-  thud.start(now);
-  thud.stop(now + 0.12);
 }
