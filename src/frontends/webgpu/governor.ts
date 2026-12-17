@@ -12,8 +12,14 @@ const TOO_SLOW = 0.08;
 const SMOOTH = 0.02;
 /** A finer step is tried soon if its GPU time is expected to stay under this share of a refresh. */
 const HEADROOM = 0.7;
-/** Above this share of a refresh the GPU has nothing left, and no finer step is tried at all. */
+/** Above this share of a refresh the GPU reads as having nothing left. */
 const SPENT = 0.85;
+/**
+ * How many times longer to wait before trying a finer step when the GPU reads as spent. Safari
+ * reports a whole refresh for every frame however little the GPU did, so the reading cannot
+ * rule a finer step out. It can only make the wait a long one.
+ */
+const DOUBTED = 6;
 /** How many times longer to wait before trying a step that the GPU times do not vouch for. */
 const UNSURE = 3;
 /** When the GPU works for less than this share of a refresh, late frames are not its doing. */
@@ -30,8 +36,8 @@ const PROBATION = 6;
  * It drops a step as soon as enough frames have run late. It climbs after a smooth spell:
  * a short one when the GPU time measured at this step, scaled to the finer one, leaves
  * room to spare, and a long one otherwise, because a GPU that slows its clock under a
- * light load reports longer times than it needs. Each climb that had to be undone makes
- * the next wait longer. The first `warmup` frames are not judged: pipelines are still
+ * light load reports longer times than it needs. The wait is longest when the times say
+ * the GPU has nothing left. Each climb that had to be undone makes the next wait longer. The first `warmup` frames are not judged: pipelines are still
  * compiling and images still arriving.
  */
 export function createGovernor(costs: readonly number[], start = 0, warmup = 0) {
@@ -112,9 +118,10 @@ export function createGovernor(costs: readonly number[], start = 0, warmup = 0) 
         return step;
       }
       good++;
-      if (step === 0 || gpu > SPENT * REFRESH) return step;
+      if (step === 0) return step;
       const fits = gpu > 0 && (gpu * costs[step - 1]!) / costs[step]! < HEADROOM * REFRESH;
-      if (good >= (fits ? patience : UNSURE * patience)) {
+      const doubt = fits ? 1 : gpu > SPENT * REFRESH ? DOUBTED : UNSURE;
+      if (good >= doubt * patience) {
         move(step - 1);
         probation = PROBATION;
       }

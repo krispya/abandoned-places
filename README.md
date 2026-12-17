@@ -14,7 +14,7 @@ A computer draws the full picture: every pixel up to 1440p, multisampled. A phon
 
 Every device loads the half-size images in `public/assets/small` first, behind a spinner and a percentage. A computer then swaps in the full-size ones while the game runs, and a phone keeps the small ones. After adding or changing an image, run `node scripts/shrink-assets.mjs` to write its half-size copy (it needs `sips`, which comes with macOS).
 
-While it runs, a governor moves along a ladder of sizes. It starts with the scene at the size of the page's own pixels, drops a step as soon as frames arrive late, and climbs when the time the GPU spends on a frame shows room for more. The last steps shrink the display buffer as well as the scene.
+While it runs, a governor moves along a ladder of sizes. It starts with the scene at the size of the page's own pixels, drops a step as soon as frames arrive late, and climbs when the time the GPU spends on a frame shows room for more. Safari reports a whole refresh of GPU time for every frame, so there it climbs after half a minute of smooth frames instead. The last steps shrink the display buffer as well as the scene.
 
 Add `?quality=full` or `?quality=mobile` to the URL to pick a tier yourself, and `?upscaling=spatial` to try the upscaler's spatial path on the mobile tier. `?stats` shows a line of frame times, the GPU time and the governor's step, for reading on a phone. The tiers are defined in `src/frontends/webgpu/quality.ts`.
 

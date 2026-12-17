@@ -89,8 +89,13 @@ await test('the resolution climbs only as far as the measured GPU time leaves ro
   assert.equal(run(governor, clock, SMOOTH, 4, 2), 3);
   assert.equal(run(governor, clock, SMOOTH, 1, 2), 2);
   assert.equal(run(governor, clock, SMOOTH, 5, 4), 1);
-  // A GPU busy for nearly the whole refresh has nothing left for a finer step.
-  assert.equal(run(governor, clock, SMOOTH, 60, 15), 1);
+});
+
+await test('a GPU that reads as spent is only doubted after half a minute of smooth frames', () => {
+  const { clock, governor } = begin(HALVING, 1);
+  // Safari reports a whole refresh for every frame, however little the GPU did.
+  assert.equal(run(governor, clock, SMOOTH, 29, 16.7), 1);
+  assert.equal(run(governor, clock, SMOOTH, 1, 16.7), 0);
 });
 
 await test('a climb that has to be undone is tried again only after twice as long', () => {
