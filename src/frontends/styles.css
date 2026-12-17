@@ -90,6 +90,37 @@ canvas {
   box-shadow: 0 1px 4px #0003;
 }
 
+.touch-sprint {
+  position: absolute;
+  display: grid;
+  place-items: center;
+  box-sizing: border-box;
+  width: 40px;
+  height: 40px;
+  color: #fff4d5ed;
+  background: #17150e66;
+  border: 1px solid #fff4d58c;
+  border-radius: 50%;
+  transition:
+    background-color 100ms,
+    color 100ms;
+}
+
+.touch-sprint svg {
+  width: 23px;
+  height: 23px;
+}
+
+.touch-pad.running {
+  border-color: #ffda80b3;
+}
+
+.touch-pad.running .touch-sprint {
+  color: #261d0a;
+  background: #ffda80ed;
+  border-color: #ffda80;
+}
+
 .touch-pad.running span {
   background: #ffda80e6;
 }

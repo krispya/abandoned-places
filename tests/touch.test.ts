@@ -2,7 +2,7 @@
 import { strict as assert } from 'node:assert';
 import { test } from 'node:test';
 import { createWorld } from 'koota';
-import { getStickInput } from '../src/frontends/touch.ts';
+import { createSprintLock, getSprintTarget, getStickInput } from '../src/frontends/touch.ts';
 import { LookInput } from '../src/input/traits.ts';
 import { LOOK_SENSITIVITY } from '../src/player/config.ts';
 import { updateLook } from '../src/player/systems.ts';
@@ -19,16 +19,71 @@ await test('thumb jitter leaves the player still and a longer drag walks faster'
   assert.deepEqual(getStickInput(0, 100), { forward: -1, turnRate: 0, sprint: false });
 });
 
-await test('a thumb can turn in place, steer at walking speed or steer while sprinting', () => {
+await test('steering around the rim keeps full walking speed in either direction', () => {
   const right = getStickInput(60, 4);
   assert.equal(right.forward, 0);
   assert.ok(right.turnRate > 0);
   assert.equal(getStickInput(-60, 0).turnRate, -right.turnRate);
+  for (const dx of [-52, -40, 40, 52]) {
+    const dy = Math.sqrt(56 ** 2 - dx ** 2);
+    assert.equal(getStickInput(dx, -dy).forward, 1);
+    assert.equal(getStickInput(dx, dy).forward, -1);
+  }
+  const slight = getStickInput(56, -9);
+  assert.ok(slight.forward > 0 && slight.forward < 1);
   assert.deepEqual(getStickInput(100, -60), { ...right, forward: 1, sprint: false });
-  const running = getStickInput(-20, -100);
+  assert.equal(getStickInput(0, -150).sprint, false);
+});
+
+await test('the runner stays outside the stick and within reach at the screen edges', () => {
+  const runner = getSprintTarget(120, 600, 390);
+  assert.ok(runner.contains(0, -100));
+  assert.ok(runner.contains(-18, -110));
+  assert.ok(!runner.contains(0, -56));
+  assert.ok(!runner.contains(45, -100));
+  assert.ok(!runner.contains(0, -154));
+  for (const x of [4, 195, 385]) {
+    for (const y of [4, 95, 600]) {
+      const { dx, dy, contains } = getSprintTarget(x, y, 390);
+      assert.ok(x + dx >= 20 && x + dx <= 370 && y + dy >= 20);
+      assert.ok(Math.hypot(dx, dy) > 56 + 26);
+      assert.ok(contains(dx, dy));
+    }
+  }
+});
+
+await test('a short hold on the runner locks forward sprint until release', (t) => {
+  t.mock.timers.enable({ apis: ['setTimeout'] });
+  const onLock = t.mock.fn();
+  const lock = createSprintLock(onLock);
+  assert.equal(lock.update(true), false);
+  t.mock.timers.tick(90);
+  assert.equal(lock.update(true), false);
+  t.mock.timers.tick(60);
+  assert.equal(onLock.mock.callCount(), 1);
+  assert.equal(getStickInput(0, 0, lock.update(false)).forward, 1);
+  const running = getStickInput(-20, 30, lock.update(false));
   assert.equal(running.sprint, true);
   assert.equal(running.forward, 1);
-  assert.ok(running.turnRate < 0 && running.turnRate > -right.turnRate);
+  assert.ok(running.turnRate < 0 && running.turnRate > getStickInput(-56, 0).turnRate);
+  assert.equal(lock.update(true), true);
+  lock.reset();
+  assert.equal(lock.update(false), false);
+});
+
+await test('a swipe past the runner or a cancelled hold never starts a sprint', (t) => {
+  t.mock.timers.enable({ apis: ['setTimeout'] });
+  const onLock = t.mock.fn();
+  const lock = createSprintLock(onLock);
+  lock.update(true);
+  t.mock.timers.tick(60);
+  lock.update(false);
+  t.mock.timers.tick(300);
+  lock.update(true);
+  lock.reset();
+  t.mock.timers.tick(300);
+  assert.equal(onLock.mock.callCount(), 0);
+  assert.equal(lock.update(false), false);
 });
 
 await test('holding the stick turns with elapsed time while mouse travel is used only once', () => {
