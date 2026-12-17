@@ -557,8 +557,10 @@ function loadChunk(renderer: RendererContext, plan: ChunkPlan, x: number, z: num
   };
 }
 
+/** Returns whether a chunk that was already drawn has been rebuilt, as when a room is swapped. */
 function syncChunks(renderer: RendererContext, world: World, activeCircuit: number) {
   const loaded = new Set<ChunkPlan>();
+  const built: ChunkMesh[] = [];
   world.query(R(Chunk, ChunkCells)).each((chunk, plan) => {
     loaded.add(plan);
     let mesh = renderer.chunks.get(plan);
@@ -569,16 +571,20 @@ function syncChunks(renderer: RendererContext, world: World, activeCircuit: numb
       if (!mesh) {
         mesh = loadChunk(renderer, plan, chunk.x, chunk.z);
         renderer.chunks.set(plan, mesh);
+        built.push(mesh);
       }
       mesh.circuit = circuit;
     }
   });
+  let rebuilt = false;
   for (const [plan, mesh] of renderer.chunks) {
     if (loaded.has(plan)) continue;
+    rebuilt ||= built.some((next) => next.x === mesh.x && next.z === mesh.z);
     mesh.vertexBuffer.destroy();
     mesh.indexBuffer.destroy();
     renderer.chunks.delete(plan);
   }
+  return rebuilt;
 }
 
 /** Builds everything sized to the canvas. The scene is drawn at the size the tier's current
@@ -849,7 +855,9 @@ export function drawFrame(renderer: RendererContext, world: World) {
   frame[51] = settings.debug ? 0 : Math.max(0, settings.volumetrics);
   frame[54] = FOG_RANGE;
   frame[55] = -MAX_DROP;
-  syncChunks(renderer, world, outage.circuit);
+  // A room swapped behind a door is new everywhere at once. Frames remembered from before
+  // it would show through the new one for a second.
+  const swapped = syncChunks(renderer, world, outage.circuit);
 
   // Reject offscreen chunks before projecting their walls. Use the current
   // meshes so removed walls disappear as soon as a chunk regrows.
@@ -999,7 +1007,7 @@ export function drawFrame(renderer: RendererContext, world: World) {
         depth: upscaled.depth,
         velocity: upscaled.velocity,
         deltaTime: time.delta,
-        reset: cut,
+        reset: cut || swapped,
       },
       { near: camera.near, far: camera.far, perspective: true }
     );
