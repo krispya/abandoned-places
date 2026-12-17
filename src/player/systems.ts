@@ -24,17 +24,22 @@ const _eye = vec3.create();
 const _reach = vec3.create();
 const UP = [0, 1, 0] as const;
 
-/** Turns the view by what the mouse moved, and uses the movement up. */
+/** Consume mouse travel once and keep turning while the player holds the stick. */
 export function updateLook(world: World) {
-  world.query(Look, Transform, Global(LookInput), IsPlayer).each((look, transform, input) => {
-    if (input.dx === 0 && input.dy === 0) return;
-    look.yaw -= input.dx * LOOK_SENSITIVITY;
-    look.pitch = Math.max(-MAX_PITCH, Math.min(MAX_PITCH, look.pitch - input.dy * LOOK_SENSITIVITY));
-    // The body turns with the view
-    transform.rotation.write(quat.setAxisAngle(_rotation, UP, look.yaw));
-    input.dx = 0;
-    input.dy = 0;
-  });
+  world
+    .query(Look, Transform, Global(LookInput), R(Global(Time)), IsPlayer)
+    .each((look, transform, input, time) => {
+      if (input.dx === 0 && input.dy === 0 && input.turnRate === 0) return;
+      look.yaw -= input.dx * LOOK_SENSITIVITY + input.turnRate * time.delta;
+      look.pitch = Math.max(
+        -MAX_PITCH,
+        Math.min(MAX_PITCH, look.pitch - input.dy * LOOK_SENSITIVITY)
+      );
+      // The body turns with the view
+      transform.rotation.write(quat.setAxisAngle(_rotation, UP, look.yaw));
+      input.dx = 0;
+      input.dy = 0;
+    });
 }
 
 /** Walks the player where the input points, as fast as a body can change its mind. */

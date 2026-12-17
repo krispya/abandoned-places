@@ -7,6 +7,8 @@ html,
 body,
 #app {
   height: 100%;
+  /* The part of a phone's screen that its toolbars leave free */
+  height: 100dvh;
 }
 
 body {
@@ -20,10 +22,43 @@ canvas {
   display: block;
   width: 100%;
   height: 100%;
+  /* Fingers walk and turn. They never scroll, zoom, select or call up a menu. */
+  touch-action: none;
+  user-select: none;
+  -webkit-user-select: none;
+  -webkit-touch-callout: none;
 }
 
 /* Only shown in place of the view, when there is nothing to draw with */
 #app > p {
   margin: 0;
   padding: 2rem;
+}
+
+/* The stick follows screen coordinates and leaves all touches to the canvas. */
+.touch-pad {
+  position: fixed;
+  top: 0;
+  left: 0;
+  transform: translate(-50%, -50%);
+  pointer-events: none;
+  display: grid;
+  place-items: center;
+  box-sizing: border-box;
+  aspect-ratio: 1;
+  border: 1px solid #fff4d570;
+  border-radius: 50%;
+  background: #17150e12;
+}
+
+.touch-pad span {
+  width: 22px;
+  aspect-ratio: 1;
+  border-radius: 50%;
+  background: #fff4d5b3;
+  box-shadow: 0 1px 4px #0003;
+}
+
+.touch-pad.running span {
+  background: #ffda80e6;
 }

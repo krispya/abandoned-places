@@ -1,8 +1,10 @@
 # abandoned-places
 
-[Play Abandoned Places](https://krispya.github.io/abandoned-places/) in a desktop browser with WebGPU.
+[Play Abandoned Places](https://krispya.github.io/abandoned-places/) in a browser with WebGPU, on a computer or a phone.
 
 Click to enter the office. Move with WASD or the arrow keys, look with the mouse, and hold Shift to sprint. Press Escape to release the mouse.
+
+On a phone, hold it upright and put one thumb anywhere on the screen. Drag up to walk, farther up to run, or down to back up. Hold left or right to turn, even while walking. Lift your thumb to stop and hide the stick.
 
 Each visit generates a new layout. Share a route by adding a seed to the URL, like [this office](https://krispya.github.io/abandoned-places/?seed=47).
 
