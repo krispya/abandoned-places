@@ -49,6 +49,7 @@ import { createVisibility, type Visibility, type Wall } from './visibility.ts';
 
 const HDR_FORMAT: GPUTextureFormat = 'rgba16float';
 const DEPTH_FORMAT: GPUTextureFormat = 'depth24plus';
+const VIEW_DEPTH_FORMAT: GPUTextureFormat = 'r16float';
 // A cell can contain a ring of eight props, five plants and a tree.
 // Instance zero belongs to the building.
 const MAX_INSTANCES = 1 + 14 * (Math.ceil((2 * MODEL_RANGE) / CELL) + 3) ** 2;
@@ -84,6 +85,9 @@ type Targets = {
   multisampledVelocity?: GPUTextureView;
   depth: GPUTextureView;
   resolve: GPUTextureView;
+  /** Linear view depth in one channel, for the passes that read it many times a pixel. */
+  viewDepth: GPUTextureView;
+  viewDepthGroup: GPUBindGroup;
   shaded: GPUTextureView;
   /** What the upscaler reads, and the bindings that show its output. */
   upscaled?: {
@@ -156,6 +160,7 @@ export type RendererContext = {
     static: GPURenderPipeline;
     dynamic: GPURenderPipeline;
     sky: GPURenderPipeline;
+    viewDepth: GPURenderPipeline;
     shade: GPURenderPipeline;
     motionTiles: GPURenderPipeline;
     threshold: GPURenderPipeline;
@@ -359,6 +364,7 @@ export async function createRenderer(
         depthStencil: { format: DEPTH_FORMAT, depthWriteEnabled: false, depthCompare: 'equal' },
         multisample,
       }),
+      viewDepth: postPipeline('fsViewDepth', VIEW_DEPTH_FORMAT),
       shade: postPipeline('fsShade', HDR_FORMAT, undefined, {
         CONTACT_TAPS: quality.contactTaps,
       }),
@@ -595,6 +601,11 @@ export function createTargets(renderer: RendererContext, width: number, height: 
   const shadedTexture = resolved(HDR_FORMAT);
   const shaded = shadedTexture.createView();
   const postBuffer = buffers.post[BLOOM_LEVELS * 2 - 1]!;
+  const viewDepth = resolved(VIEW_DEPTH_FORMAT).createView();
+  const viewDepthGroup = device.createBindGroup({
+    layout: pipelines.viewDepth.getBindGroupLayout(0),
+    entries: [{ binding: 1, resource: resolve }],
+  });
   const shadeGroup = device.createBindGroup({
     layout: pipelines.shade.getBindGroupLayout(0),
     entries: [
@@ -602,6 +613,7 @@ export function createTargets(renderer: RendererContext, width: number, height: 
       { binding: 1, resource: resolve },
       { binding: 2, resource: samplers.linear },
       { binding: 6, resource: fog.view },
+      { binding: 7, resource: viewDepth },
     ],
   });
   const velocityTexture = resolved(VELOCITY_FORMAT);
@@ -664,7 +676,7 @@ export function createTargets(renderer: RendererContext, width: number, height: 
         { binding: 3, resource: bloomViews[0]! },
         { binding: 4, resource: resolvedVelocity },
         { binding: 5, resource: motionTiles },
-        { binding: 7, resource: resolve },
+        { binding: 7, resource: viewDepth },
       ],
     });
 
@@ -738,6 +750,8 @@ export function createTargets(renderer: RendererContext, width: number, height: 
     motionTiles,
     tileGroup,
     resolve,
+    viewDepth,
+    viewDepthGroup,
     bloomViews,
     bloomSizes,
     threshold,
@@ -954,6 +968,7 @@ export function drawFrame(renderer: RendererContext, world: World) {
     screenPass.end();
   };
 
+  screen(targets.viewDepth, pipelines.viewDepth, targets.viewDepthGroup);
   screen(targets.shaded, pipelines.shade, targets.shadeGroup);
   if (shutter > 0) screen(targets.motionTiles, pipelines.motionTiles, targets.tileGroup);
   if (upscaled) {

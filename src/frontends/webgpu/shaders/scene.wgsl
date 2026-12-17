@@ -363,6 +363,8 @@ fn fs(in: VertexOut, @builtin(front_facing) front: bool) -> SceneOutput {
   }
   let nearest = vec2i(round((p.xz / CELL - 0.5) * 0.5)) * 2;
   let centre = vec2i(floor((frame.cameraPos.xz / CELL - 0.5) * 0.5 + 0.5));
+  // The shadow view weighs what a hidden panel would have given, so it visits them all.
+  let shadowView = frame.params.y > 1.5 && frame.params.y < 2.5;
   for (var i = 0; i < 9; i++) {
     let index = nearest + (vec2i(i % 3, i / 3) - 1) * 2;
     let cell = cellAt(index);
@@ -372,13 +374,16 @@ fn fs(in: VertexOut, @builtin(front_facing) front: bool) -> SceneOutput {
     let d = length(p - q);
     let reach = max(7.2, q.y+3.2);
     if (q.y <= p.y || d >= reach) { continue; }
+    // A panel behind a wall adds nothing. Find that out first: it costs less than
+    // integrating over the panel.
+    var strength = transmission(p,q,false);
+    if (strength <= 0.0 && !shadowView) { continue; }
     let light = RectLight(vec4f(q,1), vec4f(PANEL_HALF_SIZE,0,0,0), vec4f(0,0,PANEL_HALF_SIZE,0),
       vec4f(0,-1,0,0),cell.panel);
     let ff = rectDiffuse(n,rectFormFactor(p, light));
     if (ff <= 0.0) { continue; }
     let incident = radiance(index, cell.panel) * panelPower(cell, roomPower, officePower) * (1.0 - smoothstep(reach-1.7,reach,d));
     open += luminance(incident) * ff;
-    var strength = transmission(p,q,false);
     if (strength <= 0.0) { continue; }
     let tile = index / 2 - centre;
     if (all(abs(tile) <= vec2i(2))) {

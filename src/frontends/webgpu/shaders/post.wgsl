@@ -18,8 +18,8 @@ struct Post {
 @group(0) @binding(4) var velocity: texture_2d<f32>;
 @group(0) @binding(5) var motionTiles: texture_2d<f32>;
 @group(0) @binding(6) var air: texture_3d<f32>;
-// The scene as it was drawn, which keeps linear view depth in its alpha.
-@group(0) @binding(7) var depthSource: texture_2d<f32>;
+// Linear view depth on its own, copied out of the scene's alpha.
+@group(0) @binding(7) var viewDepth: texture_2d<f32>;
 
 // Depth pairs read around each pixel for contact shading.
 override CONTACT_TAPS: i32 = 9;
@@ -36,6 +36,13 @@ fn vs(@builtin(vertex_index) vertex: u32) -> ScreenOut {
   out.clip = vec4f(corner * 2.0 - 1.0, 0.0, 1.0);
   out.uv = vec2f(corner.x, 1.0 - corner.y);
   return out;
+}
+
+// Contact shading reads depth many times around every pixel. One channel on its own is
+// a quarter of the memory to pull through the cache, and holds the same values.
+@fragment
+fn fsViewDepth(in: ScreenOut) -> @location(0) f32 {
+  return textureLoad(source, vec2i(in.clip.xy), 0).a;
 }
 
 // Keeps only what is bright enough to bloom
@@ -111,14 +118,14 @@ fn hash(p: vec2f) -> f32 {
   return fract((q.x + q.y) * q.z);
 }
 
-// The resolved HDR alpha holds linear view depth. Opposite samples on a plane
+// Opposite samples on a plane
 // have cancelling slopes. In a recess both slopes bend towards the eye.
 fn contactShade(center: vec2i, z: f32) -> f32 {
   let radius = 0.14;
   if (z <= 0.0 || z > 18.0 || post.texel.z == 0.0) {
     return 1.0;
   }
-  let size = vec2i(textureDimensions(source));
+  let size = vec2i(textureDimensions(viewDepth));
   let pixels = min(radius / (post.texel.z * z), 96.0);
   var obscurance = 0.0;
   // Rotate a short spiral per pixel to avoid bands along straight edges.
@@ -128,8 +135,8 @@ fn contactShade(center: vec2i, z: f32) -> f32 {
     let t = (f32(i) + 1.0) / (f32(CONTACT_TAPS) + 1.0);
     let stepPx = round(axis * (1.0 + pixels * t * t));
     let offset = vec2i(stepPx);
-    let a = textureLoad(source, clamp(center + offset, vec2i(0), size - 1), 0).a;
-    let b = textureLoad(source, clamp(center - offset, vec2i(0), size - 1), 0).a;
+    let a = textureLoad(viewDepth, clamp(center + offset, vec2i(0), size - 1), 0).r;
+    let b = textureLoad(viewDepth, clamp(center - offset, vec2i(0), size - 1), 0).r;
     let depth = vec2f(a, b);
     let dz = z - depth;
     let r = length(stepPx) * post.texel.z * depth;
@@ -220,7 +227,7 @@ fn motionBlur(uv: vec2f) -> vec3f {
   let radius = min(speed, tileSize * 0.5);
   let steps = i32(ceil(radius));
   let stride = path * (radius / (speed * (f32(steps) + 0.5)));
-  let depth = textureSampleLevel(depthSource, linearSampler, uv, 0.0).a;
+  let depth = textureSampleLevel(viewDepth, linearSampler, uv, 0.0).r;
   let tolerance = max(0.01, depth * 0.02);
   let margin = 0.5 * post.texel.xy;
   var sum = center;
@@ -229,7 +236,7 @@ fn motionBlur(uv: vec2f) -> vec3f {
     let d = f32(i) * stride;
     let tap = clamp(uv + d / grid, margin, 1.0 - margin);
     let sample = textureSampleLevel(source, linearSampler, tap, 0.0).rgb;
-    let sampleDepth = textureSampleLevel(depthSource, linearSampler, tap, 0.0).a;
+    let sampleDepth = textureSampleLevel(viewDepth, linearSampler, tap, 0.0).r;
     let other = exposed(textureLoad(velocity, vec2i(tap * grid), 0).xy * grid) * 0.5;
     // Only the nearer surface can expose or hide the farther one.
     let front = smoothstep(-tolerance, tolerance, depth - sampleDepth);
