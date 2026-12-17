@@ -1,0 +1,66 @@
+import { f32, relation, required, trait, u16 } from 'koota';
+import type { Layout } from './layout.ts';
+import type { Cell } from './maze.ts';
+import type { Terrain } from './terrain.ts';
+
+/** The generated rooms, their connections and the current interior beyond the office. */
+export const FloorPlan = trait(required<Layout>());
+
+/** Power briefly exceeds 1 before a swap. The office spill fades separately. */
+export const DoorCycle = trait({ remaining: 4.25, power: 1, spill: 1, locked: false });
+
+/** A local power cut. Times are in seconds on the simulation clock. */
+export const Outage = trait({ circuit: 0, power: 1, next: 0, cooldown: 0 });
+
+/** A loaded piece of the maze, by its place in the grid of chunks. */
+export const Chunk = trait({ x: 0, z: 0 });
+
+export const Passage = trait({
+  room: 1,
+  depth: 0,
+  forgetting: 0,
+});
+
+/** Vertical motion about a suspended object's rest position. */
+export const Drift = trait({ height: 0, amplitude: 0, phase: 0 });
+
+export type ChunkPlan = {
+  /** The chunk's cells, row by row from its -X -Z corner. */
+  cells: Cell[];
+  /** Four values per cell. RGB panel bounce followed by the contribution from open sky. */
+  ambient: Float32Array;
+  /** RGB bounce at reserve power, only where it reaches. */
+  reserveBounce?: Float32Array;
+  /** RGB bounce and a panel mask for each intermittent circuit reaching this chunk. */
+  circuits?: Map<number, Float32Array>;
+  /** The ground of its cells that are past the way out of the maze, if any are. */
+  terrain?: Terrain | null;
+};
+
+/** What a chunk holds, for whoever draws it. */
+export const ChunkCells = trait(required<ChunkPlan>());
+
+/** Ties a thing to the chunk it stands in, so it goes when the chunk does. */
+export const InChunk = relation({ autoDestroy: 'orphan' });
+
+/** The maze is kept loaded around this entity. */
+export const IsChunkLoader = trait();
+
+/**
+ * A square that shines along its local -Y, such as a ceiling panel. halfSize is along
+ * local X and Z.
+ */
+export const RectLight = trait({
+  halfSize: f32([0.6, 0.6]),
+  color: f32([1, 1, 1]),
+  intensity: 1,
+  switched: false,
+  circuit: 0,
+  reserve: 0,
+});
+
+/** A light on its way out. seed makes its stutter its own: see flickerAt. */
+export const Flicker = trait({ seed: 0 });
+
+/** Draws a model from the catalog at the entity's Transform. */
+export const Model = trait({ id: u16(0) });

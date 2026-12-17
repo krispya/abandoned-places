@@ -1,0 +1,122 @@
+import { Global, R, type World } from 'koota';
+import { quat, vec3 } from 'math';
+import { LookInput, MoveInput } from '../input/traits.ts';
+import { moveCharacter } from '../physics/context.ts';
+import { Character, Physics } from '../physics/traits.ts';
+import { Transform } from '../spatial/traits.ts';
+import { Time } from '../time/traits.ts';
+import {
+  ACCELERATION,
+  DECELERATION,
+  EYE_FORWARD,
+  EYE_UP,
+  LOOK_SENSITIVITY,
+  MAX_PITCH,
+  NECK_HEIGHT,
+  SPRINT_SPEED,
+  WALK_SPEED,
+} from './config.ts';
+import { Gait, Head, IsPlayer, Look, Velocity } from './traits.ts';
+
+const _rotation = quat.create();
+const _before = vec3.create();
+const _eye = vec3.create();
+const _reach = vec3.create();
+const UP = [0, 1, 0] as const;
+
+/** Turns the view by what the mouse moved, and uses the movement up. */
+export function updateLook(world: World) {
+  world.query(Look, Transform, Global(LookInput), IsPlayer).each((look, transform, input) => {
+    if (input.dx === 0 && input.dy === 0) return;
+    look.yaw -= input.dx * LOOK_SENSITIVITY;
+    look.pitch = Math.max(-MAX_PITCH, Math.min(MAX_PITCH, look.pitch - input.dy * LOOK_SENSITIVITY));
+    // The body turns with the view
+    transform.rotation.write(quat.setAxisAngle(_rotation, UP, look.yaw));
+    input.dx = 0;
+    input.dy = 0;
+  });
+}
+
+/** Walks the player where the input points, as fast as a body can change its mind. */
+export function updateMovement(world: World) {
+  world
+    .query(
+      Transform,
+      Velocity,
+      R(Look, Character, Global(Physics), Global(MoveInput), Global(Time)),
+      IsPlayer
+    )
+    .each((transform, velocity, look, character, physics, input, time) => {
+      if (time.delta <= 0) return;
+
+      // Forward is -Z at a yaw of zero
+      const sin = Math.sin(look.yaw);
+      const cos = Math.cos(look.yaw);
+      const length = Math.hypot(input.x, input.y);
+      const scale = length > 1 ? 1 / length : 1;
+      const speed = input.sprint && input.y > 0 ? SPRINT_SPEED : WALK_SPEED;
+      const wishX = (cos * input.x - sin * input.y) * scale * speed;
+      const wishZ = (-sin * input.x - cos * input.y) * scale * speed;
+
+      const rate = length > 0 ? ACCELERATION : DECELERATION;
+      const blend = 1 - Math.exp(-rate * time.delta);
+      const x = velocity.value.$0 + (wishX - velocity.value.$0) * blend;
+      const z = velocity.value.$2 + (wishZ - velocity.value.$2) * blend;
+
+      transform.position.read(_before);
+      const fall = moveCharacter(physics, character, x, z, velocity.value.$1, time.delta);
+      const [px, py, pz] = character.position;
+      transform.position.write([px, py, pz]);
+
+      // What the body really did, so a wall takes the speed that ran into it
+      velocity.value.write([(px - _before[0]) / time.delta, fall, (pz - _before[2]) / time.delta]);
+    });
+}
+
+/** Advances the walk cycle by the ground the body covers. */
+export function updateGait(world: World) {
+  world.query(Gait, R(Velocity, Global(Time)), IsPlayer).each((gait, velocity, time) => {
+    const speed = Math.hypot(velocity.value.$0, velocity.value.$2);
+    const target = Math.min(speed / WALK_SPEED, 2.2);
+    gait.amount += (target - gait.amount) * (1 - Math.exp(-8 * time.delta));
+
+    // Steps lengthen with speed: about 0.8 m at a walk and 1 m at a run
+    const stride = 0.62 + 0.12 * speed;
+    gait.phase += (speed * time.delta) / stride;
+    gait.steps = Math.floor(gait.phase);
+  });
+}
+
+/** Places the eyes: on a neck that pivots, carried by a body that bobs, sways and breathes. */
+export function updateHead(world: World) {
+  world
+    .query(Head, R(Transform, Look, Gait, Global(Time)), IsPlayer)
+    .each((head, transform, look, gait, time) => {
+      const walk = Math.min(gait.amount, 1.6);
+      const step = gait.phase * Math.PI * 2;
+      const stride = gait.phase * Math.PI;
+      // The head is lowest as a foot lands and highest over the standing leg
+      const bob = -Math.cos(step) * 0.019 * walk;
+      // The weight shifts onto each leg in turn
+      const sway = Math.sin(stride) * 0.011 * walk;
+      const breath = Math.sin(time.elapsed * 1.5);
+      const lift = breath * 0.0035;
+
+      const pitch = look.pitch + Math.sin(step + 0.7) * 0.0035 * walk + breath * 0.0012;
+      const roll = -Math.sin(stride) * 0.0045 * walk;
+      quat.setAxisAngle(_rotation, UP, look.yaw);
+      quat.rotateX(_rotation, _rotation, pitch);
+      quat.rotateZ(_rotation, _rotation, roll);
+
+      // The eyes sit ahead of the neck and above it, so looking down leans them forward
+      vec3.set(_eye, sway, 0, 0);
+      vec3.rotateY(_eye, _eye, [0, 0, 0], look.yaw);
+      const reach = vec3.transformQuat(_reach, [0, EYE_UP, -EYE_FORWARD], _rotation);
+      head.position.write([
+        transform.position.$0 + _eye[0] + reach[0],
+        transform.position.$1 + NECK_HEIGHT + bob + lift + reach[1],
+        transform.position.$2 + _eye[2] + reach[2],
+      ]);
+      head.rotation.write(_rotation);
+    });
+}

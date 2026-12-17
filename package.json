@@ -1,0 +1,34 @@
+{
+  "name": "abandoned-places",
+  "description": "Built with 🌹 create-krispya",
+  "type": "module",
+  "scripts": {
+    "dev": "vite",
+    "build": "vite build",
+    "typecheck": "tsc --build --noEmit",
+    "typecheck:watch": "tsc --build --watch",
+    "lint": "oxlint -c .config/oxlint.json",
+    "format": "prettier --config .config/prettier.json --ignore-path .config/prettierignore --write ."
+  },
+  "dependencies": {
+    "@pmndrs/klipp": "^0.20.0",
+    "koota": "0.7.0-canary.6b21363",
+    "math": "0.0.0-canary-20261216-4fdbb02a",
+    "meshoptimizer": "^1.3.0",
+    "tumble.js": "0.0.0-canary-20261215-ddc02393"
+  },
+  "devDependencies": {
+    "@types/node": "^26.6.12",
+    "@webgpu/types": "0.1.74",
+    "oxlint": "^1.98.0",
+    "oxlint-tsgolint": "^7.0.2009",
+    "prettier": "^3.10.3",
+    "typescript": "^7.0.2",
+    "vite": "^8.4.3"
+  },
+  "packageManager": "pnpm@11.13.1",
+  "engines": {
+    "pnpm": ">=11.0.0",
+    "node": ">=26.0.0"
+  }
+}

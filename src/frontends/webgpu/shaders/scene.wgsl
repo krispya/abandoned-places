@@ -1,0 +1,411 @@
+// Forward pass over the streamed floor plan.
+override CELL: f32;
+override GRID_SIZE: i32;
+override WALL_HEIGHT: f32;
+override DOOR_HEIGHT: f32;
+override DOOR_WIDTH: f32;
+override PANEL_HALF_SIZE: f32;
+
+struct Cell {
+  ambient: vec4f, // RGB and ceiling height
+  panel: vec4f,   // radiance and type (-1 is an empty socket open to the sky)
+  edges: vec4f,   // east, north, pillar half-width, sky exposure
+  reserve: vec4f, // RGB bounce and panel power when the mains drop out
+  circuit: vec4f, // RGB bounce and panel mask on the active room circuit
+  grade: vec4f, // descent axes, drop in metres, number of risers
+  finishes: vec3u, // packed linear albedo of floor, wall and ceiling
+  wear: f32,
+};
+
+struct Frame {
+  viewProj: mat4x4f,
+  // xyz, and the time in seconds
+  cameraPos: vec4f,
+  // light scale, debug view, depth into the maze, shutter fraction
+  params: vec4f,
+  previousViewProj: mat4x4f,
+  // previous time and maze depth, render width and height in pixels
+  history: vec4f,
+  // Loss of detail and the brief overlap on entering a less familiar room.
+  forgetting: vec2f,
+  // Doorway blackout before entry, mains power after entry.
+  anteroom: vec2f,
+  outage: f32, // fraction of the room circuit's output lost
+  spill: f32, // office light reaching across the threshold
+  gi: f32,
+  haze: f32,
+  probeOrigin: vec2f, // in floor-plan cells
+  fogRange: f32,
+  minFloor: f32,
+  lights: array<ShadowView, 27>,
+};
+
+struct Instance {
+  model: mat4x4f,
+  previousModel: mat4x4f,
+};
+
+struct Material {
+  tint: vec4f,
+  // rgb, and the kind of emitter: 0 flat, 1 ceiling panel
+  emissive: vec4f,
+  // roughness factor, metallic constant, normal scale, ao strength
+  params: vec4f,
+  roughMask: vec4f,
+  aoMask: vec4f,
+  metalMask: vec4f,
+  // surface detail, contrast of the colour map, metres per repeat, 1 to cut out what is clear
+  detail: vec4f,
+  // The colour map's mean
+  average: vec4f,
+};
+
+@group(0) @binding(0) var<uniform> frame: Frame;
+@group(0) @binding(1) var<storage, read> cells: array<Cell>;
+@group(0) @binding(2) var<storage, read> instances: array<Instance>;
+
+@group(1) @binding(0) var<uniform> material: Material;
+@group(1) @binding(1) var surfaceSampler: sampler;
+@group(1) @binding(2) var colorTexture: texture_2d<f32>;
+@group(1) @binding(3) var normalTexture: texture_2d<f32>;
+@group(1) @binding(4) var roughTexture: texture_2d<f32>;
+@group(1) @binding(5) var aoTexture: texture_2d<f32>;
+
+fn cellAt(index: vec2i) -> Cell {
+  let local = ((index % GRID_SIZE) + GRID_SIZE) % GRID_SIZE;
+  return cells[local.y * GRID_SIZE + local.x];
+}
+
+fn pcg(value: u32) -> u32 {
+  let state = value * 747796405u + 2891336453u;
+  let word = ((state >> ((state >> 28u) + 4u)) ^ state) * 277803737u;
+  return (word >> 22u) ^ word;
+}
+
+fn supply(cell: Cell) -> f32 {
+  return mix(cell.reserve.w, 1.0, frame.anteroom.y) * (1.0 - frame.outage * cell.circuit.w);
+}
+
+fn panelPower(cell: Cell, roomPower: f32, officePower: f32) -> f32 {
+  let cut = select(roomPower, frame.anteroom.x, cell.panel.w == 3.0);
+  return supply(cell) * select(cut, officePower, cell.reserve.w == 1.0);
+}
+
+// Keep the light and its ballast in step with level/flicker.ts.
+fn radiance(index: vec2i, panel: vec4f) -> vec3f {
+  if (panel.w != 2.0) { return panel.rgb; }
+  let seed = pcg(pcg(bitcast<u32>(index.x)) + bitcast<u32>(index.y));
+  let time = frame.cameraPos.w;
+  let spell = u32(floor(time * 0.45 + f32(seed & 255u) / 256.0));
+  let stutter = f32(pcg(seed + spell * 7919u)) / 4294967296.0 > 0.6;
+  let wave = f32(pcg(seed ^ (u32(floor(time * 14.0)) * 104729u))) / 4294967296.0;
+  return panel.rgb * select(0.9 + 0.1 * wave, 0.12 + 0.88 * wave * wave, stutter);
+}
+
+fn inOffice(p: vec3f) -> bool {
+  return p.z > -2.0*CELL && p.z < CELL && p.x > -CELL && p.x < 2.0*CELL;
+}
+
+fn windowDirection() -> vec3f {
+  return normalize(vec3f(-1,0.36,0.49));
+}
+
+fn windowLight(p: vec3f, footprint: f32) -> vec3f {
+  let travel = p.x + CELL - 0.13;
+  let pane = p.yz + vec2f(0.36, 0.49) * travel - vec2f(1.65, -0.5*CELL);
+  let penumbra = 0.004 + 0.009 * travel + footprint;
+  let bounds = 1.0 - smoothstep(vec2f(0.68,0.94)-penumbra,vec2f(0.68,0.94)+penumbra,abs(pane));
+  let slat = abs(fract(pane.x / 0.08 + 0.5) - 0.5) * 0.08;
+  let stripe = smoothstep(0.013-penumbra,0.013+penumbra,slat);
+  return vec3f(1.08,0.65,0.26)*bounds.x*bounds.y*(0.21+stripe);
+}
+
+fn indirect(index: vec2i) -> vec4f {
+  let cell = cellAt(index);
+  let powered = max(vec3f(0.0), cell.ambient.rgb - frame.outage * cell.circuit.rgb);
+  return vec4f(mix(cell.reserve.rgb, powered, frame.anteroom.y), cell.edges.w);
+}
+
+fn bounce(p: vec2f) -> vec4f {
+  let g = p / CELL - 0.5;
+  let c = vec2i(floor(g));
+  let w = fract(g);
+  let a = mix(indirect(c), indirect(c + vec2i(1,0)), w.x);
+  let b = mix(indirect(c + vec2i(0,1)), indirect(c + vec2i(1,1)), w.x);
+  let light = mix(a,b,w.y);
+  let fill = mix(0.009, 0.012, frame.anteroom.y);
+  return vec4f(light.rgb * vec3f(0.082,0.069,0.048) + fill, light.w);
+}
+
+struct VertexIn {
+  @location(0) position: vec3f,
+  @location(1) normal: vec3f,
+  @location(2) uv: vec2f,
+};
+
+struct VertexOut {
+  @builtin(position) clip: vec4f,
+  @location(0) worldPos: vec3f,
+  @location(1) normal: vec3f,
+  @location(2) uv: vec2f,
+  @location(3) previousClip: vec4f,
+};
+
+@vertex
+fn vs(in: VertexIn, @builtin(instance_index) instance: u32) -> VertexOut {
+  let model = instances[instance].model;
+  let world = model * vec4f(in.position, 1.0);
+  var out: VertexOut;
+  let previous = instances[instance].previousModel * vec4f(in.position, 1.0);
+  out.clip = frame.viewProj * world;
+  out.previousClip = frame.previousViewProj * previous;
+  out.worldPos = world.xyz;
+  out.normal = (model * vec4f(in.normal, 0.0)).xyz;
+  out.uv = in.uv;
+  return out;
+}
+
+struct SceneOutput {
+  @location(0) colorDepth: vec4f,
+  @location(1) velocity: vec2f,
+};
+
+// Interpolate homogeneous coordinates before dividing. This also handles long walls
+// seen at a grazing angle and rotating models whose corners move at different speeds.
+fn motionVector(pixel: vec2f, old: vec4f) -> vec2f {
+  let previousUv = old.xy / max(old.w, 0.001) * vec2f(0.5, -0.5) + 0.5;
+  let pixels = pixel - previousUv * frame.history.zw;
+  let sweep = select(vec2f(0.0), pixels * frame.params.w, old.w > 0.0);
+  return clamp(sweep, vec2f(-128.0), vec2f(128.0));
+}
+
+fn sceneOutput(in: VertexOut, color: vec3f) -> SceneOutput {
+  return SceneOutput(vec4f(color, 1.0 / in.clip.w), motionVector(in.clip.xy, in.previousClip));
+}
+
+// Tangent frame from screen derivatives, so meshes need no tangents
+fn perturbNormal(n: vec3f, p: vec3f, uv: vec2f, tangentNormal: vec3f) -> vec3f {
+  let dp1 = dpdx(p);
+  let dp2 = dpdy(p);
+  let duv1 = dpdx(uv);
+  let duv2 = dpdy(uv);
+  let dp2perp = cross(dp2, n);
+  let dp1perp = cross(n, dp1);
+  let t = dp2perp * duv1.x + dp1perp * duv2.x;
+  let b = dp2perp * duv1.y + dp1perp * duv2.y;
+  let scale = inverseSqrt(max(max(dot(t, t), dot(b, b)), 1e-12));
+  // WebGPU screen Y points down. Both cotangents above carry the negative screen determinant.
+  return normalize(-t * (scale * tangentNormal.x) - b * (scale * tangentNormal.y) + n * tangentNormal.z);
+}
+
+// Look through the glass into another floor of the building. Intersect the
+// sightline with the repeating grid instead of streaming an inaccessible maze.
+fn endlessOffice(p: vec3f) -> vec3f {
+  let ray = normalize(p - frame.cameraPos.xyz);
+  let ceiling = ray.y > 0.0;
+  let height = select(0.0, 3.3, ceiling);
+  let distance = min(90.0, abs(height - p.y) / max(abs(ray.y), 0.001));
+  let tile = p.xz + ray.xz * distance;
+  let pitch = 2.0 * CELL;
+  let grid = abs(fract(tile / pitch) - 0.5) * pitch;
+  let light = 1.0 - smoothstep(0.45, 0.57, max(grid.x, grid.y));
+  let spread = exp(-0.72 * dot(grid, grid));
+  let paper = vec3f(0.29, 0.215, 0.127);
+  let dusk = smoothstep(0.46,0.96,frame.params.z);
+  let tint = mix(vec3f(1.0,0.8,0.49),vec3f(0.6,0.7,1.0),dusk);
+  let mist = mix(vec3f(0.029,0.022,0.016),vec3f(0.055,0.032,0.089),dusk);
+  var lightPool = (0.08 + 0.19 * spread) * paper;
+  if (ceiling) {
+    let seam = min(abs(fract(tile.x / 0.6)-0.5),abs(fract(tile.y / 0.6)-0.5));
+    lightPool = tint * (0.043 + 0.092 * spread + 2.1 * light - 0.017 * step(seam,0.034));
+  }
+  var color = mix(mist,lightPool,exp(-0.066*distance));
+  // Occlude the floor and its reflected pools of light with rows of columns.
+  let stride = pitch / max(-ray.z,0.001);
+  for (var i = 8; i >= 0; i--) {
+    let t = (f32(i)+0.5) * stride;
+    if (t >= distance) { continue; }
+    let x = abs(fract((p.x + ray.x*t)/pitch + 0.5)-0.5)*pitch;
+    let column = 1.0-smoothstep(0.16,0.19+0.002*t,x);
+    let occluder = mix(mist,paper * (0.09 + 0.37*x),exp(-0.072*t));
+    color = mix(color,occluder,column);
+  }
+  return color;
+}
+
+@fragment
+fn fs(in: VertexOut, @builtin(front_facing) front: bool) -> SceneOutput {
+
+  // Different rolls jump in UV space. Use the original UV gradients for filtering.
+  let dx = dpdx(in.uv);
+  let dy = dpdy(in.uv);
+  let metres = in.uv * material.detail.z;
+  let paper = material.detail.x == 1.0;
+  var batch = 0.0;
+  var roll = vec2f(0.0);
+  if (paper) {
+    // The mirrored halves of a fold differ by a multiple of 40 cells.
+    // Repeating every eight planes keeps their weathering in register.
+    let plane = round(dot(in.worldPos / CELL - 0.5, in.normal));
+    batch = plane - 8.0 * floor(plane / 8.0);
+    roll = paperOffset(metres, batch);
+  }
+  let uv = in.uv + roll;
+  let colorSample = textureSampleGrad(colorTexture, surfaceSampler, uv, dx, dy);
+  // Leaves are cards with the leaf painted on
+  if (material.detail.w > 0.5 && colorSample.a * material.tint.a < 0.4) {
+    discard;
+  }
+  let normalSample = textureSampleGrad(normalTexture, surfaceSampler, uv, dx, dy).xyz * 2.0 - 1.0;
+  let roughSample = textureSampleGrad(roughTexture, surfaceSampler, uv, dx, dy);
+  let aoSample = textureSampleGrad(aoTexture, surfaceSampler, uv, dx, dy);
+
+  let colorMap = mix(material.average.rgb, colorSample.rgb, material.detail.y);
+  let roughMap = clamp(dot(roughSample, material.roughMask) * material.params.x, 0.045, 1.0);
+  var finish = SurfaceFinish(colorMap, 1.0, roughMap);
+  var wear = 0.0;
+  if (material.detail.x >= 1.0 && material.detail.x <= 3.0) {
+    wear = surfaceWear(in.worldPos.xz + 0.01 * in.normal.xz);
+  }
+  if (paper) {
+    finish = paperFinish(metres, in.worldPos.y, batch, roll, wear, colorMap, roughMap);
+  } else if (material.detail.x == 2.0) {
+    finish = carpetFinish(metres, in.worldPos.xz, wear, colorMap, roughMap);
+  } else if (material.detail.x == 3.0) {
+    finish.color *= ceilingWear(metres * vec2f(1,-1), wear);
+  }
+  // Keep the waterline visible as the higher strips of paper dissolve.
+  let structure = material.detail.x == 0.0;
+  let dissolved = lostDetail(in.worldPos) * select(1.0, 0.64, structure);
+  let loss = dissolved * mix(0.22, 1.0, smoothstep(0.0, 0.3 + 1.2 * wear, in.worldPos.y));
+  let base = mix(finish.color * material.tint.rgb, vec3f(0.59,0.535,0.45), loss);
+  let normalScale = material.params.z * finish.relief * (1.0 - loss);
+  let rough = mix(finish.roughness, 0.92, loss);
+
+  var geometric = normalize(in.normal);
+  if (!front) {
+    geometric = -geometric;
+  }
+  // The maps are OpenGL style, and v runs down the image here, so green flips
+  let n = perturbNormal(
+    geometric,
+    in.worldPos,
+    in.uv,
+    vec3f(normalSample.x * normalScale, -normalSample.y * normalScale, normalSample.z)
+  );
+
+  // Let the office light spread over the first floor cell during the cut.
+  // Keep other surfaces dark beyond the door frame.
+  let depth = -2.0 * CELL - in.worldPos.z;
+  let officeSide = 1.0 - smoothstep(-WALL_THICKNESS, WALL_THICKNESS, depth);
+  let roomPower = mix(frame.anteroom.x, 1.0, officeSide);
+  let onFloor = in.worldPos.y < 0.001 && geometric.y > 0.9;
+  let spillReach = select(WALL_THICKNESS, CELL, onFloor);
+  let spill = 1.0 - smoothstep(0.5 * WALL_THICKNESS, spillReach, depth);
+  let spillPower = mix(frame.spill, 1.0, officeSide);
+  let officePower = mix(min(frame.anteroom.x, frame.anteroom.y), spillPower, spill * spill);
+  let lightScale = frame.params.x;
+  let distance = length(frame.cameraPos.xyz - in.worldPos);
+  let haze = rangeFade(distance);
+  if (material.detail.x == 9.0) {
+    let gallery = endlessOffice(in.worldPos) * mix(0.04, 1.0, frame.anteroom.y);
+    return sceneOutput(in, mix(HALL_FOG,gallery,haze) * lightScale * roomPower);
+  }
+  if (material.emissive.w > 0.5) {
+    let index = vec2i(floor(in.worldPos.xz / CELL));
+    let cell = cellAt(index);
+    let glow = diffuser(in.uv, radiance(index,cell.panel), cell.panel.w == 2.0) * panelPower(cell, roomPower, officePower);
+    return sceneOutput(in, mix(HALL_FOG * roomPower, glow, haze) * lightScale);
+  }
+
+  // Broaden the specular lobe where a pixel spans several surface directions.
+  let nx = dpdx(n);
+  let ny = dpdy(n);
+  let variance = min(0.09, 0.16 * (dot(nx, nx) + dot(ny, ny)));
+  let roughness = min(1.0, sqrt(sqrt(rough * rough * rough * rough + variance)));
+  let metallic = clamp(dot(roughSample, material.metalMask) + material.params.y, 0.0, 1.0) * (1.0-loss);
+  let ao = mix(1.0, dot(aoSample, material.aoMask), material.params.w * (1.0-loss));
+
+  let albedo = base * (1.0 - metallic);
+  let f0 = mix(vec3f(0.04), base, metallic);
+  let v = normalize(frame.cameraPos.xyz - in.worldPos);
+  let nov = clamp(dot(n, v), 1e-3, 1.0);
+  let p = in.worldPos + geometric * 0.005;
+  let sky = atmosphere();
+  let indirectLight = bounce(p.xz);
+  let exposure = indirectLight.a;
+  let ambient = roomPower * (diffuseBounce(p, geometric, indirectLight.rgb * (1.0 - 0.13 * n.y))
+    + exposure * sky.fill * (0.63 + 0.37 * n.y));
+  var diffuse = vec3f(0.0);
+  var specular = vec3f(0.0);
+  var open = 0.0;
+  if (exposure > 0.0) {
+    let top = p + sky.sun * (max(0.0,WALL_HEIGHT + 0.5 - p.y) / sky.sun.y);
+    // Thin leaves transmit a portion of the sunlight on their back face.
+    let facing = dot(n,sky.sun);
+    let through = select(0.0, 0.34 * max(-facing,0.0), material.detail.w > 0.5);
+    let sun = sky.key * (max(facing,0.0) + through) * min(1.0, 12.0 * exposure);
+    open += luminance(sun);
+    let skyVisible = transmission(p,top,true);
+    if (skyVisible > 0.0) {
+      diffuse += sun * skyVisible * propVisibility(p, frame.lights[0]);
+    }
+  }
+  // Oblique light through the slats of the west window in the office.
+  if (inOffice(p)) {
+    let sun = windowLight(p,0.0) * max(0.0,dot(n,windowDirection()));
+    if (sun.r > 0.0) { diffuse += sun * propVisibility(p,frame.lights[1]); }
+  }
+  let nearest = vec2i(round((p.xz / CELL - 0.5) * 0.5)) * 2;
+  let centre = vec2i(floor((frame.cameraPos.xz / CELL - 0.5) * 0.5 + 0.5));
+  for (var i = 0; i < 9; i++) {
+    let index = nearest + (vec2i(i % 3, i / 3) - 1) * 2;
+    let cell = cellAt(index);
+    if (cell.panel.w < 0.5) { continue; }
+    let xz = (vec2f(index) + 0.5) * CELL;
+    let q = vec3f(xz.x, cell.ambient.w - 0.008, xz.y);
+    let d = length(p - q);
+    let reach = max(7.2, q.y+3.2);
+    if (q.y <= p.y || d >= reach) { continue; }
+    let light = RectLight(vec4f(q,1), vec4f(PANEL_HALF_SIZE,0,0,0), vec4f(0,0,PANEL_HALF_SIZE,0),
+      vec4f(0,-1,0,0),cell.panel);
+    let ff = rectDiffuse(n,rectFormFactor(p, light));
+    if (ff <= 0.0) { continue; }
+    let incident = radiance(index, cell.panel) * panelPower(cell, roomPower, officePower) * (1.0 - smoothstep(reach-1.7,reach,d));
+    open += luminance(incident) * ff;
+    var strength = transmission(p,q,false);
+    if (strength <= 0.0) { continue; }
+    let tile = index / 2 - centre;
+    if (all(abs(tile) <= vec2i(2))) {
+      let shadow = frame.lights[2 + (tile.y + 2) * 5 + tile.x + 2];
+      let offset = abs(q.xz-frame.cameraPos.xz);
+      let fade = smoothstep(4.0*CELL,5.0*CELL,max(offset.x,offset.y));
+      strength *= mix(propVisibility(p,shadow),1.0,fade);
+    }
+    let visible = incident * strength;
+    diffuse += visible * ff;
+    specular += visible * rectSpecular(p,n,v,roughness,f0,light,ff);
+  }
+  let visibility = luminance(diffuse) / max(open, 1e-4);
+  let specularOcclusion = clamp(pow(nov + ao, exp2(-16.0 * roughness - 1.0)) - 1.0 + ao, 0.0, 1.0);
+  var color = albedo * (diffuse + ambient * ao);
+  color += specular;
+  color += ambient * envBrdfApprox(f0, roughness, nov) * specularOcclusion;
+  color += material.emissive.rgb * roomPower;
+  color = overlap(color, in.worldPos, -v, dissolved * select(1.0, 0.28, structure));
+
+  let debug = frame.params.y;
+  if (debug > 0.5 && debug < 1.5) {
+    color = ambient;
+  } else if (debug > 1.5 && debug < 2.5) {
+    color = vec3f(visibility);
+  } else if (debug > 2.5 && debug < 3.5) {
+    color = n * 0.5 + 0.5;
+  } else if (debug > 3.5) {
+    color = base;
+  }
+
+  // The post pass reads linear view depth from the unused alpha channel.
+  let mist = select(HALL_FOG, vec3f(0), debug > 0.5);
+  return sceneOutput(in, mix(mist * roomPower, color, haze) * lightScale);
+}

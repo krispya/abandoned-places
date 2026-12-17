@@ -1,0 +1,33 @@
+import { createWorld as createKootaWorld } from 'koota';
+import { Camera, CameraMotion, View, Viewport } from './camera/traits.ts';
+import { Dream } from './dream/traits.ts';
+import { LookInput, MoveInput } from './input/traits.ts';
+import { levelActions } from './level/actions.ts';
+import { CELL, createMaze } from './level/maze.ts';
+import { DoorCycle, IsChunkLoader, Passage, FloorPlan, Outage } from './level/traits.ts';
+import { physicsActions } from './physics/actions.ts';
+import type { PhysicsContext } from './physics/context.ts';
+import { playerActions } from './player/actions.ts';
+import { Time } from './time/traits.ts';
+
+/** A world with a maze nobody has walked before, and the player standing where it begins. */
+export function createWorld(physics: PhysicsContext, seed?: number) {
+  const world = createKootaWorld();
+  world.add(
+    Time,
+    MoveInput,
+    LookInput,
+    Dream,
+    Passage,
+    DoorCycle,
+    Outage,
+    FloorPlan(createMaze(seed))
+  );
+  world.add(Camera, CameraMotion, Viewport, View);
+  physicsActions(world).connect(physics);
+
+  const middle = CELL / 2;
+  levelActions(world).loadAround(middle, middle, 1);
+  playerActions(world).spawn([middle, 0, middle]).add(IsChunkLoader);
+  return world;
+}

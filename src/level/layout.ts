@@ -1,0 +1,346 @@
+import { shapeRoom, type Descent } from './floors.ts';
+
+/** The plan is generated in squares, with shared openings decided by the edge owner. */
+export const SPAN = 20;
+export const Edge = { open: 0, wall: 1, doorway: 2 } as const;
+export type Edge = (typeof Edge)[keyof typeof Edge];
+export type Maze = { seed: number };
+export const cellKey = (x: number, z: number) => (x + 33554432) * 67108864 + (z + 33554432);
+
+// The same mixing function the shaders use, so both can tell the same lies about a place
+function pcg(value: number): number {
+  const state = (Math.imul(value, 747796405) + 2891336453) >>> 0;
+  const word = Math.imul((state >>> ((state >>> 28) + 4)) ^ state, 277803737) >>> 0;
+  return ((word >>> 22) ^ word) >>> 0;
+}
+
+/** A whole number from 0 to 2^32 that depends on the seed, a place and a purpose. */
+export function hash(maze: Maze, x: number, z: number, salt: number): number {
+  return pcg((pcg((pcg((maze.seed ^ salt) >>> 0) + (x | 0)) >>> 0) + (z | 0)) >>> 0);
+}
+
+/** The same as a number from 0 to 1. */
+export const rand = (maze: Maze, x: number, z: number, salt: number) =>
+  hash(maze, x, z, salt) / 4294967296;
+
+export const themes = [
+  'office',
+  'waiting',
+  'tunnel',
+  'gallery',
+  'atrium',
+  'garden',
+  'horizon',
+] as const;
+export const anterooms = ['empty', 'records', 'hall', 'waiting'] as const;
+type Anteroom = (typeof anterooms)[number];
+type Kind = (typeof themes)[number] | 'bay' | 'passage' | 'alcove' | 'anteroom';
+export type Room = {
+  x: number;
+  z: number;
+  width: number;
+  length: number;
+  kind: Kind;
+  variant: number;
+  stage: number;
+  /** The room origin identifies its lighting circuit. Zero skips local outages. */
+  circuit: number;
+  /** Fewest open room boundaries to the landmark in this wing. */
+  crossings: number;
+};
+export type Site = {
+  room: Room;
+  east: Edge;
+  north: Edge;
+  pillar: boolean;
+  void: boolean;
+  reserve?: number;
+  descent?: Descent;
+  roof?: number;
+};
+export const sector = (cell: number) => Math.floor((cell + SPAN / 2) / SPAN);
+export const centre = (start: number, size: number) => start + Math.floor(size / 2);
+/** The last ceiling panel and the desk below it share the regular two-cell light grid. */
+export const underPanel = (room: Room, x: number, z: number) =>
+  x === 2 * Math.round(centre(room.x, room.width) / 2) &&
+  z === 2 * Math.round(centre(room.z, room.length) / 2);
+type Link = {
+  a: Room;
+  b: Room;
+  vertical: boolean;
+  line: number;
+  start: number;
+  end: number;
+  open: boolean;
+};
+
+function buildWing(maze: Maze, sx: number, sz: number, anteroom: Anteroom) {
+  const left = sx * SPAN - SPAN / 2,
+    back = sz * SPAN - SPAN / 2;
+  let sequence = 0;
+  const roll = () => rand(maze, sx, sz, 1000 + sequence++);
+  const range = (min: number, max: number) => min + Math.floor(roll() * (max - min + 1));
+  const radius = Math.max(Math.abs(sx), Math.abs(sz));
+  const stage = radius < themes.length ? radius : range(1, themes.length - 1);
+  const kind = themes[stage]!;
+  const rooms: Room[] = [];
+  const sites: Site[] = [];
+  const at = (x: number, z: number) => sites[(z - back) * SPAN + x - left]!;
+  const fill = (x: number, z: number, width: number, length: number, kind: Kind) => {
+    // Use a separate roll so the floor plan and its circuits survive regeneration.
+    const intermittent = kind !== 'office' && kind !== 'anteroom' && rand(maze, x, z, 801) < 0.25;
+    const circuit = intermittent ? cellKey(x, z) : 0;
+    const room = {
+      x,
+      z,
+      width,
+      length,
+      kind,
+      stage,
+      circuit,
+      variant: range(0, 65535),
+      crossings: Infinity,
+    };
+    rooms.push(room);
+    for (let dz = 0; dz < length; dz++)
+      for (let dx = 0; dx < width; dx++) {
+        sites[(z - back + dz) * SPAN + x - left + dx] = {
+          room,
+          east: dx === width - 1 ? Edge.wall : Edge.open,
+          north: dz === length - 1 ? Edge.wall : Edge.open,
+          pillar: false,
+          void: false,
+        };
+      }
+    return room;
+  };
+
+  // Leave a recognizable place somewhere inside each wing. Which side
+  // leads to it and how many other rooms you pass changes with the cuts.
+  const size = kind === 'gallery' || kind === 'horizon' ? range(10, 14) : range(5, 8);
+  const w = kind === 'office' ? 3 : kind === 'tunnel' ? 7 : size;
+  const h = kind === 'office' ? 3 : kind === 'tunnel' ? 9 : range(5, Math.min(size + 1, 11));
+  const ax =
+    kind === 'office' ? -1 : kind === 'tunnel' ? sx * SPAN - 3 : left + range(3, SPAN - w - 3);
+  const az =
+    kind === 'office' ? -2 : kind === 'tunnel' ? sz * SPAN - 4 : back + range(3, SPAN - h - 3);
+  const anchor = fill(ax, az, w, h, kind);
+
+  function divide(x: number, z: number, width: number, length: number) {
+    const long = Math.max(width, length),
+      short = Math.min(width, length);
+    // The bay straight ahead needs two side aisles and at least four rows.
+    const entrance = kind === 'office' && x === ax && z + length === az;
+    if (long <= 4 || (long <= 8 && (short === 1 || width * length <= range(12, 34)))) {
+      const type =
+        short === 1 ? 'passage' : short > 2 && long < 6 && roll() < 0.34 ? 'alcove' : 'bay';
+      fill(x, z, width, length, entrance ? 'anteroom' : type);
+      return;
+    }
+    const alongX = width === length ? roll() < 0.5 : width > length;
+    // Occasional full-length strips connect several rooms along one side.
+    const cut =
+      short >= 3 && roll() < (stage === 2 ? 0.45 : 0.21)
+        ? roll() < 0.5
+          ? 1
+          : long - 1
+        : range(2, long - 2);
+    if (alongX) {
+      divide(x, z, cut, length);
+      divide(x + cut, z, width - cut, length);
+    } else {
+      const split = entrance ? Math.min(cut, length - 4) : cut;
+      divide(x, z, width, split);
+      divide(x, z + split, width, length - split);
+    }
+  }
+  const across = roll() < 0.5 && kind !== 'office';
+  divide(left, across ? az : back, ax - left, across ? h : SPAN);
+  divide(ax + w, across ? az : back, left + SPAN - ax - w, across ? h : SPAN);
+  divide(across ? left : ax, back, across ? SPAN : w, az - back);
+  divide(across ? left : ax, az + h, across ? SPAN : w, back + SPAN - az - h);
+
+  // Each shared stretch of wall is a possible connection.
+  const links: Link[] = [];
+  const cut = (vertical: boolean, line: number, along: number, edge: Edge) => {
+    if (vertical) at(line - 1, along).east = edge;
+    else at(along, line - 1).north = edge;
+  };
+  for (const vertical of [true, false]) {
+    const origin = vertical ? left : back;
+    const base = vertical ? back : left;
+    const read = (line: number, along: number) =>
+      vertical ? at(line, along).room : at(along, line).room;
+    for (let line = origin + 1; line < origin + SPAN; line++) {
+      for (let start = base; start < base + SPAN;) {
+        const a = read(line - 1, start),
+          b = read(line, start);
+        let end = start + 1;
+        while (end < base + SPAN && read(line - 1, end) === a && read(line, end) === b) end++;
+        if (a !== b) links.push({ a, b, vertical, line, start, end, open: false });
+        start = end;
+      }
+    }
+    // The west and south edges of the adjacent wings use these same cells.
+    for (let j = 0; j < 3; j++) {
+      const offset = base + 1 + j * 6 + range(0, 3);
+      cut(vertical, origin + SPAN, offset, Edge.open);
+      if (roll() < 0.4) cut(vertical, origin + SPAN, offset + 1, Edge.open);
+    }
+  }
+  const components = new Map(rooms.map((room, i) => [room, i]));
+  const neighbors = new Map(rooms.map((room) => [room, new Array<Room>()]));
+  function join(link: Link, position?: number) {
+    const { a, b, vertical, line, start, end } = link;
+    const group = components.get(a)!;
+    const other = components.get(b)!;
+    if (position === undefined && group !== other)
+      for (const room of rooms) if (components.get(room) === other) components.set(room, group);
+    neighbors.get(a)!.push(b);
+    neighbors.get(b)!.push(a);
+    link.open = true;
+    const framed =
+      position !== undefined || ((a.kind === 'alcove' || b.kind === 'alcove') && roll() < 0.44);
+    const span = framed ? 1 : Math.min(end - start, roll() < 0.62 ? 1 : range(2, 3));
+    const from = position ?? range(start, end - span);
+    for (let i = from; i < from + span; i++)
+      cut(vertical, line, i, framed ? Edge.doorway : Edge.open);
+  }
+  const ordinary: Link[] = [];
+  for (const link of links) {
+    if ((kind === 'office' || kind === 'tunnel') && (link.a === anchor || link.b === anchor)) {
+      // The office opens only toward the anteroom. The tunnel needs both ends.
+      if (link.vertical || (kind === 'office' && link.line !== az)) continue;
+      const door = kind === 'office' ? 0 : ax + (anchor.variant % 2 === 0 ? 0 : 6);
+      if (link.start <= door && link.end > door) join(link, door);
+    } else ordinary.push(link);
+  }
+  // Connect every room, then break up cul-de-sacs and leave cross routes.
+  for (let i = ordinary.length - 1; i > 0; i--) {
+    const j = range(0, i);
+    [ordinary[i], ordinary[j]] = [ordinary[j]!, ordinary[i]!];
+  }
+  for (const link of ordinary) if (components.get(link.a) !== components.get(link.b)) join(link);
+  for (const link of ordinary) {
+    if (
+      !link.open &&
+      (neighbors.get(link.a)!.length < 2 || neighbors.get(link.b)!.length < 2 || roll() < 0.29)
+    )
+      join(link);
+  }
+
+  // Count after opening the shortcuts. A loop back to the same room should
+  // always reach the same threshold, whichever branch the player took.
+  anchor.crossings = 0;
+  const queue = [anchor];
+  for (const room of queue) {
+    for (const next of neighbors.get(room)!) {
+      if (next.crossings !== Infinity) continue;
+      next.crossings = room.crossings + 1;
+      queue.push(next);
+    }
+  }
+
+  for (const room of rooms) {
+    const { x, z, width, length } = room;
+    shapeRoom(room, at);
+    if (room.kind === 'anteroom') {
+      // Never cut the perimeter or consume a random number here. All four
+      // interiors have the same exits and the same maze beyond them.
+      const middle = centre(x, width);
+      // Keep a weak panel behind the partition and, where the plan allows
+      // it, a second one around the corner in an adjoining bay.
+      const behind = z + length - 4;
+      at(middle, behind).reserve = 0.18;
+      for (const row of [behind, behind + 2, behind - 2]) {
+        if (row < z) continue;
+        if (at(x + width - 1, row).east !== Edge.wall) {
+          at(x + width, row).reserve = 0.14;
+          break;
+        }
+        if (at(x - 1, row).east !== Edge.wall) {
+          at(x - 1, row).reserve = 0.14;
+          break;
+        }
+      }
+      if (anteroom === 'hall') {
+        at(middle, z).north = Edge.wall;
+        for (let row = z; row < z + length - 1; row += 2) {
+          at(middle - 1, row).pillar = at(middle, row).pillar = true;
+        }
+      } else {
+        const partition = z + length - (anteroom === 'waiting' ? 4 : 3);
+        at(middle, partition).north = Edge.wall;
+        if (anteroom === 'records') at(middle - 1, partition).north = Edge.wall;
+      }
+    }
+    if (room.kind === 'gallery') {
+      for (let dx = 1; dx < width - 1; dx += 2)
+        for (let dz = 1; dz < length - 1; dz += 2) at(x + dx, z + dz).pillar = true;
+    }
+    // Alternate short returns in long, two-cell bays. Each leaves a full
+    // lane around its tip and space to switch sides before the next one.
+    if (room.kind === 'bay' && Math.min(width, length) === 2 && at(x, z).roof && room.variant & 8) {
+      const alongX = width > length;
+      for (let i = 2; i < Math.max(width, length) - 1; i += 2) {
+        const lane = (i / 2 + room.variant) % 2;
+        cut(alongX, (alongX ? x : z) + i, (alongX ? z : x) + lane, Edge.wall);
+      }
+    }
+    if (room.kind !== 'bay' || Math.min(width, length) < 3) continue;
+    // A partition stops short of one or both ends. It never divides a
+    // room completely, even when the nearest entrance is around a corner.
+    if (roll() < 0.68) {
+      const vertical = width > length;
+      const line = (vertical ? x : z) + range(1, (vertical ? width : length) - 1);
+      const base = vertical ? z : x;
+      const from = range(0, 1);
+      const end = (vertical ? length : width) - (from ? range(0, 1) : 1);
+      for (let j = from; j < end; j++) cut(vertical, line, base + j, Edge.wall);
+    } else {
+      at(x + range(0, width - 2), z + range(0, length - 2)).pillar = true;
+    }
+  }
+  if (kind === 'tunnel') {
+    // Matched U-bends hidden inside the plan. Each has one real entrance.
+    const leg = (dx: number, dz: number) =>
+      Math.abs(dz) >= 2 && (Math.abs(dz) === 2 || Math.abs(dx) === 3);
+    for (let dz = -4; dz <= 4; dz++)
+      for (let dx = -3; dx <= 3; dx++) {
+        const site = at(ax + dx + 3, az + dz + 4);
+        site.void = !leg(dx, dz);
+        if (dx < 3 && leg(dx, dz) !== leg(dx + 1, dz)) site.east = Edge.wall;
+        if (dz < 4 && leg(dx, dz) !== leg(dx, dz + 1)) site.north = Edge.wall;
+      }
+  }
+  return { at, rooms, anchor };
+}
+
+/** Cache only the neighborhood being streamed. A discarded wing regenerates exactly. */
+export function createLayout(maze: Maze) {
+  const cache = new Map<string, ReturnType<typeof buildWing>>();
+  let anteroom: Anteroom = 'empty';
+  function wing(sx: number, sz: number) {
+    const key = sx + ',' + sz;
+    let plan = cache.get(key);
+    if (!plan) {
+      plan = buildWing(maze, sx, sz, anteroom);
+      if (cache.size >= 36) cache.delete(cache.keys().next().value!);
+      cache.set(key, plan);
+    }
+    return plan;
+  }
+  return {
+    seed: maze.seed,
+    wing,
+    at: (x: number, z: number) => wing(sector(x), sector(z)).at(x, z),
+    get anteroom() {
+      return anteroom;
+    },
+    cycleAnteroom() {
+      anteroom = anterooms[(anterooms.indexOf(anteroom) + 1) % anterooms.length]!;
+      cache.delete('0,0');
+    },
+  };
+}
+export type Layout = ReturnType<typeof createLayout>;

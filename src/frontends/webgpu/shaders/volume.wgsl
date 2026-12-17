@@ -1,0 +1,85 @@
+// Cumulative in-scattering and transmittance along each view ray. Quadratic
+// spacing spends the depth resolution on doorways close to the eye.
+@group(0) @binding(10) var air: texture_storage_3d<rgba16float,write>;
+
+// A single lookup in the cached shadow map is enough at this resolution.
+fn airShadow(p: vec3f, light: ShadowView) -> f32 {
+  if (light.tile.z == 0.0) { return 1.0; }
+  let q = projectShadow(p,light.source);
+  let uv = q.xy * (0.5/max(q.w,0.001)) + 0.5;
+  if (any(abs(uv - 0.5) > vec2f(0.48))) { return 1.0; }
+  let pixel = vec2i((light.tile.xy + uv*light.tile.z) * vec2f(textureDimensions(propDepth)));
+  let blocker = textureLoad(propDepth,pixel,0) * DEPTH_SPAN;
+  return 1.0-smoothstep(0.02,0.12,q.z-blocker);
+}
+
+fn airLight(p: vec3f, ray: vec3f, footprint: f32) -> vec3f {
+  let cell = cellAt(vec2i(floor(p.xz/CELL)));
+  if (p.y > cell.ambient.w || p.y < frame.minFloor) { return vec3f(0); }
+  let gain = mix(1.0,frame.anteroom.x,smoothstep(-0.1,0.1,-2.0*CELL-p.z));
+  let fill = textureSampleLevel(probeLight,probeSampler,probeUv(p),0).rgb;
+  var energy = mix(indirect(vec2i(floor(p.xz/CELL))).rgb*0.05,fill,probeReach(p))*0.52;
+  // A local pool under each fluorescent diffuser. Fade it out before
+  // crossing into the next fixture's footprint.
+  let nearest = vec2i(round((p.xz / CELL - 0.5) * 0.5));
+  let index = nearest * 2;
+  let panel = cellAt(index);
+  let center = (vec2f(index)+0.5)*CELL;
+  let q = vec3f(center.x,panel.ambient.w-0.008,center.y);
+  let delta = q-p;
+  let radial = length(delta.xz);
+  if (panel.panel.w > 0.5 && delta.y > 0.0 && radial < CELL) {
+    let d2 = max(dot(delta,delta),0.01);
+    let direction = delta * inverseSqrt(d2);
+    let beam = 1.0-smoothstep(0.46,min(CELL,0.95 + 0.65 * delta.y),radial);
+    let phase = 0.62 + 1.75*pow(max(0.0,dot(ray,direction)),4.0);
+    var visibility = transmission(p,q,false);
+    let slot = nearest - vec2i(floor((frame.cameraPos.xz / CELL - 0.5) * 0.5 + 0.5));
+    if (all(abs(slot) <= vec2i(2))) {
+      visibility *= airShadow(p,frame.lights[2+(slot.y+2)*5+slot.x+2]);
+    }
+    let area = 4.0 * PANEL_HALF_SIZE * PANEL_HALF_SIZE;
+    let flux = area/(4.0*PI*d2 + 2.0*area);
+    energy += radiance(index,panel.panel) * (flux*phase*beam*visibility*supply(panel));
+  }
+  if (inOffice(p)) {
+    let shafts = windowLight(p,footprint) * airShadow(p,frame.lights[1]);
+    energy += shafts * (0.85+2.5*pow(max(0.0,dot(ray,windowDirection())),4.0));
+  }
+  if (cell.edges.w > 0.0) {
+    let sky = atmosphere();
+    let top = p + sky.sun * (max(0.0,WALL_HEIGHT + 0.5 - p.y)/sky.sun.y);
+    energy += sky.key * transmission(p,top,true) * airShadow(p,frame.lights[0]);
+  }
+  return energy * gain;
+}
+
+@compute @workgroup_size(8,8)
+fn scatterLight(@builtin(global_invocation_id) id: vec3u) {
+  let size = textureDimensions(air);
+  if (any(id.xy >= size.xy)) { return; }
+  let ndc = ((vec2f(id.xy) + 0.5)/vec2f(size.xy) - 0.5) * vec2f(2,-2);
+  let rows = transpose(frame.viewProj);
+  let x = rows[0].xyz;
+  let y = rows[1].xyz;
+  let ray = rows[3].xyz + x*(ndc.x/dot(x,x)) + y*(ndc.y/dot(y,y));
+  let viewDir = normalize(ray);
+  let extinction = frame.haze * (0.016 + 0.016*frame.params.z);
+  var sum = vec3f(0);
+  var through = 1.0;
+  var start = 0.0;
+  for (var i=0u; i<size.z; i++) {
+    let t = f32(i)/f32(size.z-1u);
+    let end = frame.fogRange * t*t;
+    let ds = (end-start)*length(ray);
+    let p = frame.cameraPos.xyz + ray * ((start+end)*0.5);
+    let keep = exp(-extinction * ds);
+    let incident = airLight(p,viewDir,0.006+0.08*ds);
+    sum += through*(1.0-keep)*incident;
+    through *= keep;
+    // Keep the view through the doorway pitch black through the hidden swap.
+    let cut = mix(1.0,min(frame.anteroom.x,1.0),smoothstep(-0.45,-0.05,-2.0*CELL-p.z));
+    textureStore(air,vec3u(id.xy,i),vec4f(sum*frame.params.x*cut,through));
+    start = end;
+  }
+}

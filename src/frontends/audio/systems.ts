@@ -1,0 +1,112 @@
+import { Global, R, type World } from 'koota';
+import { vec3 } from 'math';
+import { View } from '../../camera/traits.ts';
+import { Dream } from '../../dream/traits.ts';
+import { flickerAt } from '../../level/flicker.ts';
+import { centre } from '../../level/layout.ts';
+import { CELL } from '../../level/maze.ts';
+import { DoorCycle, Flicker, FloorPlan, Outage, RectLight } from '../../level/traits.ts';
+import { Gait, IsPlayer } from '../../player/traits.ts';
+import { Transform } from '../../spatial/traits.ts';
+import { Time } from '../../time/traits.ts';
+import { createHum, playStep, playStrike } from './rig.ts';
+import { Audio } from './traits.ts';
+
+const _forward = vec3.create();
+const _up = vec3.create();
+
+/** Puts the ears where the camera is, and brings the sound up as the player wakes. */
+export function updateListener(world: World) {
+  const rig = world.get(Audio)!;
+  if (rig.context.state !== 'running') return;
+  const view = world.get(View)!;
+  const { wake, forgetting } = world.get(Dream)!;
+
+  const { listener, currentTime } = rig.context;
+  vec3.transformQuat(_forward, [0, 0, -1], view.rotation);
+  vec3.transformQuat(_up, [0, 1, 0], view.rotation);
+  listener.positionX.value = view.position[0];
+  listener.positionY.value = view.position[1];
+  listener.positionZ.value = view.position[2];
+  listener.forwardX.value = _forward[0];
+  listener.forwardY.value = _forward[1];
+  listener.forwardZ.value = _forward[2];
+  listener.upX.value = _up[0];
+  listener.upY.value = _up[1];
+  listener.upZ.value = _up[2];
+  rig.master.gain.setTargetAtTime(wake * 0.9, currentTime, 0.1);
+  // The buzz above the fluorescent hum and the scuff of a shoe recede
+  // first. The bass of the footfall stays to give the player their bearings.
+  const cutoff = Math.min(rig.context.sampleRate / 2, 22000 * 2 ** (-5.5 * forgetting));
+  rig.lowpass.frequency.setTargetAtTime(cutoff, currentTime, 0.08);
+}
+
+/** Reuse a small pool of voices for nearby lights as chunks stream in and out. */
+export function updateHums(world: World) {
+  const rig = world.get(Audio)!;
+  if (rig.context.state !== 'running') return;
+  const { elapsed } = world.get(Time)!;
+  const { power, locked } = world.get(DoorCycle)!;
+  const outage = world.get(Outage)!;
+  const [x, , z] = world.get(View)!.position;
+  const hums = (rig.hums ??= []);
+  let count = 0;
+  world.query(R(Transform, RectLight)).each((transform, light, entity) => {
+    const p = transform.position;
+    const distance = Math.hypot(p.$0 - x, p.$2 - z);
+    if (distance >= 8) return;
+    const seed = entity.get(Flicker)?.seed;
+    const hum = (hums[count++] ??= createHum(rig, p.read(), seed !== undefined));
+    const { positionX, positionY, positionZ } = hum.panner;
+    if (positionX.value !== p.$0 || positionZ.value !== p.$2) {
+      positionX.value = p.$0;
+      positionY.value = p.$1;
+      positionZ.value = p.$2;
+      hum.level = 1;
+    }
+    hum.failing = seed !== undefined;
+    const mains = locked ? power + (1 - power) * light.reserve : light.switched ? power : 1;
+    const supply = light.circuit === outage.circuit ? mains * outage.power : mains;
+    const level = supply * (seed === undefined ? 1 : flickerAt(seed, elapsed));
+    if (light.switched && hum.level === 0 && level > 0 && Math.floor(p.$2 / CELL) === -4)
+      playStrike(rig, hum);
+    if (hum.failing && level - hum.level > 0.35) playStrike(rig, hum);
+    hum.level = level;
+    hum.gain.gain.setTargetAtTime(
+      Math.min(1, (8 - distance) / 2) * (hum.failing ? 0.25 * supply + level * 1.1 : level),
+      rig.context.currentTime,
+      0.012
+    );
+  });
+  for (; count < hums.length; count++)
+    hums[count]!.gain.gain.setTargetAtTime(0, rig.context.currentTime, 0.012);
+}
+
+/** Plays every footfall the walk cycle has counted since the last frame. */
+export function playFootsteps(world: World) {
+  world.query(R(Gait), Global(Audio), IsPlayer).each((gait, rig) => {
+    if (rig.context.state !== 'running' || gait.steps - rig.steps > 2) {
+      // Nothing to catch up on after a pause
+      rig.steps = gait.steps;
+      return;
+    }
+    while (rig.steps < gait.steps) {
+      rig.steps++;
+      playStep(rig, 0.35 + 0.5 * Math.min(gait.amount, 1.8), rig.steps % 2 === 0);
+    }
+  });
+}
+
+export function updateWind(world: World) {
+  const rig = world.get(Audio)!;
+  if (rig.context.state !== 'running') return;
+  const [x, , z] = world.get(View)!.position;
+  const { room } = world.get(FloorPlan)!.at(Math.floor(x / CELL), Math.floor(z / CELL));
+  let wind = 0;
+  if (room.kind === 'garden') {
+    const dx = x - (centre(room.x, room.width) + 0.5) * CELL;
+    const dz = z - (centre(room.z, room.length) + 0.5) * CELL;
+    wind = 0.09 * Math.max(0, 1 - Math.hypot(dx, dz) / 5) * world.get(Dream)!.breath;
+  }
+  rig.wind.gain.setTargetAtTime(wind, rig.context.currentTime, 0.65);
+}

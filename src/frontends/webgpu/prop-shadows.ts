@@ -1,0 +1,251 @@
+import { R, type World } from 'koota';
+import { CELL, CHUNK_CELLS } from '../../level/maze.ts';
+import { Chunk, ChunkCells, Model } from '../../level/traits.ts';
+import { WorldMatrix } from '../../spatial/traits.ts';
+import { VERTEX_LAYOUT } from './geometry.ts';
+import type { LoadedModel } from './renderer.ts';
+
+// One depth pass. The sun gets the top left quarter of the atlas. The
+// window and a five-by-five neighbourhood of panels each get one tile.
+const TILE = 512;
+const SIZE = TILE * 6;
+const VIEWS = 27;
+export const SHADOW_FLOATS = VIEWS * 8;
+const STRIDE = 17; // World matrix and light index
+const tiles = Array.from({ length: VIEWS }, (_, id) => {
+  if (id === 0) return [0, 0, 3 * TILE] as const;
+  const index = id <= 9 ? id - 1 : id - 10;
+  const columns = id <= 9 ? 3 : 6;
+  const u = (id <= 9 ? 3 : 0) + (index % columns);
+  const v = (id <= 9 ? 0 : 3) + Math.floor(index / columns);
+  return [u * TILE, v * TILE, TILE] as const;
+});
+
+/** Track the lights and mesh transforms that determine the cached depth atlas. */
+export function createShadowPlan() {
+  let data = new Float32Array(STRIDE * 512);
+  const rows: number[][] = [];
+  const sources = new Float32Array(SHADOW_FLOATS);
+  const active: number[] = [];
+  const lastSources = new Float32Array(SHADOW_FLOATS);
+  const sizes: number[] = [];
+  let lastDepth = -1;
+
+  function gatherLights(world: World, x: number, z: number) {
+    const cx = Math.floor((x / CELL - 0.5) / 2 + 0.5);
+    const cz = Math.floor((z / CELL - 0.5) / 2 + 0.5);
+    active.length = 0;
+    sources.fill(0);
+    function source(id: number, px: number, py: number, pz: number) {
+      active.push(id);
+      sources.set([px, py, pz, id], id * 8);
+    }
+    let skylight = false;
+    if (Math.abs(x) < 10 && Math.abs(z) < 10) source(1, -CELL + 0.13, 1.65, -CELL * 0.5);
+    world.query(R(Chunk, ChunkCells)).each((chunk, plan) => {
+      const left = chunk.x * CHUNK_CELLS;
+      const back = chunk.z * CHUNK_CELLS;
+      // Only rooms with open sky need a sun map.
+      if (
+        !skylight &&
+        Math.abs((left + CHUNK_CELLS / 2) * CELL - x) < 30 &&
+        Math.abs((back + CHUNK_CELLS / 2) * CELL - z) < 30
+      )
+        skylight = plan.cells.some((cell) => cell.light < 0 || !cell.height);
+      if (
+        left > 2 * cx + 4 ||
+        left + CHUNK_CELLS <= 2 * cx - 4 ||
+        back > 2 * cz + 4 ||
+        back + CHUNK_CELLS <= 2 * cz - 4
+      )
+        return;
+      for (let j = 0; j < CHUNK_CELLS; j += 2)
+        for (let i = 0; i < CHUNK_CELLS; i += 2) {
+          const cell = plan.cells[j * CHUNK_CELLS + i]!;
+          if (cell.light <= 0) continue;
+          const dx = (left + i) / 2 - cx,
+            dz = (back + j) / 2 - cz;
+          if (Math.abs(dx) > 2 || Math.abs(dz) > 2) continue;
+          source(
+            2 + (dz + 2) * 5 + dx + 2,
+            (left + i + 0.5) * CELL,
+            cell.height - 0.008,
+            (back + j + 0.5) * CELL
+          );
+        }
+    });
+    if (skylight) source(0, Math.round(x), 0, Math.round(z));
+    return skylight;
+  }
+
+  return function prepare(world: World, count: number, x: number, z: number, depth: number) {
+    const skylight = gatherLights(world, x, z);
+    rows.length = count * VIEWS;
+    // Do not camera-cull the casters. A chair behind the player can still
+    // cast a shadow in front of them. Group by light and mesh for instancing.
+    const tables = world.query(R(WorldMatrix, Model)).tables();
+    for (let i = 0; i < count * VIEWS; i++) (rows[i] ??= []).length = 0;
+    let total = 0;
+    for (let t = 0; t < tables.length; t++) {
+      const [matrix, model, table] = tables[t]!;
+      for (let r = 0; r < table.count; r++) {
+        const m = matrix.value,
+          at = r * 16;
+        const px = m[at + 12]!,
+          pz = m[at + 14]!;
+        if (Math.abs(px - x) > 26 || Math.abs(pz - z) > 26) continue;
+        for (const id of active) {
+          const dx = px - sources[id * 8]!,
+            dz = pz - sources[id * 8 + 2]!;
+          if (id === 1 && (dx < 0 || dx > 7.2 || Math.abs(dz) > 3.6)) continue;
+          if (id >= 2 && dx * dx + dz * dz > 9 * 9) continue;
+          rows[id * count + model.id[r]!]!.push(t, at);
+          total++;
+        }
+      }
+    }
+    // Cache the depth pass by its actual inputs. The player can turn, walk
+    // within the neighbourhood and watch lights flicker without re-rendering
+    // static meshes. Moving props, changed chunks and the sun still update.
+    let changed = skylight && lastDepth !== depth;
+    lastDepth = depth;
+    if (total * STRIDE > data.length) {
+      data = new Float32Array(total * STRIDE * 2);
+      changed = true;
+    }
+    let cursor = 0;
+    for (let b = 0; b < rows.length; b++) {
+      const batch = rows[b]!;
+      if (sizes[b] !== batch.length / 2) changed = true;
+      sizes[b] = batch.length / 2;
+      if (!batch.length) continue;
+      const id = Math.floor(b / count);
+      const [u, v, size] = tiles[id]!;
+      sources.set([u / SIZE, v / SIZE, size / SIZE, 1 / size], id * 8 + 4);
+      for (let k = 0; k < batch.length; k += 2) {
+        const m = tables[batch[k]!]![0].value;
+        const at = batch[k + 1]!;
+        const out = cursor++ * STRIDE;
+        for (let j = 0; j < 16; j++) {
+          const value = m[at + j]!;
+          if (data[out + j] !== value) changed = true;
+          data[out + j] = value;
+        }
+        data[out + 16] = id;
+      }
+    }
+    changed ||= !lastSources.every((v, i) => v === sources[i]);
+    if (changed) lastSources.set(sources);
+    return { sources, sizes, data, upload: changed ? cursor * STRIDE : 0 };
+  };
+}
+
+export function createPropShadows(
+  device: GPUDevice,
+  module: GPUShaderModule,
+  materialLayout: GPUBindGroupLayout,
+  frame: GPUBuffer
+) {
+  const atlas = device
+    .createTexture({
+      size: [SIZE, SIZE],
+      format: 'depth16unorm',
+      usage: GPUTextureUsage.RENDER_ATTACHMENT | GPUTextureUsage.TEXTURE_BINDING,
+    })
+    .createView();
+  const layout = device.createBindGroupLayout({
+    entries: [{ binding: 0, visibility: GPUShaderStage.VERTEX, buffer: { type: 'uniform' } }],
+  });
+  const group = device.createBindGroup({
+    layout,
+    entries: [{ binding: 0, resource: { buffer: frame } }],
+  });
+  const pipeline = device.createRenderPipeline({
+    layout: device.createPipelineLayout({ bindGroupLayouts: [layout, materialLayout] }),
+    vertex: {
+      module,
+      entryPoint: 'vsCaster',
+      buffers: [
+        VERTEX_LAYOUT,
+        {
+          arrayStride: STRIDE * 4,
+          stepMode: 'instance',
+          attributes: [
+            ...[0, 1, 2, 3].map((i) => ({
+              shaderLocation: i + 3,
+              offset: i * 16,
+              format: 'float32x4' as const,
+            })),
+            { shaderLocation: 7, offset: 64, format: 'float32' },
+          ],
+        },
+      ],
+    },
+    fragment: { module, entryPoint: 'fsCaster', targets: [] },
+    depthStencil: { format: 'depth16unorm', depthWriteEnabled: true, depthCompare: 'less' },
+  });
+
+  const prepare = createShadowPlan();
+  let buffer: GPUBuffer | undefined;
+
+  return {
+    atlas,
+    sampler: device.createSampler({
+      compare: 'less-equal',
+      minFilter: 'linear',
+      magFilter: 'linear',
+    }),
+    draw(
+      encoder: GPUCommandEncoder,
+      world: World,
+      models: LoadedModel[],
+      x: number,
+      z: number,
+      depth: number
+    ) {
+      const count = models.length;
+      const { sources, sizes, data, upload } = prepare(world, count, x, z, depth);
+      if (!upload) return sources;
+      if (!buffer || buffer.size < data.byteLength) {
+        buffer?.destroy();
+        buffer = device.createBuffer({
+          size: data.byteLength,
+          usage: GPUBufferUsage.VERTEX | GPUBufferUsage.COPY_DST,
+        });
+      }
+      device.queue.writeBuffer(buffer, 0, data, 0, upload);
+      const pass = encoder.beginRenderPass({
+        colorAttachments: [],
+        depthStencilAttachment: {
+          view: atlas,
+          depthLoadOp: 'clear',
+          depthStoreOp: 'store',
+          depthClearValue: 1,
+        },
+      });
+      pass.setPipeline(pipeline);
+      pass.setBindGroup(0, group);
+      pass.setVertexBuffer(1, buffer);
+      let first = 0;
+      for (let id = 0; id < VIEWS; id++) {
+        if (!sources[id * 8 + 6]) continue;
+        const [u, v, size] = tiles[id]!;
+        pass.setViewport(u, v, size, size, 0, 1);
+        for (let b = 0; b < count; b++) {
+          const instances = sizes[id * count + b]!;
+          if (!instances) continue;
+          for (const part of models[b]!.parts) {
+            pass.setBindGroup(1, part.material.bindGroup);
+            pass.setVertexBuffer(0, part.vertexBuffer);
+            pass.setIndexBuffer(part.indexBuffer, part.indexFormat);
+            const level = part.levels[2]!;
+            pass.drawIndexed(level.count, instances, level.first, 0, first);
+          }
+          first += instances;
+        }
+      }
+      pass.end();
+      return sources;
+    },
+  };
+}

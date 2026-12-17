@@ -1,0 +1,111 @@
+import type { MaterialDescription } from '../../level/catalog.ts';
+import type { LoadedTexture, TextureLoader } from './textures.ts';
+
+export type Material = {
+  bindGroup: GPUBindGroup;
+  /** Mean surface colour in linear space, what the surface bounces back in the bake. */
+  average: [number, number, number];
+  tile: number;
+};
+
+export const MATERIAL_UNIFORM_FLOATS = 32;
+
+export function createMaterialLayout(device: GPUDevice): GPUBindGroupLayout {
+  const texture: GPUBindGroupLayoutEntry['texture'] = { sampleType: 'float' };
+  return device.createBindGroupLayout({
+    entries: [
+      { binding: 0, visibility: GPUShaderStage.FRAGMENT, buffer: { type: 'uniform' } },
+      { binding: 1, visibility: GPUShaderStage.FRAGMENT, sampler: { type: 'filtering' } },
+      { binding: 2, visibility: GPUShaderStage.FRAGMENT, texture },
+      { binding: 3, visibility: GPUShaderStage.FRAGMENT, texture },
+      { binding: 4, visibility: GPUShaderStage.FRAGMENT, texture },
+      { binding: 5, visibility: GPUShaderStage.FRAGMENT, texture },
+    ],
+  });
+}
+
+export type MaterialFactory = (description: MaterialDescription) => Promise<Material>;
+
+export function createMaterialFactory(
+  device: GPUDevice,
+  layout: GPUBindGroupLayout,
+  textures: TextureLoader
+): MaterialFactory {
+  const sampler = device.createSampler({
+    addressModeU: 'repeat',
+    addressModeV: 'repeat',
+    minFilter: 'linear',
+    magFilter: 'linear',
+    mipmapFilter: 'linear',
+    maxAnisotropy: 8,
+  });
+  const white = textures.solid(1, 1, 1);
+  const flatNormal = textures.solid(0.5, 0.5, 1);
+
+  return async (description) => {
+    const pending: Promise<LoadedTexture>[] = [
+      description.color ? textures.load(description.color, true) : Promise.resolve(white),
+      description.normal ? textures.load(description.normal, false) : Promise.resolve(flatNormal),
+    ];
+    if (description.arm) {
+      const arm = textures.load(description.arm, false);
+      pending.push(arm, arm);
+    } else {
+      pending.push(
+        description.roughness ? textures.load(description.roughness, false) : Promise.resolve(white),
+        description.ao ? textures.load(description.ao, false) : Promise.resolve(white)
+      );
+    }
+    const [color, normal, rough, ao] = (await Promise.all(pending)) as [
+      LoadedTexture,
+      LoadedTexture,
+      LoadedTexture,
+      LoadedTexture,
+    ];
+
+    const tint = description.tint ?? [1, 1, 1];
+    const metallic = description.metallic ?? 0;
+    const data = new Float32Array(MATERIAL_UNIFORM_FLOATS);
+    data.set([tint[0], tint[1], tint[2], 1], 0);
+    data.set([...(description.emission ?? [0, 0, 0]), description.emissiveKind ?? 0], 4);
+    data.set(
+      [
+        description.roughnessFactor ?? 1,
+        // With a packed map the factor scales the map, without one it is the value
+        description.arm ? 0 : metallic,
+        description.normalScale ?? 1,
+        description.aoStrength ?? 1,
+      ],
+      8
+    );
+    data.set(description.arm ? [0, 1, 0, 0] : [1, 0, 0, 0], 12);
+    data.set([1, 0, 0, 0], 16);
+    data.set(description.arm ? [0, 0, description.metallic ?? 1, 0] : [0, 0, 0, 0], 20);
+    data.set([description.pattern ?? 0, 1, description.tile ?? 1, description.cutout ? 1 : 0], 24);
+    data.set([color.average[0], color.average[1], color.average[2], 1], 28);
+
+    const buffer = device.createBuffer({
+      size: data.byteLength,
+      usage: GPUBufferUsage.UNIFORM | GPUBufferUsage.COPY_DST,
+    });
+    device.queue.writeBuffer(buffer, 0, data);
+
+    const bindGroup = device.createBindGroup({
+      layout,
+      entries: [
+        { binding: 0, resource: { buffer } },
+        { binding: 1, resource: sampler },
+        { binding: 2, resource: color.view },
+        { binding: 3, resource: normal.view },
+        { binding: 4, resource: rough.view },
+        { binding: 5, resource: ao.view },
+      ],
+    });
+
+    return {
+      bindGroup,
+      average: [color.average[0] * tint[0], color.average[1] * tint[1], color.average[2] * tint[2]],
+      tile: description.tile ?? 1,
+    };
+  };
+}

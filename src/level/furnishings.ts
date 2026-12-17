@@ -1,0 +1,199 @@
+import type { ModelName } from './catalog.ts';
+import type { Cell, Prop } from './maze.ts';
+import { centre, Edge, rand, underPanel, type Layout, type Room } from './layout.ts';
+
+const pi = Math.PI;
+
+/** Furniture is authored relative to the thresholds. Keep the centre of each doorway clear. */
+export function furnish(cell: Cell, room: Room, col: number, z: number, layout: Layout) {
+  const x = col - centre(room.x, room.width);
+  const row = room.z + room.length - 1 - z;
+  const last = z === room.z;
+  const side = Math.abs(x);
+  const sign = Math.sign(x);
+  const roll = rand(layout, col, z, 87);
+  const wall = layout.at(col, z - 1).north === Edge.wall;
+  const inner = col > room.x && col < room.x + room.width - 1;
+  const add = (name: ModelName, dx: number, dz: number, options: Partial<Prop> = {}) => {
+    cell.props.push({ name, x: dx, z: dz, ...options });
+  };
+  // A waiting area on the wrong side of the room. Leave the lights, exits
+  // and headroom clear, even when walking directly below the chair backs.
+  if (
+    room.stage === 0 &&
+    room.crossings === 4 &&
+    row === 0 &&
+    x === 0 &&
+    cell.north === Edge.wall &&
+    cell.light === 0 &&
+    cell.height >= 2.65
+  ) {
+    for (const seat of [-1, 0, 1]) {
+      add('chair', seat * 0.64, 0.74, {
+        y: cell.height,
+        scale: 0.8,
+        roll: pi,
+        yaw: pi,
+        solid: false,
+      });
+    }
+    add('wallClock', 0, 1.105, {
+      y: cell.height - 1.89,
+      yaw: pi,
+      roll: pi,
+      scale: 1.3,
+      solid: false,
+    });
+  }
+  const shelf = (dx: number, dz: number, yaw: number) => {
+    add('shelves', dx, dz, { yaw });
+    for (let i = 0; i < 4; i++) {
+      if (i === 2 && roll < 0.5) continue;
+      const offset = (i % 2 ? 1 : -1) * 0.23;
+      add('cardboardBox', dx + Math.cos(yaw) * offset, dz - Math.sin(yaw) * offset, {
+        y: 0.11 + i * 0.51,
+        yaw: yaw + pi / 2,
+        solid: false,
+      });
+    }
+  };
+  switch (room.kind) {
+    case 'anteroom':
+      if (layout.anteroom === 'records' && row === 1 && x <= 0) {
+        for (const unit of [-1, 1]) {
+          const dx = unit * 0.57;
+          add('shelves', dx, -0.83);
+          // Two spaces per shelf, with a few boxes checked out. Leave the
+          // aisle in front clear even if there's an exit on the left.
+          for (let slot = 0; slot < 8; slot++) {
+            const stock = rand(layout, col, z, 180 + unit * 8 + slot);
+            if (stock < 0.29) continue;
+            add('cardboardBox', dx + (slot % 2 ? 0.25 : -0.25), -0.84 + 0.09 * stock, {
+              y: 0.11 + Math.floor(slot / 2) * 0.51,
+              scale: 0.84,
+              yaw: pi / 2 + (stock - 0.65) * 0.28,
+              solid: false,
+            });
+          }
+        }
+      }
+      if (layout.anteroom === 'waiting' && row === 2 && !side) {
+        for (const seat of [-1, 0, 1]) {
+          add('chair', seat * 0.73, -0.65, { yaw: seat * 0.1 });
+          add('wallClock', seat * 0.73, -1.105, { y: 1.83, scale: 1.56, roll: (seat * pi) / 2 });
+        }
+      }
+      break;
+    case 'office':
+      if (x === -1 && row === 1) {
+        cell.detail = 'window';
+        add('tree', -0.64, -0.65, { scale: 0.91 });
+      }
+      if (x === -1 && last) {
+        cell.detail = 'workstation';
+        add('desk', 0.22, -0.53, { yaw: pi });
+        add('television', -0.22, -0.62, { y: 0.79, yaw: 0.27, solid: false });
+        add('chair', 0.46, 0.54, { yaw: pi - 0.38 });
+      }
+      if (x === 1 && last) {
+        shelf(0.39, -0.84, 0);
+        add('cardboardBox', -0.38, -0.48, { yaw: 0.31 });
+        add('cardboardBox', -0.4, -0.48, { y: 0.345, yaw: 0.16 });
+        add('wallClock', -0.67, -1.105, { y: 1.94, scale: 1.38 });
+      }
+      if (x === 1 && row === 1) {
+        add('desk', 0.58, 0, { yaw: pi / 2 });
+        add('chair', -0.52, 0.15, { yaw: pi / 2 + 0.28 });
+        add('television', 0.68, -0.42, { yaw: -1.22, y: 0.79, solid: false });
+        add('calathea', 0.8, 0.63, { y: 0.79, scale: 0.58, solid: false });
+      }
+      if (row === 0 && x === 1) shelf(0.81, 0.15, -pi / 2);
+      if (row === 0 && x === -1) {
+        add('cardboardBox', -0.28, 0.81);
+        add('cardboardBox', 0.16, 0.78, { yaw: 0.09 });
+        add('cardboardBox', -0.14, 0.8, { y: 0.345, yaw: -0.2 });
+      }
+      break;
+    case 'passage':
+    case 'tunnel':
+      break;
+    case 'bay':
+      if (last && wall && inner && room.variant % 5 === 0 && x === 0) {
+        add('wallClock', 0, -1.105, { y: 1.9, scale: 1.23 });
+      }
+      if (last && wall && !inner && roll < 0.1)
+        add('cardboardBox', sign * 0.57, -0.79, { yaw: roll });
+      break;
+    case 'alcove':
+    case 'waiting': {
+      // The same objects as the office, displaced by a few rooms. Leave
+      // the middle of each cell free, including both sides of every opening.
+      if (!wall || !inner || !last) break;
+      if (room.kind === 'waiting' && side <= 1) {
+        add('chair', 0, -0.69, { yaw: room.variant % 2 === 0 ? 0 : pi });
+        add('wallClock', 0, -1.105, { y: 1.86, scale: 1.18, roll: x * 0.13 });
+      } else if (x === 0) {
+        if (room.variant % 3 === 0) shelf(0, -0.81, 0);
+        else if (room.variant % 3 === 1) {
+          add('desk', 0, -0.6, { yaw: pi });
+          add('television', -0.38, -0.61, { y: 0.79, solid: false });
+          add('wallClock', 0.43, -1.105, { y: 1.93, scale: 1.38 });
+        } else add('chair', 0, -0.66, { yaw: roll * 0.44 });
+      }
+      break;
+    }
+    case 'gallery':
+      if (last && wall && inner && x % 3 === 0) add('desk', 0, -0.6, { yaw: pi });
+      if (x === 0 && row === 1) add('wetFloorSign', 0.48, 0.15, { yaw: -0.31 });
+      break;
+    case 'atrium':
+      if (!inner && row > 0 && !last && row % 3 === 1) {
+        const closed = sign > 0 ? cell.east === Edge.wall : layout.at(col - 1, z).east === Edge.wall;
+        if (closed) add('tree', sign * 0.68, 0, { scale: 1.03 });
+      }
+      if (!side && row === 2) {
+        add('chair', 0.44, 0, { yaw: -0.26 });
+        add('chair', 0.37, -0.2, { y: 4.12, yaw: 0.34, roll: pi, drift: 0.14, solid: false });
+      }
+      if (side === 1 && last && wall)
+        add('wallClock', 0, -1.1, { scale: 2.8, roll: (sign * pi) / 2, y: 1.73 });
+      break;
+    case 'garden': {
+      const closed = sign > 0 ? cell.east === Edge.wall : layout.at(col - 1, z).east === Edge.wall;
+      if (!inner && closed) {
+        const turn = (sign * pi) / 2;
+        const tree = row % 3 === 1;
+        add(tree ? 'treeBroad' : 'calathea', sign * 1.11, 0, {
+          y: tree ? 1.98 : 1.5,
+          roll: turn,
+          scale: tree ? 0.64 : 1.19,
+          solid: false,
+        });
+        add('fern', sign * 1.11, -0.79, { y: 0.61, roll: turn, scale: 1.2, solid: false });
+      }
+      if (cell.height && side === 1 && row % 4 === 1)
+        add('fern', 0, 0, { y: cell.height, roll: pi, scale: 1.12, solid: false });
+      if (cell.height && side === 0 && last)
+        add('chair', 0, -0.1, { y: cell.height, roll: pi, solid: false });
+      break;
+    }
+    case 'horizon':
+      if (underPanel(room, col, z)) {
+        add('desk', 0, 0, { yaw: pi });
+        add('television', -0.4, 0, { y: 0.79, solid: false });
+        add('chair', 0.29, 0.98, { yaw: pi - 0.32 });
+      }
+      if (side >= 2 && side % 2 === 0 && inner && row % 2 === 1 && !last) {
+        const y = 2.48 + (side - 2) * 0.59;
+        add('chair', 0, 0, {
+          y: y + 0.17 * row,
+          roll: sign * row * 0.58,
+          yaw: pi + sign * row * 0.24,
+          drift: 0.32,
+          solid: false,
+        });
+        if (side >= 4) add('desk', 0, 0, { y: y - 0.42, yaw: pi, solid: false, drift: 0.16 });
+      }
+      break;
+  }
+}

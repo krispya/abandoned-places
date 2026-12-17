@@ -1,0 +1,23 @@
+import common from './common.wgsl?raw';
+import forgetting from './forgetting.wgsl?raw';
+import irradiance from './irradiance.wgsl?raw';
+import props from './prop-shadows.wgsl?raw';
+import forward from './scene.wgsl?raw';
+import shadows from './shadows.wgsl?raw';
+import sky from './sky.wgsl?raw';
+import surfaces from './surfaces.wgsl?raw';
+import volume from './volume.wgsl?raw';
+
+// Render and compute entry points share the floor plan, light sources and occlusion tests.
+export const scene = [
+  common,
+  surfaces,
+  forgetting,
+  forward,
+  shadows,
+  props,
+  sky,
+  irradiance,
+  volume,
+].join('\n');
+export { default as post } from './post.wgsl?raw';

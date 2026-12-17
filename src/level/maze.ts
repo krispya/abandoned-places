@@ -1,0 +1,313 @@
+import type { MaterialName, ModelName } from './catalog.ts';
+import type { Descent } from './floors.ts';
+import { furnish } from './furnishings.ts';
+import {
+  Edge,
+  cellKey,
+  centre,
+  createLayout,
+  rand,
+  underPanel,
+  type Maze,
+  type Layout,
+  type Room,
+  type Site,
+} from './layout.ts';
+export { Edge, hash, rand, type Maze } from './layout.ts';
+
+/** Metres along the side of a cell: four ceiling tiles. */
+export const CELL = 2.4;
+export const WALL_THICKNESS = 0.16;
+/** Ordinary wall height, also the guaranteed occluding height below taller ceilings. */
+export const WALL_HEIGHT = 3.5;
+export const CEILING_HEIGHT = 2.7;
+export const GARDEN_HEIGHT = 2.56;
+/** Cells along the side of a chunk, the unit the maze is loaded in. */
+export const CHUNK_CELLS = 8;
+export const CHUNK_SIZE = CHUNK_CELLS * CELL;
+export const PANEL_HALF_SIZE = 0.6;
+export const PILLAR_HALF_SIZE = 0.22;
+export const HALL_COLUMN = 0.46;
+export const HALL_HEIGHT = 8.4;
+/** The opening of a doorway, which sits in the middle of its wall. */
+export const DOOR_WIDTH = 1.04;
+export const DOOR_HEIGHT = 2.05;
+
+export type Prop = {
+  name: ModelName;
+  /** In metres from the centre of this cell. */
+  x: number;
+  z: number;
+  y?: number;
+  yaw?: number;
+  roll?: number;
+  scale?: number;
+  solid?: boolean;
+  drift?: number;
+};
+
+export type Cell = {
+  /** What stands on the cell's +X edge. */
+  east: Edge;
+  /** What stands on the cell's +Z edge. */
+  north: Edge;
+  /** A square pillar stands on the cell's +X +Z corner. */
+  pillar: boolean;
+  pillarTop?: number;
+  /** A door that leads nowhere hangs on the north wall. */
+  door: boolean;
+  /** -1 is open to the sky, 0 unlit, 1 steady, 2 failing, 3 on the doorway circuit. */
+  light: -1 | 0 | 1 | 2 | 3;
+  /** A panel on an intermittent room circuit. */
+  circuit?: number;
+  /** Fraction of this panel's output retained when the mains dip. */
+  reserve?: number;
+  /** The light's strength, around 1. */
+  intensity: number;
+  /** 0 is the light's usual colour, and 1 to 5 are colours it should not have. */
+  hue: number;
+  /** Height of the ceiling, or 0 where there is none. */
+  height: number;
+  /** The same for the cells across the east and north edges, for where two ceilings meet. */
+  eastHeight: number;
+  northHeight: number;
+  detail?: 'window' | 'workstation';
+  /** Twice the centre of a folded tunnel, in metres, for matching surfaces. */
+  fold?: [number, number];
+  outlook?: 'gallery' | 'horizon';
+  vine?: Vine;
+  /** What the floor, the cell's two walls and the ceiling are made of. With no floor, it is open ground. */
+  floor: MaterialName | null;
+  descent?: Descent;
+  /** Permanent wear on the finishes, from pristine to stripped bare. */
+  wear: number;
+  wall: MaterialName;
+  ceiling: MaterialName;
+  props: Prop[];
+};
+
+/** The way out of the maze: through the far side of the cell at (x, z), going (dx, dz). */
+export type Way = { x: number; z: number; dx: number; dz: number };
+
+/** A side of a cell: the way to the next one west, east, south or north of it. */
+export const Side = { west: 0, east: 1, south: 2, north: 3 } as const;
+export type Side = (typeof Side)[keyof typeof Side];
+export const SIDES: readonly (readonly [dx: number, dz: number])[] = [
+  [-1, 0],
+  [1, 0],
+  [0, -1],
+  [0, 1],
+];
+
+/** A stretch of the trail of vines, in one cell. */
+export type Vine = {
+  /** The side it comes in by, from further up the trail, or -1 where the trail starts. */
+  from: Side | -1;
+  /** The side it leaves by, on its way to the door. */
+  to: Side;
+  /** How many cells it still is to the door: 0 in the cell with the door in it. */
+  index: number;
+};
+
+const LIGHT_COLORS: [number, number, number][] = [
+  [1, 0.93, 0.76],
+  [0.55, 0.95, 1],
+  [0.6, 1, 0.55],
+  [1, 0.45, 0.85],
+  [1, 0.83, 0.46],
+  [0.78, 0.92, 0.69],
+];
+
+/** The colour of a light, by its hue: fluorescent tubes behind a yellowed diffuser, or not. */
+export const lightColor = (hue: number): [number, number, number] =>
+  LIGHT_COLORS[hue] ?? LIGHT_COLORS[0]!;
+
+export const createMaze = (seed = (Math.random() * 4294967296) >>> 0) => createLayout({ seed });
+
+function ceiling(site: Site, x: number, z: number, layout: Layout) {
+  const { room } = site;
+  if (site.roof) return site.roof;
+  switch (room.kind) {
+    case 'anteroom':
+      switch (layout.anteroom) {
+        case 'empty':
+          return CEILING_HEIGHT;
+        case 'records':
+          return 2.32;
+        case 'hall':
+          return HALL_HEIGHT;
+        case 'waiting':
+          return 3.18;
+      }
+    case 'horizon':
+      return underPanel(room, x, z) ? 3.15 : HALL_HEIGHT;
+    case 'atrium':
+      return x === room.x || x === room.x + room.width - 1 ? 2.68 : 4.8;
+    case 'garden':
+      return GARDEN_HEIGHT;
+    case 'gallery':
+      return HALL_HEIGHT;
+    case 'tunnel':
+      return Math.abs(z - room.z - 4) === 4 ? 2.44 : 2.14;
+    case 'passage':
+      return room.stage === 2 ? 2.19 : 2.39;
+    case 'bay':
+      return room.variant % 5 === 0 ? 3.24 : 2.66;
+    default:
+      return CEILING_HEIGHT;
+  }
+}
+
+function lightPanel(cell: Cell, room: Room, x: number, z: number, layout: Layout) {
+  if (
+    room.kind === 'garden' &&
+    x === centre(room.x, room.width) &&
+    z === centre(room.z, room.length)
+  ) {
+    cell.light = -1;
+    return;
+  }
+  if (x % 2 || z % 2 || !cell.height) return;
+  cell.light = 1;
+  const roll = rand(layout, x, z, 201);
+  switch (room.kind) {
+    case 'anteroom':
+      cell.light = 3;
+      if (layout.anteroom === 'records') {
+        cell.hue = 4;
+        cell.intensity = 0.62;
+      } else if (layout.anteroom === 'hall') {
+        cell.hue = 5;
+        cell.intensity = 1.35;
+      } else if (layout.anteroom === 'waiting') {
+        cell.hue = 1;
+        cell.intensity = 0.76;
+      }
+      break;
+    case 'office':
+      // The office stays on its own supply during the anteroom's power cuts.
+      cell.reserve = 1;
+      cell.intensity = z === 0 ? 0.61 : 1;
+      break;
+    case 'tunnel':
+      cell.hue = room.variant % 2 === 0 ? 4 : 5;
+      cell.intensity = 0.27;
+      break;
+    case 'gallery':
+      cell.hue = room.variant % 3 === 0 ? 5 : 0;
+      cell.intensity = 1.15;
+      break;
+    case 'horizon':
+      // Keep the pool over the desk distinct under the high, dim roof.
+      if (underPanel(room, x, z)) cell.intensity = 1.55;
+      else {
+        cell.intensity = 0.34;
+        cell.hue = 5;
+        if (roll < 0.44) cell.light = 0;
+      }
+      break;
+    case 'atrium':
+    case 'garden':
+      cell.hue = room.kind === 'garden' ? 5 : 0;
+      cell.intensity = 0.66;
+      break;
+    default: {
+      // Whole bays share a light temperature. Tubes go dark in groups,
+      // leaving a warm patch around the next corner.
+      const quiet = room.variant % 6 === 0;
+      const narrow = room.kind === 'passage';
+      cell.hue = room.variant % 9 === 0 ? 5 : 4;
+      cell.intensity = (quiet ? 0.24 : narrow ? 0.48 : 0.74) * (0.82 + 0.34 * roll);
+      if (roll < (quiet ? 0.38 : 0.13)) cell.light = 0;
+      else if (roll > 0.967) cell.light = 2;
+    }
+  }
+}
+
+// A wing can contain dozens of rooms. Age the first one by distance through
+// its doors, then keep each later landmark at least as worn as the last.
+const OFFICE_WEAR = [0, 0, 0.24, 0.42, 0.54, 0.62, 0.67];
+const WING_WEAR = [0, 0.7, 0.77, 0.83, 0.89, 0.95, 1];
+
+function buildCell(layout: Layout, x: number, z: number): Cell {
+  const site = layout.at(x, z);
+  const { room, east, north, pillar } = site;
+  const next = layout.at(x, z + 1);
+  const wall = room.kind === 'tunnel' || room.kind === 'garden' ? 'wallpaperStained' : 'wallpaper';
+  const glass = next.room.kind === 'gallery' || next.room.kind === 'horizon';
+  const cell: Cell = {
+    east,
+    north,
+    pillar,
+    door: false,
+    wear:
+      room.stage === 0
+        ? OFFICE_WEAR[Math.min(room.crossings, OFFICE_WEAR.length - 1)]!
+        : WING_WEAR[room.stage]!,
+    descent: site.descent,
+    outlook:
+      glass && north === Edge.wall
+        ? next.room.kind === 'gallery'
+          ? 'gallery'
+          : 'horizon'
+        : undefined,
+    height: ceiling(site, x, z, layout),
+    eastHeight: ceiling(layout.at(x + 1, z), x + 1, z, layout),
+    northHeight: ceiling(next, x, z + 1, layout),
+    light: 0,
+    hue: 0,
+    intensity: 1,
+    floor: site.void
+      ? null
+      : room.kind === 'atrium' || room.kind === 'gallery'
+        ? 'linoleum'
+        : 'carpet',
+    wall,
+    ceiling: 'ceiling',
+    props: [],
+  };
+  if (pillar) {
+    cell.pillarTop = Math.max(
+      cell.height,
+      cell.eastHeight,
+      cell.northHeight,
+      ceiling(layout.at(x + 1, z + 1), x + 1, z + 1, layout)
+    );
+  }
+  if (room.kind === 'anteroom') {
+    // The near wall is also the office wall. Its finish and frame stay put.
+    if (layout.anteroom === 'records' && north === Edge.wall && z === room.z + room.length - 3)
+      cell.wall = 'panelling';
+    if (layout.anteroom === 'hall' || layout.anteroom === 'waiting') cell.floor = 'linoleum';
+    if (layout.anteroom === 'hall' && z === room.z && north === Edge.wall) cell.outlook = 'gallery';
+  }
+  if (room.kind === 'tunnel' && z <= room.z + 2)
+    cell.fold = [(2 * room.x + room.width) * CELL, (2 * room.z + room.length) * CELL];
+  if (!site.void) {
+    lightPanel(cell, room, x, z, layout);
+    // A longer throw to the low landing needs a stronger pool of light.
+    if (cell.descent) cell.intensity *= 1 + 0.24 * cell.descent.depth;
+    if (cell.light > 0 && room.circuit) cell.circuit = room.circuit;
+    if (cell.light > 0 && site.reserve) cell.reserve = site.reserve;
+    if (!cell.descent) furnish(cell, room, x, z, layout);
+  }
+  return cell;
+}
+
+export function cellAt(maze: Maze | Layout, x: number, z: number) {
+  return buildCell('at' in maze ? maze : createLayout(maze), x, z);
+}
+
+/** Per chunk, including the halo used by the light flood. */
+export function createSampler(maze: Layout) {
+  const cells = new Map<number, Cell>();
+  return (x: number, z: number) => {
+    const key = cellKey(x, z);
+    let cell = cells.get(key);
+    if (!cell) {
+      cell = buildCell(maze, x, z);
+      cells.set(key, cell);
+    }
+    return cell;
+  };
+}
