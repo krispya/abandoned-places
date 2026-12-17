@@ -54,6 +54,10 @@ fn fsCaster(in: Caster) -> @builtin(frag_depth) f32 {
 override BLOCKER_TAPS: i32 = 12;
 override FILTER_TAPS: i32 = 16;
 
+// A panel's shadows are drawn as if it were this fraction of its width. A whole panel
+// spreads the shadow of a chair leg until nothing of it is left to see.
+const PENUMBRA = 0.6;
+
 // Fixed taps in light space keep the filter steady through head motion.
 const DISK = array<vec2f,16>(
   vec2f(0.00,0.00), vec2f(-0.23,0.21), vec2f(0.04,-0.39), vec2f(0.28,0.37),
@@ -78,7 +82,7 @@ fn propVisibility(p: vec3f, light: ShadowView) -> f32 {
   if (light.source.w == 0.0) {
     slope = 0.048 / (SUN_SPAN * atmosphere().sun.y);
   } else if (panel) {
-    slope = PANEL_HALF_SIZE * light.source.y / (PANEL_SPAN * q.z);
+    slope = PENUMBRA * PANEL_HALF_SIZE * light.source.y / (PANEL_SPAN * q.z);
   }
   let search = max(tile.w, min(0.035, slope * min(1.1,q.z*0.45)));
   let centre = tile.xy + uv * tile.z;

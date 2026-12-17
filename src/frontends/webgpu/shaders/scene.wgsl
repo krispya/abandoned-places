@@ -6,6 +6,9 @@ override DOOR_HEIGHT: f32;
 override DOOR_WIDTH: f32;
 override PANEL_HALF_SIZE: f32;
 
+// How much of the ambient light an object takes away where it blocks the lamps.
+const PROP_SHELTER = 0.6;
+
 struct Cell {
   ambient: vec4f, // RGB and ceiling height
   panel: vec4f,   // radiance and type (-1 is an empty socket open to the sky)
@@ -344,6 +347,8 @@ fn fs(in: VertexOut, @builtin(front_facing) front: bool) -> SceneOutput {
   var diffuse = vec3f(0.0);
   var specular = vec3f(0.0);
   var open = 0.0;
+  // The direct light that gets past the walls, before any object is in its way.
+  var unblocked = 0.0;
   if (exposure > 0.0) {
     let top = p + sky.sun * (max(0.0,WALL_HEIGHT + 0.5 - p.y) / sky.sun.y);
     // Thin leaves transmit a portion of the sunlight on their back face.
@@ -353,13 +358,17 @@ fn fs(in: VertexOut, @builtin(front_facing) front: bool) -> SceneOutput {
     open += luminance(sun);
     let skyVisible = transmission(p,top,true);
     if (skyVisible > 0.0) {
+      unblocked += luminance(sun) * skyVisible;
       diffuse += sun * skyVisible * propVisibility(p, frame.lights[0]);
     }
   }
   // Oblique light through the slats of the west window in the office.
   if (inOffice(p)) {
     let sun = windowLight(p,0.0) * max(0.0,dot(n,windowDirection()));
-    if (sun.r > 0.0) { diffuse += sun * propVisibility(p,frame.lights[1]); }
+    if (sun.r > 0.0) {
+      unblocked += luminance(sun);
+      diffuse += sun * propVisibility(p,frame.lights[1]);
+    }
   }
   let nearest = vec2i(round((p.xz / CELL - 0.5) * 0.5)) * 2;
   let centre = vec2i(floor((frame.cameraPos.xz / CELL - 0.5) * 0.5 + 0.5));
@@ -385,6 +394,7 @@ fn fs(in: VertexOut, @builtin(front_facing) front: bool) -> SceneOutput {
     let incident = radiance(index, cell.panel) * panelPower(cell, roomPower, officePower) * (1.0 - smoothstep(reach-1.7,reach,d));
     open += luminance(incident) * ff;
     if (strength <= 0.0) { continue; }
+    unblocked += luminance(incident) * strength * ff;
     let tile = index / 2 - centre;
     if (all(abs(tile) <= vec2i(2))) {
       let shadow = frame.lights[2 + (tile.y + 2) * 5 + tile.x + 2];
@@ -398,15 +408,20 @@ fn fs(in: VertexOut, @builtin(front_facing) front: bool) -> SceneOutput {
   }
   let visibility = luminance(diffuse) / max(open, 1e-4);
   let specularOcclusion = clamp(pow(nov + ao, exp2(-16.0 * roughness - 1.0)) - 1.0 + ao, 0.0, 1.0);
-  var color = albedo * (diffuse + ambient * ao);
+  // Bounced light arrives from much the same directions as the lamps that made it, so
+  // where an object blocks them it shelters part of that too. The share fades out
+  // where direct light is too weak to say which way the room is lit.
+  let weak = 0.5 * luminance(ambient);
+  let sheltered = ambient * mix(1.0, (luminance(diffuse) + weak) / (unblocked + weak), PROP_SHELTER);
+  var color = albedo * (diffuse + sheltered * ao);
   color += specular;
-  color += ambient * envBrdfApprox(f0, roughness, nov) * specularOcclusion;
+  color += sheltered * envBrdfApprox(f0, roughness, nov) * specularOcclusion;
   color += material.emissive.rgb * roomPower;
   color = overlap(color, in.worldPos, -v, dissolved * select(1.0, 0.28, structure));
 
   let debug = frame.params.y;
   if (debug > 0.5 && debug < 1.5) {
-    color = ambient;
+    color = sheltered;
   } else if (debug > 1.5 && debug < 2.5) {
     color = vec3f(visibility);
   } else if (debug > 2.5 && debug < 3.5) {

@@ -2,18 +2,39 @@
 // spacing spends the depth resolution on doorways close to the eye.
 @group(0) @binding(10) var air: texture_storage_3d<rgba16float,write>;
 
-// A single lookup in the cached shadow map is enough at this resolution.
-fn airShadow(p: vec3f, light: ShadowView) -> f32 {
+// Dust catches a beam more than it catches the room's even light. These weigh each
+// kind of beam against the ambient haze, and thicken the air as a whole.
+const AIR_DENSITY = 1.0;
+const PANEL_BEAM = 2.5;
+const WINDOW_BEAM = 2.6;
+const SUN_BEAM = 2.0;
+
+// A sample of air stands for a volume far larger than a shadow map texel. Average the
+// map over 'reach' metres around it, or a leaf's shadow turns into blocks in the beam.
+fn airShadow(p: vec3f, light: ShadowView, reach: f32) -> f32 {
   if (light.tile.z == 0.0) { return 1.0; }
   let q = projectShadow(p,light.source);
   let uv = q.xy * (0.5/max(q.w,0.001)) + 0.5;
   if (any(abs(uv - 0.5) > vec2f(0.48))) { return 1.0; }
-  let pixel = vec2i((light.tile.xy + uv*light.tile.z) * vec2f(textureDimensions(propDepth)));
-  let blocker = textureLoad(propDepth,pixel,0) * DEPTH_SPAN;
-  return 1.0-smoothstep(0.02,0.12,q.z-blocker);
+  // Metres to a fraction of this light's tile.
+  var scale = 1.0 / WINDOW_SPAN;
+  if (light.source.w == 0.0) {
+    scale = 1.0 / SUN_SPAN;
+  } else if (light.source.w >= 2.0) {
+    scale = light.source.y / (PANEL_SPAN * max(q.z,0.3));
+  }
+  let radius = clamp(reach * scale, light.tile.w, 0.04);
+  let size = vec2f(textureDimensions(propDepth));
+  var lit = 0.0;
+  for (var i = 0; i < 8; i++) {
+    let at = clamp(uv + DISK[2*i] * radius, vec2f(0.02), vec2f(0.98));
+    let blocker = textureLoad(propDepth,vec2i((light.tile.xy + at*light.tile.z) * size),0) * DEPTH_SPAN;
+    lit += 1.0-smoothstep(0.02,0.12,q.z-blocker);
+  }
+  return lit / 8.0;
 }
 
-fn airLight(p: vec3f, ray: vec3f, footprint: f32) -> vec3f {
+fn airLight(p: vec3f, ray: vec3f, footprint: f32, reach: f32) -> vec3f {
   let cell = cellAt(vec2i(floor(p.xz/CELL)));
   if (p.y > cell.ambient.w || p.y < frame.minFloor) { return vec3f(0); }
   let gain = mix(1.0,frame.anteroom.x,smoothstep(-0.1,0.1,-2.0*CELL-p.z));
@@ -36,20 +57,20 @@ fn airLight(p: vec3f, ray: vec3f, footprint: f32) -> vec3f {
     var visibility = transmission(p,q,false);
     let slot = nearest - vec2i(floor((frame.cameraPos.xz / CELL - 0.5) * 0.5 + 0.5));
     if (all(abs(slot) <= vec2i(2))) {
-      visibility *= airShadow(p,frame.lights[2+(slot.y+2)*5+slot.x+2]);
+      visibility *= airShadow(p,frame.lights[2+(slot.y+2)*5+slot.x+2],reach);
     }
     let area = 4.0 * PANEL_HALF_SIZE * PANEL_HALF_SIZE;
     let flux = area/(4.0*PI*d2 + 2.0*area);
-    energy += radiance(index,panel.panel) * (flux*phase*beam*visibility*supply(panel));
+    energy += radiance(index,panel.panel) * (PANEL_BEAM*flux*phase*beam*visibility*supply(panel));
   }
   if (inOffice(p)) {
-    let shafts = windowLight(p,footprint) * airShadow(p,frame.lights[1]);
-    energy += shafts * (0.85+2.5*pow(max(0.0,dot(ray,windowDirection())),4.0));
+    let shafts = windowLight(p,footprint) * airShadow(p,frame.lights[1],reach);
+    energy += shafts * (WINDOW_BEAM*(0.85+2.5*pow(max(0.0,dot(ray,windowDirection())),4.0)));
   }
   if (cell.edges.w > 0.0) {
     let sky = atmosphere();
     let top = p + sky.sun * (max(0.0,WALL_HEIGHT + 0.5 - p.y)/sky.sun.y);
-    energy += sky.key * transmission(p,top,true) * airShadow(p,frame.lights[0]);
+    energy += sky.key * (SUN_BEAM * transmission(p,top,true) * airShadow(p,frame.lights[0],reach));
   }
   return energy * gain;
 }
@@ -64,7 +85,7 @@ fn scatterLight(@builtin(global_invocation_id) id: vec3u) {
   let y = rows[1].xyz;
   let ray = rows[3].xyz + x*(ndc.x/dot(x,x)) + y*(ndc.y/dot(y,y));
   let viewDir = normalize(ray);
-  let extinction = frame.haze * (0.016 + 0.016*frame.params.z);
+  let extinction = AIR_DENSITY * frame.haze * (0.016 + 0.016*frame.params.z);
   var sum = vec3f(0);
   var through = 1.0;
   var start = 0.0;
@@ -74,7 +95,9 @@ fn scatterLight(@builtin(global_invocation_id) id: vec3u) {
     let ds = (end-start)*length(ray);
     let p = frame.cameraPos.xyz + ray * ((start+end)*0.5);
     let keep = exp(-extinction * ds);
-    let incident = airLight(p,viewDir,0.006+0.08*ds);
+    // Half the width of this sample of air, and a part of its length.
+    let width = (start+end) / (length(y) * f32(size.y));
+    let incident = airLight(p,viewDir,0.006+0.08*ds,width+0.2*ds);
     sum += through*(1.0-keep)*incident;
     through *= keep;
     // Keep the view through the doorway pitch black through the hidden swap.
