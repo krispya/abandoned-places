@@ -39,11 +39,13 @@ await test('walking leaves a dot, approaching reveals the runner and only contac
   const runner = getSprintTarget(120, 600, 390);
   assert.equal(runner.proximity(0, 0), 'far');
   assert.equal(runner.proximity(0, -56), 'far');
-  assert.equal(runner.proximity(0, -62), 'near');
-  assert.equal(runner.proximity(0, -67), 'near');
-  assert.equal(runner.proximity(0, -68), 'inside');
-  assert.equal(runner.proximity(0, -78), 'inside');
-  assert.equal(runner.proximity(0, -100), 'inside');
+  assert.equal(runner.dy, -102);
+  assert.equal(runner.proximity(0, -63), 'far');
+  assert.equal(runner.proximity(0, -64), 'near');
+  assert.equal(runner.proximity(0, -68), 'near');
+  assert.equal(runner.proximity(0, -75), 'near');
+  assert.equal(runner.proximity(0, -76), 'inside');
+  assert.equal(runner.proximity(0, -102), 'inside');
   assert.equal(runner.proximity(-18, -110), 'inside');
   assert.equal(runner.proximity(45, -100), 'far');
   assert.equal(runner.proximity(0, -154), 'far');

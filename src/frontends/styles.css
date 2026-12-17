@@ -97,7 +97,6 @@ canvas {
   box-sizing: border-box;
   width: 40px;
   height: 40px;
-  transform-origin: bottom center;
   transform: scale(0.2);
   color: transparent;
   background: #fff4d5ad;

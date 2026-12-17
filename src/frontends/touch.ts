@@ -5,9 +5,9 @@ import { LookInput, MoveInput } from '../input/traits.ts';
 const STICK_RADIUS = 56;
 const DEAD_ZONE = 7;
 const SPRINT_RADIUS = 26;
-// Reveal the runner 6px beyond the rim and start the hold at 12px.
-const SPRINT_OFFSET = STICK_RADIUS + SPRINT_RADIUS + 12;
-const SPRINT_REVEAL_RADIUS = SPRINT_RADIUS + 6;
+// Reveal the runner 8px beyond the rim and start the hold at 20px.
+const SPRINT_OFFSET = STICK_RADIUS + SPRINT_RADIUS + 20;
+const SPRINT_REVEAL_RADIUS = SPRINT_RADIUS + 12;
 const SPRINT_HOLD_MS = 140;
 const MAX_TURN_RATE = Math.PI * 0.6;
 
