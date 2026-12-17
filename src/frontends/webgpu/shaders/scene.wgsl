@@ -414,7 +414,9 @@ fn fs(in: VertexOut, @builtin(front_facing) front: bool) -> SceneOutput {
   // where an object blocks them it shelters part of that too. The share fades out
   // where direct light is too weak to say which way the room is lit.
   let weak = 0.5 * luminance(ambient);
-  let sheltered = ambient * mix(1.0, (luminance(diffuse) + weak) / (unblocked + weak), PROP_SHELTER);
+  // A room with its power cut has no light of either kind, and nothing to divide by.
+  let lit = max(unblocked + weak, 1e-6);
+  let sheltered = ambient * mix(1.0, (luminance(diffuse) + weak) / lit, PROP_SHELTER);
   var color = albedo * (diffuse + sheltered * ao);
   color += specular;
   color += sheltered * envBrdfApprox(f0, roughness, nov) * specularOcclusion;
