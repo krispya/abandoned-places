@@ -225,8 +225,7 @@ export async function createRenderer(
       console.warn('The upscaler is unavailable. Stretching the frame instead.', error);
     }
   }
-  // The temporal path reads single samples and anti-aliases them over time.
-  const samples = upscaler && quality.upscaling === 'temporal' ? 1 : 4;
+  const { samples } = quality;
   const multisample = { count: samples };
 
   const frameLayout = device.createBindGroupLayout({

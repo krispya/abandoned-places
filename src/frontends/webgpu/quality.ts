@@ -16,11 +16,17 @@ export type Quality = {
   maxPixelRatio: number;
   maxBuffer: readonly [number, number];
   /**
-   * How a frame drawn below the display size is brought up to it. Spatial sharpens the edges
-   * of each multisampled frame on its own. Temporal drops multisampling and rebuilds detail
-   * from the frames before, at a cost for every pixel of the display.
+   * How a frame drawn below the display size is brought up to it. Temporal rebuilds detail
+   * and smooth edges from the frames before. Spatial sharpens each frame on its own, so
+   * its edges are only as smooth as the scene pass made them.
    */
   upscaling: 'spatial' | 'temporal';
+  /**
+   * Samples in each pixel of the scene pass. Four of them, with the two floating-point
+   * targets the scene draws to, are more than a phone's GPU can hold in a tile: measured
+   * on an iPhone, the pass took ten times as long with four samples as with one.
+   */
+  samples: 1 | 4;
   /**
    * The sizes the resolution governor moves between, finest first. Empty draws every
    * display pixel and skips the upscaler.
@@ -51,6 +57,7 @@ export const FULL: Quality = {
   maxPixelRatio: Infinity,
   maxBuffer: [2560, 1440],
   upscaling: 'spatial',
+  samples: 4,
   steps: [],
   step: 0,
   blockerTaps: 12,
@@ -62,17 +69,18 @@ export const FULL: Quality = {
   anisotropy: 8,
 };
 
-// Sized for the GPU of an iPhone 16, which draws around a fifth of what a laptop does and
-// less again once it is warm. It starts with the scene at the size of the page's own pixels
-// and climbs when the governor measures room to. The last steps shrink the display buffer
-// too, because the upscaler and the lens cost the same however small the scene is.
-// At these sizes the spatial path gives a sharper picture than the temporal one for the
-// same GPU time, because the temporal passes alone cost a third of the frame.
+// Sized on an iPhone: its GPU shades a pixel of this scene ten to fifteen times slower
+// than a laptop's, and slower again once it is warm. The scene is drawn without
+// multisampling and the upscaler's temporal path smooths its edges instead. It starts
+// with the scene at the size of the page's own pixels, which a cool phone holds at sixty
+// frames a second, and the governor moves from there. The last steps shrink the display
+// buffer too, because the upscaler works on every pixel of it.
 export const MOBILE: Quality = {
   name: 'mobile',
   maxPixelRatio: 2,
   maxBuffer: [1920, 1080],
-  upscaling: 'spatial',
+  upscaling: 'temporal',
+  samples: 1,
   steps: [
     { pixelRatio: 2, ratio: 1.3 },
     { pixelRatio: 2, ratio: 1.5 },
@@ -130,7 +138,7 @@ export function getPixelRatio(
  * with the pixels it is drawn at. The rest grows with the pixels of the display buffer.
  */
 export function getStepCost({ pixelRatio, ratio }: Step) {
-  return (pixelRatio * pixelRatio) / (ratio * ratio) + 0.11 * pixelRatio * pixelRatio;
+  return (pixelRatio * pixelRatio) / (ratio * ratio) + 0.13 * pixelRatio * pixelRatio;
 }
 
 /** The size the scene is drawn at before it is upscaled to the display. */

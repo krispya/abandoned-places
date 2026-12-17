@@ -41,7 +41,8 @@ async function start() {
   );
   world.add(WebGPURenderer(renderer), Audio(createAudioRig()));
   const { steps, step } = renderer.quality;
-  if (steps.length > 1) world.add(ResolutionGovernor(createGovernor(steps.map(getStepCost), step)));
+  if (steps.length > 1)
+    world.add(ResolutionGovernor(createGovernor(steps.map(getStepCost), step, 120)));
   // A browser only lets sound start from a gesture, and the click that takes the pointer is one
   const engage = () => void world.get(Audio)!.context.resume();
   const game = {

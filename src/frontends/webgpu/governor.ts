@@ -31,9 +31,10 @@ const PROBATION = 6;
  * a short one when the GPU time measured at this step, scaled to the finer one, leaves
  * room to spare, and a long one otherwise, because a GPU that slows its clock under a
  * light load reports longer times than it needs. Each climb that had to be undone makes
- * the next wait longer.
+ * the next wait longer. The first `warmup` frames are not judged: pipelines are still
+ * compiling and images still arriving.
  */
-export function createGovernor(costs: readonly number[], start = 0) {
+export function createGovernor(costs: readonly number[], start = 0, warmup = 0) {
   const steps = costs.length;
   let step = Math.min(Math.max(start, 0), steps - 1);
   let last = -1;
@@ -72,7 +73,7 @@ export function createGovernor(costs: readonly number[], start = 0) {
       const interval = now - last;
       const stalled = last < 0 || interval > STALL || interval <= 0;
       last = now;
-      if (stalled) return step;
+      if (stalled || warmup-- > 0) return step;
       frames++;
       span += interval;
       if (interval > LATE) late++;
