@@ -6,13 +6,13 @@ import { ResolutionGovernor, WebGPURenderer } from './traits.ts';
 
 /** Keeps the drawing buffer at the size of the canvas on screen, and tells the camera. */
 export function resizeViewport(world: World) {
-  const { gpu, quality } = world.get(WebGPURenderer)!;
+  const { gpu, quality, step } = world.get(WebGPURenderer)!;
   const { canvas } = gpu;
   const width = canvas.clientWidth;
   const height = canvas.clientHeight;
   if (width === 0 || height === 0) return;
 
-  const ratio = getPixelRatio(quality, width, height, window.devicePixelRatio);
+  const ratio = getPixelRatio(quality, width, height, window.devicePixelRatio, step);
   const bufferWidth = Math.max(1, Math.round(width * ratio));
   const bufferHeight = Math.max(1, Math.round(height * ratio));
   if (canvas.width !== bufferWidth || canvas.height !== bufferHeight) {
@@ -30,6 +30,20 @@ export function governResolution(world: World, now: number) {
   if (governor) world.get(WebGPURenderer)!.step = governor.frame(now);
 }
 
+/** Draws the frame, and tells the governor how long the GPU worked on it. */
 export function renderWorld(world: World) {
-  drawFrame(world.get(WebGPURenderer)!, world);
+  const renderer = world.get(WebGPURenderer)!;
+  drawFrame(renderer, world);
+  const governor = world.get(ResolutionGovernor);
+  if (!governor) return;
+  const submitted = performance.now();
+  void renderer.gpu.device.queue.onSubmittedWorkDone().then(() => {
+    const done = performance.now();
+    // A frame queued behind the one before it only started once that one finished.
+    governor.work(done - Math.max(submitted, finished));
+    finished = done;
+  });
 }
+
+/** When the GPU last finished a frame. */
+let finished = 0;

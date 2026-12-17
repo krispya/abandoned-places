@@ -2,7 +2,9 @@ import type { Entity } from 'koota';
 import { mat4 } from 'math';
 
 export const VELOCITY_FORMAT: GPUTextureFormat = 'rg16float';
-export const MOTION_TILE = 16;
+/** The shader gathers a tile in two passes of this many pixels a side. */
+export const MOTION_STEP = 4;
+export const MOTION_TILE = MOTION_STEP * MOTION_STEP;
 // Current and previous world transforms, in the order expected by the scene shader.
 export const INSTANCE_FLOATS = 32;
 

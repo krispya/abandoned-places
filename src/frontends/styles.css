@@ -62,3 +62,17 @@ canvas {
 .touch-pad.running span {
   background: #ffda80e6;
 }
+
+/* Frame times, shown only when the address asks for them with ?stats */
+.stats {
+  position: fixed;
+  top: env(safe-area-inset-top);
+  left: env(safe-area-inset-left);
+  padding: 2px 6px;
+  pointer-events: none;
+  background: #000a;
+  color: #fff;
+  font:
+    11px/1.4 ui-monospace,
+    monospace;
+}

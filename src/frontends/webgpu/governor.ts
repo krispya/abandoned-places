@@ -1,35 +1,71 @@
-// A frame that misses 60 Hz arrives a whole refresh late, so count late frames
+/** The frame rate the picture is sized for. */
+const REFRESH = 1000 / 60;
+// A frame that misses a refresh arrives a whole refresh late, so count late frames
 // and ignore how late they are.
-const LATE = 1000 / 60 + 6;
-// Longer than this is a hidden tab or a chunk compiling, not the frame rate.
+const LATE = REFRESH + 6;
+// Longer than this is a hidden tab or a pipeline compiling, not the frame rate.
 const STALL = 250;
-const WINDOW = 90;
-/** Step down when this share of a window was late. */
-const TOO_SLOW = 0.2;
+const WINDOW = 60;
+/** Step down when this share of a window was late. One frame in twelve reads as stutter. */
+const TOO_SLOW = 0.08;
 /** A window this clean counts towards stepping back up. */
-const SMOOTH = 0.03;
-/** Clean windows needed before a finer step is tried. About fifteen seconds. */
-const PATIENCE = 10;
+const SMOOTH = 0.02;
+/** A finer step is tried soon if its GPU time is expected to stay under this share of a refresh. */
+const HEADROOM = 0.7;
+/** Above this share of a refresh the GPU has nothing left, and no finer step is tried at all. */
+const SPENT = 0.85;
+/** How many times longer to wait before trying a step that the GPU times do not vouch for. */
+const UNSURE = 3;
+/** When the GPU works for less than this share of a refresh, late frames are not its doing. */
+const IDLE = 0.5;
+/** Good windows needed before a finer step is tried. About five seconds. */
+const PATIENCE = 5;
 /** A finer step that fails within this many windows is left alone for longer each time. */
-const PROBATION = 4;
+const PROBATION = 6;
 
 /**
- * Chooses the step of a resolution ladder from the time between frames. Step zero is the
- * finest. It drops a step as soon as frames run late, and climbs back only after a long
- * smooth spell, waiting longer after each climb that had to be undone.
+ * Chooses the step of a resolution ladder. Step zero is the finest. `costs` is the GPU work
+ * of each step relative to the others.
+ *
+ * It drops a step as soon as enough frames have run late. It climbs after a smooth spell:
+ * a short one when the GPU time measured at this step, scaled to the finer one, leaves
+ * room to spare, and a long one otherwise, because a GPU that slows its clock under a
+ * light load reports longer times than it needs. Each climb that had to be undone makes
+ * the next wait longer.
  */
-export function createGovernor(steps: number, start = 0) {
+export function createGovernor(costs: readonly number[], start = 0) {
+  const steps = costs.length;
   let step = Math.min(Math.max(start, 0), steps - 1);
   let last = -1;
   let frames = 0;
   let late = 0;
-  let smooth = 0;
+  let good = 0;
   let patience = PATIENCE;
   let probation = 0;
+  let work = 0;
+  let works = 0;
+  const report = { late: 0, gpu: 0, fps: 0 };
+  let span = 0;
+
+  function move(to: number) {
+    step = to;
+    good = 0;
+    // Times measured at the old size say nothing about the new one.
+    work = 0;
+    works = 0;
+  }
 
   return {
     get step() {
       return step;
+    },
+    /** The last full window: share of late frames, mean GPU milliseconds or zero, frames a second. */
+    report,
+    /** Takes how long the GPU worked on one frame, in milliseconds. */
+    work(ms: number) {
+      if (!(ms >= 0) || ms > STALL) return;
+      work += ms;
+      works++;
     },
     /** Takes the time of each frame in milliseconds and returns the step to draw it at. */
     frame(now: number) {
@@ -38,28 +74,48 @@ export function createGovernor(steps: number, start = 0) {
       last = now;
       if (stalled) return step;
       frames++;
+      span += interval;
       if (interval > LATE) late++;
-      if (frames < WINDOW) return step;
+
+      const gpu = works >= frames / 2 ? work / works : 0;
+      // A display held to thirty frames a second, as a phone saving power is, makes every
+      // frame late while the GPU sits idle. Fewer pixels would not bring any of them back.
+      const idle = gpu > 0 && gpu < IDLE * REFRESH;
+      // Enough late frames settle it without waiting for the window to fill.
+      const slow = late > TOO_SLOW * WINDOW && !idle;
+      if (frames < WINDOW && !slow) return step;
 
       const share = late / frames;
+      report.late = share;
+      report.gpu = gpu;
+      report.fps = (1000 * frames) / span;
       frames = 0;
       late = 0;
+      span = 0;
+      work = 0;
+      works = 0;
       if (probation > 0) probation--;
-      if (share > TOO_SLOW && step < steps - 1) {
-        step++;
-        // The climb that led here did not hold.
-        if (probation > 0) patience *= 2;
-        probation = 0;
-        smooth = 0;
-      } else if (share <= SMOOTH) {
-        smooth++;
-        if (smooth >= patience && step > 0) {
-          step--;
-          smooth = 0;
-          probation = PROBATION;
+
+      if (slow) {
+        if (step < steps - 1) {
+          // The climb that led here did not hold.
+          if (probation > 0) patience *= 2;
+          move(step + 1);
         }
-      } else {
-        smooth = 0;
+        probation = 0;
+        good = 0;
+        return step;
+      }
+      if (share > SMOOTH && !idle) {
+        good = 0;
+        return step;
+      }
+      good++;
+      if (step === 0 || gpu > SPENT * REFRESH) return step;
+      const fits = gpu > 0 && (gpu * costs[step - 1]!) / costs[step]! < HEADROOM * REFRESH;
+      if (good >= (fits ? patience : UNSURE * patience)) {
+        move(step - 1);
+        probation = PROBATION;
       }
       return step;
     },

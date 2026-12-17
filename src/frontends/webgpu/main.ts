@@ -8,8 +8,10 @@ import { attachControls } from '../controls.ts';
 import '../styles.css';
 import { createGovernor } from './governor.ts';
 import { keepPlaying } from './hot.ts';
+import { getStepCost } from './quality.ts';
 import { createRenderer, loadCatalog } from './renderer.ts';
 import { schedule } from './schedule.ts';
+import { createStats } from './stats.ts';
 import { ResolutionGovernor, WebGPURenderer } from './traits.ts';
 
 const app = document.getElementById('app')!;
@@ -27,8 +29,8 @@ async function start() {
     seed && /^\d+$/.test(seed) && Number(seed) <= 0xffffffff ? Number(seed) : undefined
   );
   world.add(WebGPURenderer(renderer), Audio(createAudioRig()));
-  const { ratios, ratio } = renderer.quality;
-  if (ratios.length > 1) world.add(ResolutionGovernor(createGovernor(ratios.length, ratio)));
+  const { steps, step } = renderer.quality;
+  if (steps.length > 1) world.add(ResolutionGovernor(createGovernor(steps.map(getStepCost), step)));
   // A browser only lets sound start from a gesture, and the click that takes the pointer is one
   const engage = () => void world.get(Audio)!.context.resume();
   const game = {
@@ -39,7 +41,11 @@ async function start() {
     detachControls: attachControls(world, canvas, engage),
   };
 
+  // Frame times on screen, for a phone. Nothing is drawn over the view without asking.
+  const stats = new URLSearchParams(location.search).has('stats') ? createStats(world) : undefined;
+
   function frame(now: number) {
+    const began = performance.now();
     try {
       for (const system of game.schedule) system(world, now);
     } catch (error) {
@@ -48,6 +54,7 @@ async function start() {
       console.error(error);
       game.schedule = [];
     }
+    stats?.(now, performance.now() - began);
     frameId = requestAnimationFrame(frame);
   }
   let frameId = requestAnimationFrame(frame);

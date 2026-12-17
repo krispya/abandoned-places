@@ -175,20 +175,33 @@ fn longest(a: vec2f, b: vec2f) -> vec2f {
   return select(a, b, dot(b, b) > dot(a, a));
 }
 
-@fragment
-fn fsMotionTiles(in: ScreenOut) -> @location(0) vec2f {
-  let size = i32(post.lens.y);
-  let grid = textureDimensions(velocity);
-  let start = vec2i(in.clip.xy) * size;
-  let end = min(start + size, vec2i(grid));
+// A tile is gathered in two steps of four pixels a side. One pass reading all of a tile's
+// pixels would put every read into a handful of small render tiles, which a GPU that
+// shades tile by tile cannot spread across its cores.
+const TILE_STEP = 4;
+
+fn longestIn(corner: vec2i, scale: vec2f) -> vec2f {
+  let start = corner * TILE_STEP;
+  let end = min(start + TILE_STEP, vec2i(textureDimensions(velocity)));
   var motion = vec2f(0.0);
   for (var y = start.y; y < end.y; y++) {
     for (var x = start.x; x < end.x; x++) {
-      // Compare lengths in pixels. A fraction of the screen is longer across than up.
-      motion = longest(motion, textureLoad(velocity, vec2i(x, y), 0).xy * vec2f(grid));
+      motion = longest(motion, textureLoad(velocity, vec2i(x, y), 0).xy * scale);
     }
   }
   return motion;
+}
+
+// Compare lengths in pixels. A fraction of the screen is longer across than up.
+@fragment
+fn fsMotionQuads(in: ScreenOut) -> @location(0) vec2f {
+  return longestIn(vec2i(in.clip.xy), vec2f(textureDimensions(velocity)));
+}
+
+// Reads the quads, which are already in pixels.
+@fragment
+fn fsMotionTiles(in: ScreenOut) -> @location(0) vec2f {
+  return longestIn(vec2i(in.clip.xy), vec2f(1.0));
 }
 
 // Pixels per frame to the pixels swept while the shutter is open.

@@ -10,9 +10,11 @@ Each visit generates a new layout. Share a route by adding a seed to the URL, li
 
 ## Quality tiers
 
-A computer draws the full picture: every pixel up to 1440p, multisampled. A phone or tablet starts on the mobile tier, sized for an iPhone 16. It draws the scene at a fraction of the screen and sharpens it up to size with the spatial path of [@pmndrs/upscaler](https://github.com/pmndrs/upscaler), with cheaper shadows and half-size textures. While it runs it lowers that fraction when frames arrive late and raises it again after a smooth spell.
+A computer draws the full picture: every pixel up to 1440p, multisampled. A phone or tablet starts on the mobile tier, sized for an iPhone 16. It draws the scene at a fraction of the screen and sharpens it up to size with the spatial path of [@pmndrs/upscaler](https://github.com/pmndrs/upscaler), with cheaper shadows and half-size textures.
 
-Add `?quality=full` or `?quality=mobile` to the URL to pick a tier yourself, and `?upscaling=temporal` to try the upscaler's temporal path on the mobile tier. The tiers are defined in `src/frontends/webgpu/quality.ts`.
+While it runs, a governor moves along a ladder of sizes. It starts with the scene at the size of the page's own pixels, drops a step as soon as frames arrive late, and climbs when the time the GPU spends on a frame shows room for more. The last steps shrink the display buffer as well as the scene.
+
+Add `?quality=full` or `?quality=mobile` to the URL to pick a tier yourself, and `?upscaling=temporal` to try the upscaler's temporal path on the mobile tier. `?stats` shows a line of frame times, the GPU time and the governor's step, for reading on a phone. The tiers are defined in `src/frontends/webgpu/quality.ts`.
 
 ## Project Architecture
 

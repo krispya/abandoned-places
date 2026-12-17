@@ -41,7 +41,13 @@ import {
 } from './materials.ts';
 import { createModelBatches, MODEL_RANGE } from './model-batches.ts';
 import { createModelMesh } from './model-mesh.ts';
-import { createMotionHistory, INSTANCE_FLOATS, MOTION_TILE, VELOCITY_FORMAT } from './motion.ts';
+import {
+  createMotionHistory,
+  INSTANCE_FLOATS,
+  MOTION_STEP,
+  MOTION_TILE,
+  VELOCITY_FORMAT,
+} from './motion.ts';
 import { createPropShadows, SHADOW_FLOATS } from './prop-shadows.ts';
 import { getRenderSize, pickQuality, type Quality } from './quality.ts';
 import { createTextureLoader, type TextureLoader } from './textures.ts';
@@ -100,6 +106,9 @@ type Targets = {
   };
   shadeGroup: GPUBindGroup;
   resolvedVelocity: GPUTextureView;
+  /** The longest motion in each block of pixels, then in each tile of blocks. */
+  motionQuads: GPUTextureView;
+  quadGroup: GPUBindGroup;
   motionTiles: GPUTextureView;
   tileGroup: GPUBindGroup;
   bloomViews: GPUTextureView[];
@@ -127,7 +136,7 @@ export type RendererContext = {
   samples: number;
   /** Brings the frame up to the display size, on a tier that draws below it. */
   upscaler?: UpscalerCore;
-  /** Index into the tier's upscaling ratios. Written by the resolution governor. */
+  /** Index into the tier's steps. Written by the resolution governor. */
   step: number;
   textures: TextureLoader;
   createMaterial: MaterialFactory;
@@ -162,6 +171,7 @@ export type RendererContext = {
     sky: GPURenderPipeline;
     viewDepth: GPURenderPipeline;
     shade: GPURenderPipeline;
+    motionQuads: GPURenderPipeline;
     motionTiles: GPURenderPipeline;
     threshold: GPURenderPipeline;
     downsample: GPURenderPipeline;
@@ -203,7 +213,7 @@ export async function createRenderer(
   // its passes in the background. Until it is ready, or if it never is, the smaller
   // frame is stretched to the display as it is.
   let upscaler: UpscalerCore | undefined;
-  if (quality.ratios.length) {
+  if (quality.steps.length) {
     try {
       const { UpscalerCore } = await import('@pmndrs/upscaler/core');
       if (UpscalerCore.isSupported(device)) {
@@ -328,7 +338,7 @@ export async function createRenderer(
     quality,
     samples,
     upscaler,
-    step: quality.ratio,
+    step: quality.step,
     lighting,
     propShadows,
     textures,
@@ -368,6 +378,7 @@ export async function createRenderer(
       shade: postPipeline('fsShade', HDR_FORMAT, undefined, {
         CONTACT_TAPS: quality.contactTaps,
       }),
+      motionQuads: postPipeline('fsMotionQuads', VELOCITY_FORMAT),
       motionTiles: postPipeline('fsMotionTiles', VELOCITY_FORMAT),
       threshold: postPipeline('fsThreshold', HDR_FORMAT),
       downsample: postPipeline('fsDownsample', HDR_FORMAT),
@@ -574,7 +585,7 @@ export function createTargets(renderer: RendererContext, width: number, height: 
   const { device } = renderer.gpu;
   const { pipelines, buffers, samplers, quality, samples, upscaler } = renderer;
   const temporal = quality.upscaling === 'temporal';
-  const ratio = quality.ratios[renderer.step] ?? 1;
+  const ratio = quality.steps[renderer.step]?.ratio ?? 1;
   const [renderWidth, renderHeight] = getRenderSize(width, height, ratio);
   const attachment = GPUTextureUsage.RENDER_ATTACHMENT;
   const textures: GPUTexture[] = [];
@@ -618,13 +629,15 @@ export function createTargets(renderer: RendererContext, width: number, height: 
   });
   const velocityTexture = resolved(VELOCITY_FORMAT);
   const resolvedVelocity = velocityTexture.createView();
+  const motionQuads = resolved(VELOCITY_FORMAT, MOTION_STEP).createView();
   const motionTiles = resolved(VELOCITY_FORMAT, MOTION_TILE).createView();
+  const quadGroup = device.createBindGroup({
+    layout: pipelines.motionQuads.getBindGroupLayout(0),
+    entries: [{ binding: 4, resource: resolvedVelocity }],
+  });
   const tileGroup = device.createBindGroup({
     layout: pipelines.motionTiles.getBindGroupLayout(0),
-    entries: [
-      { binding: 0, resource: { buffer: postBuffer } },
-      { binding: 4, resource: resolvedVelocity },
-    ],
+    entries: [{ binding: 4, resource: motionQuads }],
   });
   // A single-sampled depth buffer is also what the upscaler reads.
   const depthTexture = texture({
@@ -747,6 +760,8 @@ export function createTargets(renderer: RendererContext, width: number, height: 
     shadeGroup,
     upscaled,
     resolvedVelocity,
+    motionQuads,
+    quadGroup,
     motionTiles,
     tileGroup,
     resolve,
@@ -772,7 +787,7 @@ export function drawFrame(renderer: RendererContext, world: World) {
     !renderer.targets ||
     renderer.targets.width !== canvas.width ||
     renderer.targets.height !== canvas.height ||
-    renderer.targets.ratio !== (quality.ratios[renderer.step] ?? 1);
+    renderer.targets.ratio !== (quality.steps[renderer.step]?.ratio ?? 1);
   if (resized) {
     renderer.targets?.destroy();
     renderer.targets = createTargets(renderer, canvas.width, canvas.height);
@@ -970,7 +985,10 @@ export function drawFrame(renderer: RendererContext, world: World) {
 
   screen(targets.viewDepth, pipelines.viewDepth, targets.viewDepthGroup);
   screen(targets.shaded, pipelines.shade, targets.shadeGroup);
-  if (shutter > 0) screen(targets.motionTiles, pipelines.motionTiles, targets.tileGroup);
+  if (shutter > 0) {
+    screen(targets.motionQuads, pipelines.motionQuads, targets.quadGroup);
+    screen(targets.motionTiles, pipelines.motionTiles, targets.tileGroup);
+  }
   if (upscaled) {
     upscaler.encode(
       encoder,

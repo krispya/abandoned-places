@@ -3,12 +3,13 @@ import { playFootsteps, updateWind, updateHums, updateListener } from '../audio/
 import { governResolution, renderWorld, resizeViewport } from './systems.ts';
 
 export const schedule = [
+  // The step decides the size of the drawing buffer, so it is chosen before the resize.
+  governResolution,
   resizeViewport,
   ...appSchedule,
   updateListener,
   updateHums,
   updateWind,
   playFootsteps,
-  governResolution,
   renderWorld,
 ];
