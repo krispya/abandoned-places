@@ -1,6 +1,6 @@
 import { Global, R, type World } from 'koota';
 import { vec3 } from 'math';
-import { View } from '../../camera/traits.ts';
+import { IsActive, View } from '../../camera/traits.ts';
 import { Dream } from '../../dream/traits.ts';
 import { flickerAt } from '../../level/flicker.ts';
 import { centre } from '../../level/layout.ts';
@@ -21,7 +21,7 @@ const _up = vec3.create();
 export function updateListener(world: World) {
   const rig = world.get(Audio);
   if (rig?.context.state !== 'running') return;
-  const view = world.get(View)!;
+  const view = world.queryFirst(View, IsActive)!.get(View)!;
   const { wake, forgetting } = world.get(Dream)!;
 
   const { listener, currentTime } = rig.context;
@@ -50,7 +50,7 @@ export function updateHums(world: World) {
   const { elapsed } = world.get(Time)!;
   const { power, locked } = world.get(DoorCycle)!;
   const outage = world.get(Outage)!;
-  const [x, , z] = world.get(View)!.position;
+  const [x, , z] = world.queryFirst(View, IsActive)!.get(View)!.position;
   const hums = (rig.hums ??= []);
   let count = 0;
   world.query(R(Transform, RectLight)).each((transform, light, entity) => {

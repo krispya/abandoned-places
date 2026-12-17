@@ -1,4 +1,4 @@
-import { Camera } from '../../camera/traits.ts';
+import { View } from '../../camera/traits.ts';
 import { Dream } from '../../dream/traits.ts';
 import { MoveInput } from '../../input/traits.ts';
 import { levelActions } from '../../level/actions.ts';
@@ -32,7 +32,7 @@ type ViteHotContext = NonNullable<ImportMeta['hot']>;
 // change to movement or audio doesn't rebuild a single mesh or GPU pipeline.
 const code = {
   traits: [
-    Camera,
+    View,
     Dream,
     MoveInput,
     FloorPlan,

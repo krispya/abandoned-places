@@ -1,5 +1,5 @@
 import { R, type Entity, type World } from 'koota';
-import { View } from '../../camera/traits.ts';
+import { IsActive, View } from '../../camera/traits.ts';
 import { Model } from '../../level/traits.ts';
 import { WorldMatrix } from '../../spatial/traits.ts';
 import { DETAIL_LEVELS } from './model-mesh.ts';
@@ -37,7 +37,8 @@ export function createModelBatches(models: LoadedModel[]) {
   let current = new Map<Entity, number>();
 
   return (renderer: RendererContext, world: World, pass: GPURenderPassEncoder) => {
-    const { viewProjection: vp, position: camera } = world.get(View)!;
+    const view = world.queryFirst(View, IsActive)!.get(View)!;
+    const { viewProjection: vp, position: camera } = view;
     const { visible } = renderer.visibility;
     const vertical = Math.hypot(vp[1]!, vp[5]!, vp[9]!);
     const focalPixels = (vertical * renderer.targets!.renderHeight) / 2;

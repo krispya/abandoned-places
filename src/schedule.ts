@@ -1,5 +1,11 @@
 import type { World } from 'koota';
-import { updateCamera } from './camera/systems.ts';
+import {
+  followTargets,
+  projectViews,
+  shakeShots,
+  turnWithTargets,
+  updateLenses,
+} from './camera/systems.ts';
 import { updateDream } from './dream/systems.ts';
 import {
   crossFold,
@@ -26,7 +32,11 @@ export const schedule = [
   updatePassage,
   driftFurniture,
   updateDream,
-  updateCamera,
+  followTargets,
+  turnWithTargets,
+  updateLenses,
+  shakeShots,
+  projectViews,
   updateWorldMatrices,
 ];
 

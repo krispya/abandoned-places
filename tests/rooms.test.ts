@@ -1,7 +1,7 @@
 /// <reference types="node" />
 import { strict as assert } from 'node:assert';
 import { test } from 'node:test';
-import { View } from '../src/camera/traits.ts';
+import { IsActive, View } from '../src/camera/traits.ts';
 import { Dream } from '../src/dream/traits.ts';
 import { MoveInput } from '../src/input/traits.ts';
 import { levelActions } from '../src/level/actions.ts';
@@ -649,7 +649,8 @@ for (const [sx, sz] of [
           if (Math.floor(z / CELL) === cz + 2 * dir) continue;
           assert.equal(Math.floor(z / CELL), cz - 2 * dir);
           assert.ok(Math.abs(x + before[0] - (2 * cx + 1) * CELL) < 0.07);
-          assert.ok(Math.abs(world.get(View)!.position[0] - x) < 0.2);
+          const view = world.queryFirst(View, IsActive)!.get(View)!;
+          assert.ok(Math.abs(view.position[0] - x) < 0.2);
           assert.ok(player.get(Velocity)!.value[0] * toward < -1);
           break;
         }

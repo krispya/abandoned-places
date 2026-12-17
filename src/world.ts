@@ -1,5 +1,6 @@
 import { createWorld as createKootaWorld } from 'koota';
-import { Camera, CameraMotion, View, Viewport } from './camera/traits.ts';
+import { cameraActions } from './camera/actions.ts';
+import { Viewport } from './camera/traits.ts';
 import { Dream } from './dream/traits.ts';
 import { LookInput, MoveInput } from './input/traits.ts';
 import { levelActions } from './level/actions.ts';
@@ -23,11 +24,14 @@ export function createWorld(physics: PhysicsContext, seed?: number) {
     Outage,
     FloorPlan(createMaze(seed))
   );
-  world.add(Camera, CameraMotion, Viewport, View);
+  world.add(Viewport);
   physicsActions(world).connect(physics);
 
   const middle = CELL / 2;
   levelActions(world).loadAround(middle, middle, 1);
-  playerActions(world).spawn([middle, 0, middle]).add(IsChunkLoader);
+  const player = playerActions(world).spawn([middle, 0, middle]);
+  player.add(IsChunkLoader);
+  const camera = cameraActions(world);
+  camera.activate(camera.spawnFirstPerson(player));
   return world;
 }

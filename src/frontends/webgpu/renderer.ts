@@ -1,7 +1,7 @@
 import type { UpscalerCore } from '@pmndrs/upscaler/core';
 import { R, type World } from 'koota';
 import { vec3, type Mat4, type Vec3 } from 'math';
-import { Camera, View } from '../../camera/traits.ts';
+import { IsActive, View } from '../../camera/traits.ts';
 import { Dream } from '../../dream/traits.ts';
 import {
   PANEL_RADIANCE,
@@ -808,10 +808,9 @@ export function drawFrame(renderer: RendererContext, world: World) {
   const upscaler = renderer.upscaler?.isReady ? renderer.upscaler : undefined;
   const upscaled = upscaler && targets.upscaled;
 
-  const view = world.get(View)!;
+  const view = world.queryFirst(View, IsActive)!.get(View)!;
   const dream = world.get(Dream)!;
   const time = world.get(Time)!;
-  const camera = world.get(Camera)!;
   vec3.copy(_cameraPosition, view.position);
 
   const frame = renderer.frameData;
@@ -864,7 +863,7 @@ export function drawFrame(renderer: RendererContext, world: World) {
   // Reject offscreen chunks before projecting their walls. Use the current
   // meshes so removed walls disappear as soon as a chunk regrows.
   const { visibility } = renderer;
-  visibility.begin(view.position, vp, camera.near);
+  visibility.begin(view.position, vp, view.near);
   const half = CHUNK_SIZE / 2 + CHUNK_OVERHANG;
   const halfHeight = (HALL_HEIGHT + CHUNK_OVERHANG + MAX_DROP) / 2;
   const visibleChunk = (mesh: ChunkMesh) =>
@@ -1011,7 +1010,7 @@ export function drawFrame(renderer: RendererContext, world: World) {
         deltaTime: time.delta,
         reset: cut || swapped,
       },
-      { near: camera.near, far: camera.far, perspective: true }
+      { near: view.near, far: view.far, perspective: true }
     );
   }
   screen(targets.bloomViews[0]!, pipelines.threshold, upscaled?.threshold ?? targets.threshold);

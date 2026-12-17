@@ -1,6 +1,6 @@
 import { Global, R, type World } from 'koota';
 import { quat } from 'math';
-import { CameraMotion } from '../camera/traits.ts';
+import { cameraActions } from '../camera/actions.ts';
 import { placeCharacter } from '../physics/context.ts';
 import { Character, Physics } from '../physics/traits.ts';
 import { IsPlayer, Look, Velocity } from '../player/traits.ts';
@@ -62,7 +62,7 @@ export function streamChunks(world: World) {
 export function crossFold(world: World) {
   world
     .query(Transform, Look, Velocity, R(Character, Global(Physics), Global(FloorPlan)), IsPlayer)
-    .each((transform, look, velocity, body, physics, layout) => {
+    .each((transform, look, velocity, body, physics, layout, entity) => {
       const x = transform.position.$0;
       const z = transform.position.$2;
       const row = Math.floor(z / CELL);
@@ -83,17 +83,9 @@ export function crossFold(world: World) {
       velocity.value.$0 *= -1;
       velocity.value.$2 *= -1;
 
-      // Carry the camera spring across too. Otherwise it flies through the
-      // walls for a few frames while it catches up with the head.
-      const camera = world.get(CameraMotion)!;
-      camera.position[0] = mirrorX - camera.position[0];
-      camera.position[2] = mirrorZ - camera.position[2];
-      camera.positionDamper.x.value = mirrorX - camera.positionDamper.x.value;
-      camera.positionDamper.x.velocity *= -1;
-      camera.positionDamper.z.value = mirrorZ - camera.positionDamper.z.value;
-      camera.positionDamper.z.velocity *= -1;
-      quat.multiply(camera.rotation, [0, 1, 0, 0], camera.rotation);
-      world.set(CameraMotion, camera);
+      // Carry the cameras across too. Otherwise they fly through the walls
+      // for a few frames while they catch up with the head.
+      cameraActions(world).halfTurn(entity, mirrorX / 2, mirrorZ / 2);
     });
 }
 
