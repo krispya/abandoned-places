@@ -8,6 +8,12 @@ override PANEL_HALF_SIZE: f32;
 
 // How much of the ambient light an object takes away where it blocks the lamps.
 const PROP_SHELTER = 0.6;
+// How far past the door the lit office reaches into a room with its power cut, in metres.
+const SPILL_REACH = 6.5;
+// How bright the lit office looks through its doorway, against the bounce light inside it.
+const SPILL_GLOW = 30.0;
+// Past this depth the doorway's light has thinned to nothing, in metres.
+const GLOW_REACH = 12.0;
 
 struct Cell {
   ambient: vec4f, // RGB and ceiling height
@@ -304,14 +310,13 @@ fn fs(in: VertexOut, @builtin(front_facing) front: bool) -> SceneOutput {
     vec3f(normalSample.x * normalScale, -normalSample.y * normalScale, normalSample.z)
   );
 
-  // Let the office light spread over the first floor cell during the cut.
-  // Keep other surfaces dark beyond the door frame.
+  // The office stays lit during the cut, and its light pours through the doorway onto whatever
+  // faces it. The wall test gives that light its shape. Here it only fades with depth, so the
+  // far end of the room stays black.
   let depth = -2.0 * CELL - in.worldPos.z;
   let officeSide = 1.0 - smoothstep(-WALL_THICKNESS, WALL_THICKNESS, depth);
   let roomPower = mix(frame.anteroom.x, 1.0, officeSide);
-  let onFloor = in.worldPos.y < 0.001 && geometric.y > 0.9;
-  let spillReach = select(WALL_THICKNESS, CELL, onFloor);
-  let spill = 1.0 - smoothstep(0.5 * WALL_THICKNESS, spillReach, depth);
+  let spill = 1.0 - smoothstep(0.5 * WALL_THICKNESS, SPILL_REACH, depth);
   let spillPower = mix(frame.spill, 1.0, officeSide);
   let officePower = mix(min(frame.anteroom.x, frame.anteroom.y), spillPower, spill * spill);
   let lightScale = frame.params.x;
@@ -407,6 +412,31 @@ fn fs(in: VertexOut, @builtin(front_facing) front: bool) -> SceneOutput {
     let visible = incident * strength;
     diffuse += visible * ff;
     specular += visible * rectSpecular(p,n,v,roughness,f0,light,ff);
+  }
+  // Ceiling panels shine down, so little of their light gets far past a doorway. What lights
+  // a dark room beside a lit one is the lit room itself, seen through the opening. During the
+  // cut the office doorway is a soft lamp the size of the door. It starts clear of the frame,
+  // where a surface lies in the plane of the opening.
+  let within = smoothstep(2.0 * WALL_THICKNESS, 4.0 * WALL_THICKNESS, depth)
+    * (1.0 - smoothstep(0.6 * GLOW_REACH, GLOW_REACH, depth));
+  let glow = frame.spill * (1.0 - min(1.0, frame.anteroom.x)) * within;
+  // On the rim of a surface seen edge on, a pixel's normal is taken from beyond the surface
+  // and can be anything at all. The panels above shrug that off; a light this close cannot.
+  if (glow > 0.0 && dot(geometric, geometric) < 2.0 && dot(n, n) < 2.0) {
+    let centre = vec3f(0.5 * CELL, 0.5 * DOOR_HEIGHT, -2.0 * CELL);
+    let door = RectLight(vec4f(centre, 1), vec4f(0.5 * DOOR_WIDTH, 0, 0, 0),
+      vec4f(0, 0.5 * DOOR_HEIGHT, 0, 0), vec4f(0, 0, -1, 0), vec4f(0));
+    let ff = rectDiffuse(n, rectFormFactor(p, door));
+    if (ff > 0.0 && ff <= 1.0) {
+      let incident = SPILL_GLOW * glow * bounce(centre.xz + vec2f(0.0, 0.5 * CELL)).rgb;
+      open += luminance(incident) * ff;
+      // A partition inside the room shades it as it would a panel.
+      let strength = transmission(p, centre + vec3f(0.0, 0.0, 0.05), false);
+      if (strength > 0.0) {
+        unblocked += luminance(incident) * strength * ff;
+        diffuse += incident * strength * ff;
+      }
+    }
   }
   let visibility = luminance(diffuse) / max(open, 1e-4);
   let specularOcclusion = clamp(pow(nov + ao, exp2(-16.0 * roughness - 1.0)) - 1.0 + ao, 0.0, 1.0);

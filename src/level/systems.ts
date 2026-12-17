@@ -164,8 +164,9 @@ export function updateDoorCycle(world: World) {
       } else {
         cycle.power = Math.min(1, cycle.power + dt / 0.11);
       }
-      // Let the pool of light on the carpet linger, then hide the swap completely.
-      if (cycle.remaining < 0.2) cycle.spill = Math.max(0, (cycle.remaining - 0.1) / 0.1);
+      // Let the office light lie in the dark room for most of the cut, then hide the swap
+      // completely: the last 60 ms are black, which is a whole frame even at 20 a second.
+      if (cycle.remaining < 0.14) cycle.spill = Math.max(0, (cycle.remaining - 0.06) / 0.08);
     }
     if (cycle.remaining <= 0) {
       if (inside) {
