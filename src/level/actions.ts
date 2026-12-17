@@ -5,6 +5,7 @@ import { Transform, WorldMatrix } from '../spatial/traits.ts';
 import { MODELS, PANEL_RADIANCE, modelId, type ModelName, type Vector } from './catalog.ts';
 import { lightSeed } from './flicker.ts';
 import { floorFaces, floorIndices, MAX_DROP } from './floors.ts';
+import { anterooms } from './layout.ts';
 import {
   CELL,
   CHUNK_CELLS,
@@ -17,6 +18,7 @@ import {
   PILLAR_HALF_SIZE,
   WALL_HEIGHT,
   WALL_THICKNESS,
+  createMaze,
   createSampler,
   lightColor,
   type Cell,
@@ -267,6 +269,21 @@ export const levelActions = createActions((world) => {
 
   return {
     loadChunk,
+    /** Reapply the generator to the loaded area without resetting the visit. */
+    rebuildRooms() {
+      const previous = world.get(FloorPlan)!;
+      const plan = createMaze(previous.seed);
+      for (let i = 0; i < anterooms.indexOf(previous.anteroom); i++) plan.cycleAnteroom();
+      const sample = createSampler(plan);
+      const loaded = Array.from(world.query(Chunk));
+      world.set(FloorPlan, plan);
+      // Destroying a chunk also removes its old colliders, lights and props.
+      for (const entity of loaded) {
+        const { x, z } = entity.get(Chunk)!;
+        entity.destroy();
+        loadChunk(x, z, sample);
+      }
+    },
     cycleAnteroom() {
       const plan = world.get(FloorPlan)!;
       plan.cycleAnteroom();

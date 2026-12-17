@@ -5,6 +5,17 @@ export type Gpu = {
   canvas: HTMLCanvasElement;
 };
 
+/** Shared vertex format for generated geometry and loaded models. */
+export const VERTEX_FLOATS = 8;
+export const VERTEX_LAYOUT: GPUVertexBufferLayout = {
+  arrayStride: VERTEX_FLOATS * 4,
+  attributes: [
+    { shaderLocation: 0, offset: 0, format: 'float32x3' },
+    { shaderLocation: 1, offset: 12, format: 'float32x3' },
+    { shaderLocation: 2, offset: 24, format: 'float32x2' },
+  ],
+};
+
 export async function createGpu(canvas: HTMLCanvasElement): Promise<Gpu> {
   if (!('gpu' in navigator)) throw new Error('This browser has no WebGPU.');
   const adapter = await navigator.gpu.requestAdapter({ powerPreference: 'high-performance' });

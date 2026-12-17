@@ -28,9 +28,9 @@ import {
 import { Chunk, ChunkCells, type ChunkPlan, DoorCycle, Outage } from '../../level/traits.ts';
 import { Time } from '../../time/traits.ts';
 import { createContacts } from './contact.ts';
-import { CHUNK_OVERHANG, VERTEX_LAYOUT, buildChunkMesh, type Batch } from './geometry.ts';
+import { CHUNK_OVERHANG, buildChunkMesh, type Batch } from './geometry.ts';
 import { loadGltf } from './gltf.ts';
-import { createGpu, drawFullscreen, type Gpu } from './gpu.ts';
+import { createGpu, drawFullscreen, VERTEX_LAYOUT, type Gpu } from './gpu.ts';
 import { createLighting, FOG_RANGE } from './lighting.ts';
 import {
   createMaterialFactory,
@@ -151,11 +151,18 @@ export type RendererContext = {
   postData: Float32Array;
 };
 
-export async function createRenderer(canvas: HTMLCanvasElement): Promise<RendererContext> {
+export async function createRenderer(
+  canvas: HTMLCanvasElement,
+  existing?: Gpu
+): Promise<RendererContext> {
   // Fetch the shader sources while the adapter and device are being requested.
-  const [gpu, shaders] = await Promise.all([createGpu(canvas), import('./shaders/index.ts')]);
+  const [gpu, shaders] = await Promise.all([
+    existing ?? createGpu(canvas),
+    import('./shaders/index.ts'),
+  ]);
   const { device } = gpu;
-  const textures = createTextureLoader(device);
+  const postModule = device.createShaderModule({ code: shaders.post });
+  const textures = createTextureLoader(device, postModule);
 
   const frameLayout = device.createBindGroupLayout({
     entries: [
@@ -205,7 +212,6 @@ export async function createRenderer(canvas: HTMLCanvasElement): Promise<Rendere
       multisample: { count: SAMPLES },
     });
 
-  const postModule = device.createShaderModule({ code: shaders.post });
   const postPipeline = (entryPoint: string, format: GPUTextureFormat, blend?: GPUBlendState) =>
     device.createRenderPipeline({
       layout: 'auto',
@@ -334,8 +340,18 @@ export async function loadCatalog(
     })
   );
   const loadedModels = models.map((description) => loadModel(renderer, description));
-  renderer.materials = await Promise.all(loadedMaterials);
-  renderer.models = await Promise.all(loadedModels);
+  const [materialsById, modelsById] = await Promise.all([
+    Promise.all(loadedMaterials),
+    Promise.all(loadedModels),
+  ]);
+  bindCatalog(renderer, materialsById, modelsById);
+}
+
+/** Meshes and materials belong to the device. The draw batches and contact
+ * bindings belong to the current renderer and use its frame buffer. */
+export function bindCatalog(renderer: RendererContext, materials: Material[], models: LoadedModel[]) {
+  renderer.materials = materials;
+  renderer.models = models;
   renderer.drawModels = createModelBatches(renderer.models);
   renderer.contacts = createContacts(
     renderer.gpu.device,
@@ -474,7 +490,7 @@ function syncChunks(renderer: RendererContext, world: World, activeCircuit: numb
   }
 }
 
-function createTargets(renderer: RendererContext, width: number, height: number): Targets {
+export function createTargets(renderer: RendererContext, width: number, height: number): Targets {
   const { device } = renderer.gpu;
   const { pipelines, buffers, samplers } = renderer;
   const attachment = GPUTextureUsage.RENDER_ATTACHMENT;

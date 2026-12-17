@@ -15,6 +15,7 @@ import {
   WALL_THICKNESS,
 } from '../../level/maze.ts';
 import type { ChunkPlan } from '../../level/traits.ts';
+import { VERTEX_FLOATS } from './gpu.ts';
 import type { Wall } from './visibility.ts';
 
 const TRIM_HEIGHT = 0.09;
@@ -22,15 +23,6 @@ const TRIM_DEPTH = 0.012;
 // A corner pillar with its trim extends furthest beyond the chunk boundary.
 export const CHUNK_OVERHANG = HALL_COLUMN + 0.22;
 
-export const VERTEX_FLOATS = 8;
-export const VERTEX_LAYOUT: GPUVertexBufferLayout = {
-  arrayStride: VERTEX_FLOATS * 4,
-  attributes: [
-    { shaderLocation: 0, offset: 0, format: 'float32x3' },
-    { shaderLocation: 1, offset: 12, format: 'float32x3' },
-    { shaderLocation: 2, offset: 24, format: 'float32x2' },
-  ],
-};
 export type Batch = { material: number; firstIndex: number; indexCount: number };
 
 /** Each cell owns its east and north edges. UVs stay continuous across chunk boundaries. */

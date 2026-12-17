@@ -1,4 +1,4 @@
-import { VERTEX_FLOATS } from './geometry.ts';
+import { VERTEX_FLOATS } from './gpu.ts';
 import type { GltfPrimitive } from './gltf.ts';
 
 // Compile the simplifier alongside the GPU and asset requests. The original

@@ -1,5 +1,4 @@
-import { VERTEX_LAYOUT } from './geometry.ts';
-import { drawFullscreen } from './gpu.ts';
+import { drawFullscreen, VERTEX_LAYOUT } from './gpu.ts';
 import { VELOCITY_FORMAT } from './motion.ts';
 import type { LoadedModel } from './renderer.ts';
 import type { Visibility } from './visibility.ts';
@@ -74,7 +73,7 @@ function bakeContacts(device: GPUDevice, module: GPUShaderModule, models: Loaded
   });
   device.queue.submit([encoder.finish()]);
   scratch.destroy();
-  return { extents, view: contacts.createView({ dimension: '2d-array' }) };
+  return { extents, contacts };
 }
 
 /** One instanced draw over the floor. Use the same depth buffer as the opaque scene. */
@@ -88,7 +87,7 @@ export function createContacts(
   capacity: number
 ) {
   const module = device.createShaderModule({ code: shader });
-  const { view, extents } = bakeContacts(device, module, models);
+  const { contacts, extents } = bakeContacts(device, module, models);
   const pipeline = device.createRenderPipeline({
     layout: 'auto',
     vertex: {
@@ -128,7 +127,7 @@ export function createContacts(
     layout: pipeline.getBindGroupLayout(0),
     entries: [
       { binding: 2, resource: { buffer: frame } },
-      { binding: 3, resource: view },
+      { binding: 3, resource: contacts.createView({ dimension: '2d-array' }) },
       { binding: 4, resource: device.createSampler({ minFilter: 'linear', magFilter: 'linear' }) },
     ],
   });
@@ -139,6 +138,10 @@ export function createContacts(
   });
   let count = 0;
   return {
+    destroy() {
+      buffer.destroy();
+      contacts.destroy();
+    },
     // The centre and two half axes preserve the orientation and scale of each instance.
     add(id: number, mat: ArrayLike<number>, at: number, visible: Visibility['visible']) {
       if (mat[at + 13] !== 0 || mat[at + 5]! <= 0) return;

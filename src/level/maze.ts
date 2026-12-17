@@ -224,10 +224,43 @@ function lightPanel(cell: Cell, room: Room, x: number, z: number, layout: Layout
   }
 }
 
-// A wing can contain dozens of rooms. Age the first one by distance through
-// its doors, then keep each later landmark at least as worn as the last.
-const OFFICE_WEAR = [0, 0, 0.24, 0.42, 0.54, 0.62, 0.67];
-const WING_WEAR = [0, 0.7, 0.77, 0.83, 0.89, 0.95, 1];
+// Keep the office and the next two rooms clean. Spend several rooms on
+// scuffs before damp spreads from the skirting across the walls and carpet.
+const OPENING_WEAR = [0, 0, 0, 0.21, 0.23, 0.25, 0.27, 0.3, 0.33, 0.37, 0.42, 0.48, 0.55, 0.62, 0.67];
+const WING_WEAR = [0.67, 0.7, 0.77, 0.83, 0.89, 0.95, 1];
+const openingWear = new WeakMap<Layout, Map<number, number>>();
+
+// A side exit can reach another wing directly from the anteroom. Count actual
+// room crossings for the opening, independent of each wing's own landmark.
+// Room origins survive regeneration and all anterooms share the same exits.
+function mapOpening(layout: Layout) {
+  const wear = new Map<number, number>();
+  let rooms = [layout.at(0, 0).room];
+  for (const [crossings, amount] of OPENING_WEAR.entries()) {
+    const next: Room[] = [];
+    for (const room of rooms) {
+      const { x, z, width, length } = room;
+      const key = cellKey(x, z);
+      if (wear.has(key)) continue;
+      wear.set(key, amount);
+      if (crossings === OPENING_WEAR.length - 1) continue;
+      for (let i = x; i < x + width; i++) {
+        const south = layout.at(i, z - 1);
+        if (south.north !== Edge.wall) next.push(south.room);
+        if (layout.at(i, z + length - 1).north !== Edge.wall)
+          next.push(layout.at(i, z + length).room);
+      }
+      for (let j = z; j < z + length; j++) {
+        const west = layout.at(x - 1, j);
+        if (west.east !== Edge.wall) next.push(west.room);
+        if (layout.at(x + width - 1, j).east !== Edge.wall) next.push(layout.at(x + width, j).room);
+      }
+    }
+    rooms = next;
+  }
+  openingWear.set(layout, wear);
+  return wear;
+}
 
 function buildCell(layout: Layout, x: number, z: number): Cell {
   const site = layout.at(x, z);
@@ -241,9 +274,8 @@ function buildCell(layout: Layout, x: number, z: number): Cell {
     pillar,
     door: false,
     wear:
-      room.stage === 0
-        ? OFFICE_WEAR[Math.min(room.crossings, OFFICE_WEAR.length - 1)]!
-        : WING_WEAR[room.stage]!,
+      (openingWear.get(layout) ?? mapOpening(layout)).get(cellKey(room.x, room.z)) ??
+      WING_WEAR[room.stage]!,
     descent: site.descent,
     outlook:
       glass && north === Edge.wall

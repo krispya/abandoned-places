@@ -54,8 +54,10 @@ export function createLighting(
       usage: GPUTextureUsage.TEXTURE_BINDING | GPUTextureUsage.STORAGE_BINDING,
     });
   const size: [number, number, number] = [PROBE_WIDTH, PROBE_WIDTH, LAYERS];
-  const irradiance = volume('Diffuse radiance', size).createView();
-  const direction = volume('First radiance moment', size).createView();
+  const lightTexture = volume('Diffuse radiance', size);
+  const directionTexture = volume('First radiance moment', size);
+  const irradiance = lightTexture.createView();
+  const direction = directionTexture.createView();
   const sampler = device.createSampler({ minFilter: 'linear', magFilter: 'linear' });
   const constants = {
     CELL,
@@ -87,6 +89,10 @@ export function createLighting(
     irradiance,
     direction,
     sampler,
+    destroy() {
+      lightTexture.destroy();
+      directionTexture.destroy();
+    },
     invalidate: () => plan.invalidate(),
     update(
       encoder: GPUCommandEncoder,

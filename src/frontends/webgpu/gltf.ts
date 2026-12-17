@@ -1,5 +1,5 @@
 import { mat4, quat, vec3, type Mat4, type Vec3 } from 'math';
-import { VERTEX_FLOATS } from './geometry.ts';
+import { VERTEX_FLOATS } from './gpu.ts';
 
 export type GltfMaterial = {
   color: string | null;

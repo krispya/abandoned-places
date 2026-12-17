@@ -2,7 +2,7 @@ import { R, type World } from 'koota';
 import { CELL, CHUNK_CELLS } from '../../level/maze.ts';
 import { Chunk, ChunkCells, Model } from '../../level/traits.ts';
 import { WorldMatrix } from '../../spatial/traits.ts';
-import { VERTEX_LAYOUT } from './geometry.ts';
+import { VERTEX_LAYOUT } from './gpu.ts';
 import type { LoadedModel } from './renderer.ts';
 
 // One depth pass. The sun gets the top left quarter of the atlas. The
@@ -146,13 +146,12 @@ export function createPropShadows(
   materialLayout: GPUBindGroupLayout,
   frame: GPUBuffer
 ) {
-  const atlas = device
-    .createTexture({
-      size: [SIZE, SIZE],
-      format: 'depth16unorm',
-      usage: GPUTextureUsage.RENDER_ATTACHMENT | GPUTextureUsage.TEXTURE_BINDING,
-    })
-    .createView();
+  const texture = device.createTexture({
+    size: [SIZE, SIZE],
+    format: 'depth16unorm',
+    usage: GPUTextureUsage.RENDER_ATTACHMENT | GPUTextureUsage.TEXTURE_BINDING,
+  });
+  const atlas = texture.createView();
   const layout = device.createBindGroupLayout({
     entries: [{ binding: 0, visibility: GPUShaderStage.VERTEX, buffer: { type: 'uniform' } }],
   });
@@ -190,6 +189,10 @@ export function createPropShadows(
 
   return {
     atlas,
+    destroy() {
+      texture.destroy();
+      buffer?.destroy();
+    },
     sampler: device.createSampler({
       compare: 'less-equal',
       minFilter: 'linear',

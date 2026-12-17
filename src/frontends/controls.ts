@@ -11,7 +11,7 @@ const pressed = (keys: Set<string>, ...codes: string[]) =>
  */
 export function attachControls(world: World, target: HTMLElement, onEngage?: () => void) {
   const keys = new Set<string>();
-  let locked = false;
+  let locked = document.pointerLockElement === target;
 
   function writeMove() {
     world.set(MoveInput, {
@@ -63,8 +63,8 @@ export function attachControls(world: World, target: HTMLElement, onEngage?: () 
   window.addEventListener('keydown', press, options);
   window.addEventListener('keyup', lift, options);
   window.addEventListener('blur', release, options);
-  return () => {
+  return (keepLock = false) => {
     controller.abort();
-    if (document.pointerLockElement === target) document.exitPointerLock();
+    if (!keepLock && document.pointerLockElement === target) document.exitPointerLock();
   };
 }

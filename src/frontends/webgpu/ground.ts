@@ -2,7 +2,7 @@ import { R, type World } from 'koota';
 import { materialId } from '../../level/catalog.ts';
 import { CHUNK_SIZE } from '../../level/maze.ts';
 import { Chunk, ChunkCells, type ChunkPlan } from '../../level/traits.ts';
-import { VERTEX_FLOATS } from './geometry.ts';
+import { VERTEX_FLOATS } from './gpu.ts';
 import type { RendererContext } from './renderer.ts';
 
 // The ground past the way out of the maze. A chunk's walls and floors are flat and the chunk

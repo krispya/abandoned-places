@@ -1,5 +1,3 @@
-import postShader from './shaders/post.wgsl?raw';
-
 export type LoadedTexture = {
   texture: GPUTexture;
   view: GPUTextureView;
@@ -17,8 +15,7 @@ function srgbToLinear(value: number) {
   return c <= 0.04045 ? c / 12.92 : Math.pow((c + 0.055) / 1.055, 2.4);
 }
 
-export function createTextureLoader(device: GPUDevice): TextureLoader {
-  const module = device.createShaderModule({ code: postShader });
+export function createTextureLoader(device: GPUDevice, module: GPUShaderModule): TextureLoader {
   const sampler = device.createSampler({ minFilter: 'linear', magFilter: 'linear' });
   const pipelines = new Map<GPUTextureFormat, GPURenderPipeline>();
   const cache = new Map<string, Promise<LoadedTexture>>();

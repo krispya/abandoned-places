@@ -10,6 +10,7 @@ import { anterooms, centre, Edge, SPAN, type Layout } from '../src/level/layout.
 import { CELL, cellAt, CHUNK_CELLS, createMaze, SIDES } from '../src/level/maze.ts';
 import { Chunk, ChunkCells, DoorCycle, FloorPlan, Outage, Passage } from '../src/level/traits.ts';
 import { createPhysics } from '../src/physics/context.ts';
+import { RigidBody } from '../src/physics/traits.ts';
 import { playerActions } from '../src/player/actions.ts';
 import { IsPlayer, Look, Velocity } from '../src/player/traits.ts';
 import { runSchedule } from '../src/schedule.ts';
@@ -137,22 +138,92 @@ async function walkTest(seed: number) {
   return { world, player, position, step, walk, plan: world.get(FloorPlan)! };
 }
 
-await test('wear starts after the anteroom and deepens before leaving the office wing', () => {
+await test('rebuilding the level keeps the visit and replaces loaded chunks and colliders once', async () => {
+  const { world, plan, player, position, walk, step } = await walkTest(47);
+  try {
+    const level = levelActions(world);
+    level.cycleAnteroom();
+    for (let z = 0; z >= -3; z--) walk(0, z);
+    for (let i = 0; i < 80; i++) step(0, 0);
+    const cycle = world.get(DoorCycle)!;
+    assert.ok(cycle.locked);
+    assert.notEqual(plan.anteroom, 'empty');
+    const before = Array.from(position());
+    const snapshot = () =>
+      Array.from(world.query(Chunk), (entity) => entity.get(Chunk)!)
+        .map(({ x, z }) => x + ',' + z)
+        .sort();
+    const loaded = snapshot();
+    const bodies = Array.from(world.query(RigidBody)).length;
+    for (let pass = 0; pass < 2; pass++) {
+      const previous = world.get(FloorPlan)!;
+      level.rebuildRooms();
+      const current = world.get(FloorPlan)!;
+      assert.notEqual(current, previous);
+      assert.equal(current.seed, plan.seed);
+      assert.equal(current.anteroom, plan.anteroom);
+      assert.deepEqual(snapshot(), loaded);
+      assert.deepEqual(world.get(DoorCycle), cycle);
+      assert.equal(world.queryFirst(IsPlayer), player);
+      assert.deepEqual(Array.from(position()), before);
+    }
+    step(0, 0);
+    assert.equal(Array.from(world.query(RigidBody)).length, bodies);
+    assert.ok(before.every((value, i) => Math.abs(position()[i]! - value) < 0.001));
+  } finally {
+    world.destroy();
+  }
+});
+
+await test('the office and the next two rooms stay clean, including shortcuts into another wing', () => {
   for (let seed = 0; seed < 24; seed++) {
     const plan = createMaze(seed);
-    const wear = new Map<number, number>();
     for (const room of plan.wing(0, 0).rooms) {
-      const cell = cellAt(plan, room.x, room.z);
-      if (room.crossings < 2) assert.equal(cell.wear, 0);
-      if (wear.has(room.crossings)) assert.equal(cell.wear, wear.get(room.crossings));
-      wear.set(room.crossings, cell.wear);
+      const { wear } = cellAt(plan, room.x, room.z);
+      if (room.crossings <= 2) assert.equal(wear, 0);
+      else assert.ok(wear > 0);
     }
-    for (const [crossings, amount] of wear) {
-      if (crossings >= 2 && crossings <= 5) assert.ok(amount > wear.get(crossings - 1)!);
-    }
-    const next = plan.wing(0, -1).anchor;
-    assert.ok(cellAt(plan, next.x, next.z).wear >= Math.max(...wear.values()));
   }
+  const plan = createMaze(0);
+  assert.equal(plan.at(0, -10).room.kind, 'anteroom');
+  assert.equal(plan.at(0, -11).north, Edge.open);
+  assert.equal(plan.at(0, -11).room.stage, 1);
+  assert.equal(cellAt(plan, 0, -11).wear, 0);
+});
+
+await test('scuffs stay light for several rooms and develop gradually across wing boundaries', () => {
+  const plan = createMaze(47);
+  // Follow one path from the first clean bay into the next two wings.
+  const route: Point[] = [
+    [2, -3],
+    [5, -2],
+    [4, 2],
+    [1, 2],
+    [1, 4],
+    [0, 10],
+    [1, 14],
+    [-1, 18],
+    [1, 19],
+    [-2, 26],
+    [-2, 30],
+    [-5, 36],
+  ];
+  const wear = route.map(([x, z]) => cellAt(plan, x, z).wear);
+  assert.equal(wear[0], 0);
+  assert.ok(wear[1]! > 0);
+  assert.ok(wear[4]! < 0.3);
+  for (let i = 2; i < wear.length; i++) {
+    const increase = wear[i]! - wear[i - 1]!;
+    assert.ok(increase > 0 && increase < 0.08);
+  }
+  assert.ok(wear.at(-1)! > 0.6);
+
+  // A second clean bay opens straight into the next wing.
+  assert.equal(plan.at(9, -6).room.crossings, 2);
+  assert.equal(cellAt(plan, 9, -6).wear, 0);
+  assert.equal(plan.at(9, -6).east, Edge.open);
+  assert.equal(cellAt(plan, 10, -6).wear, wear[1]);
+  assert.ok(cellAt(plan, 0, -80).wear > wear.at(-1)!);
 });
 
 await test('inverted waiting areas stay clear of lamps, doorways and the walking path', () => {
