@@ -4,8 +4,10 @@ import { LookInput, MoveInput } from '../input/traits.ts';
 // Thumb travel in CSS pixels from where it first touched the screen.
 const STICK_RADIUS = 56;
 const DEAD_ZONE = 7;
-const SPRINT_OFFSET = 102;
 const SPRINT_RADIUS = 26;
+// Reveal the runner 6px beyond the rim and start the hold at 12px.
+const SPRINT_OFFSET = STICK_RADIUS + SPRINT_RADIUS + 12;
+const SPRINT_REVEAL_RADIUS = SPRINT_RADIUS + 6;
 const SPRINT_HOLD_MS = 140;
 const MAX_TURN_RATE = Math.PI * 0.6;
 
@@ -37,8 +39,11 @@ export function getSprintTarget(x: number, y: number, width: number) {
   return {
     dx,
     dy: -up,
-    contains: (horizontal: number, vertical: number) =>
-      Math.hypot(horizontal - dx, vertical + up) <= SPRINT_RADIUS,
+    proximity(horizontal: number, vertical: number) {
+      const distance = Math.hypot(horizontal - dx, vertical + up);
+      if (distance <= SPRINT_RADIUS) return 'inside';
+      return distance <= SPRINT_REVEAL_RADIUS ? 'near' : 'far';
+    },
   };
 }
 
@@ -117,7 +122,9 @@ export function attachTouch(
     if (origin?.id !== event.pointerId) return;
     const dx = event.clientX - origin.x;
     const dy = event.clientY - origin.y;
-    const aiming = origin.runner.contains(dx, dy);
+    const proximity = origin.runner.proximity(dx, dy);
+    pad.classList.toggle('near-sprint', proximity !== 'far');
+    const aiming = proximity === 'inside';
     const sprint = lock.update(aiming);
     // A slightly off-centre hold on the runner should still go straight.
     const { forward, turnRate } = aiming

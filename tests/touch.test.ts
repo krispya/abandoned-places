@@ -35,19 +35,28 @@ await test('steering around the rim keeps full walking speed in either direction
   assert.equal(getStickInput(0, -150).sprint, false);
 });
 
-await test('the runner stays outside the stick and within reach at the screen edges', () => {
+await test('walking leaves a dot, approaching reveals the runner and only contact starts the hold', () => {
   const runner = getSprintTarget(120, 600, 390);
-  assert.ok(runner.contains(0, -100));
-  assert.ok(runner.contains(-18, -110));
-  assert.ok(!runner.contains(0, -56));
-  assert.ok(!runner.contains(45, -100));
-  assert.ok(!runner.contains(0, -154));
+  assert.equal(runner.proximity(0, 0), 'far');
+  assert.equal(runner.proximity(0, -56), 'far');
+  assert.equal(runner.proximity(0, -62), 'near');
+  assert.equal(runner.proximity(0, -67), 'near');
+  assert.equal(runner.proximity(0, -68), 'inside');
+  assert.equal(runner.proximity(0, -78), 'inside');
+  assert.equal(runner.proximity(0, -100), 'inside');
+  assert.equal(runner.proximity(-18, -110), 'inside');
+  assert.equal(runner.proximity(45, -100), 'far');
+  assert.equal(runner.proximity(0, -154), 'far');
+});
+
+await test('the runner stays outside the stick and within reach at the screen edges', () => {
   for (const x of [4, 195, 385]) {
     for (const y of [4, 95, 600]) {
-      const { dx, dy, contains } = getSprintTarget(x, y, 390);
+      const runner = getSprintTarget(x, y, 390);
+      const { dx, dy } = runner;
       assert.ok(x + dx >= 20 && x + dx <= 370 && y + dy >= 20);
       assert.ok(Math.hypot(dx, dy) > 56 + 26);
-      assert.ok(contains(dx, dy));
+      assert.equal(runner.proximity(dx, dy), 'inside');
     }
   }
 });

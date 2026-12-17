@@ -97,13 +97,23 @@ canvas {
   box-sizing: border-box;
   width: 40px;
   height: 40px;
-  color: #fff4d5ed;
-  background: #17150e66;
+  transform-origin: bottom center;
+  transform: scale(0.2);
+  color: transparent;
+  background: #fff4d5ad;
   border: 1px solid #fff4d58c;
   border-radius: 50%;
+  box-shadow: 0 2px 8px #0004;
   transition:
+    transform 110ms ease-out,
     background-color 100ms,
     color 100ms;
+}
+
+.touch-pad.near-sprint .touch-sprint {
+  transform: scale(1);
+  color: #fff4d5ed;
+  background: #17150e66;
 }
 
 .touch-sprint svg {
@@ -116,9 +126,12 @@ canvas {
 }
 
 .touch-pad.running .touch-sprint {
-  color: #261d0a;
   background: #ffda80ed;
   border-color: #ffda80;
+}
+
+.touch-pad.running.near-sprint .touch-sprint {
+  color: #261d0a;
 }
 
 .touch-pad.running span {

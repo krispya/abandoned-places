@@ -4,7 +4,7 @@
 
 Click to enter the office. Move with WASD or the arrow keys, look with the mouse, and hold Shift to sprint. Press Escape to release the mouse.
 
-On a phone, hold it upright and tap the scene once for sound. Touch anywhere to show the stick. Drag up to walk or down to back up. Reach the rim for full speed and steer left or right with the same thumb. To sprint, slide onto the runner above the stick and hold until it turns gold. You can then steer anywhere on the stick and keep running. Lift your thumb to stop and hide the controls.
+On a phone, hold it upright and tap the scene once for sound. Touch anywhere to show the stick. Drag up to walk or down to back up. Reach the rim for full speed and steer left or right with the same thumb. To sprint, slide toward the dot above the stick. It expands into a runner. Hold there until it turns gold, then steer anywhere on the stick to keep running. Lift your thumb to stop and hide the controls.
 
 Each visit generates a new layout. Share a route by adding a seed to the URL, like [this office](https://krispya.github.io/abandoned-places/?seed=47).
 
