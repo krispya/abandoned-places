@@ -64,7 +64,9 @@ const BLOOM_LEVELS = 5;
 const JITTER_OFFSET = 56;
 const SHADOW_OFFSET = 60;
 const FRAME_FLOATS = SHADOW_OFFSET + SHADOW_FLOATS;
+// The shaders wrap a cell onto the grid with a mask, so its width must be a power of two.
 const GRID_SIZE = CHUNK_CELLS * 16;
+if (GRID_SIZE & (GRID_SIZE - 1)) throw new Error('The light grid must be a power of two across.');
 const CELL_FLOATS = 28;
 const POST_FLOATS = 16;
 
@@ -350,7 +352,7 @@ export async function createRenderer(
       exposure: 1.7,
       bloom: 0.048,
       distortion: 0.012,
-      motionBlur: 0.5,
+      motionBlur: quality.motionBlur,
       vignette: 0.33,
       grain: 0.016,
       debug: 0,

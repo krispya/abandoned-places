@@ -77,8 +77,10 @@ struct Material {
 @group(1) @binding(4) var roughTexture: texture_2d<f32>;
 @group(1) @binding(5) var aoTexture: texture_2d<f32>;
 
+// The grid is a power of two across, so wrapping a cell onto it is a mask. An integer
+// remainder is slow on a phone's GPU, and the wall test wraps dozens of cells a pixel.
 fn cellAt(index: vec2i) -> Cell {
-  let local = ((index % GRID_SIZE) + GRID_SIZE) % GRID_SIZE;
+  let local = index & vec2i(GRID_SIZE - 1);
   return cells[local.y * GRID_SIZE + local.x];
 }
 

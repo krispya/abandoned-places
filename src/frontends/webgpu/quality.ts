@@ -34,6 +34,8 @@ export type Quality = {
   steps: readonly Step[];
   /** The step to begin on. */
   step: number;
+  /** Shutter fraction at 60 Hz. Zero leaves out motion blur and the two passes that prepare it. */
+  motionBlur: number;
   /** Depth lookups that find what stands between a surface and a light: 6, 8 or 12. */
   blockerTaps: number;
   /** Pairs of comparisons in each soft shadow, a divisor of 16. */
@@ -58,6 +60,7 @@ export const FULL: Quality = {
   maxBuffer: [2560, 1440],
   upscaling: 'spatial',
   samples: 4,
+  motionBlur: 0.5,
   steps: [],
   step: 0,
   blockerTaps: 12,
@@ -81,6 +84,7 @@ export const MOBILE: Quality = {
   maxBuffer: [1920, 1080],
   upscaling: 'temporal',
   samples: 1,
+  motionBlur: 0,
   steps: [
     { pixelRatio: 2, ratio: 1.3 },
     { pixelRatio: 2, ratio: 1.5 },
