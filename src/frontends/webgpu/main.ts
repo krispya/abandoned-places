@@ -6,6 +6,7 @@ import { createAudioRig } from '../audio/rig.ts';
 import { Audio } from '../audio/traits.ts';
 import { attachControls } from '../controls.ts';
 import { showLoading } from '../loading.ts';
+import { createPacer } from '../pace.ts';
 import '../styles.css';
 import { createGovernor } from './governor.ts';
 import { keepPlaying } from './hot.ts';
@@ -13,7 +14,7 @@ import { getStepCost } from './quality.ts';
 import { createRenderer, loadCatalog } from './renderer.ts';
 import { schedule } from './schedule.ts';
 import { createStats } from './stats.ts';
-import { ResolutionGovernor, WebGPURenderer } from './traits.ts';
+import { FramePacer, ResolutionGovernor, WebGPURenderer } from './traits.ts';
 
 const app = document.getElementById('app')!;
 
@@ -39,7 +40,7 @@ async function start() {
     physics,
     seed && /^\d+$/.test(seed) && Number(seed) <= 0xffffffff ? Number(seed) : undefined
   );
-  world.add(WebGPURenderer(renderer), Audio(createAudioRig()));
+  world.add(WebGPURenderer(renderer), Audio(createAudioRig()), FramePacer(createPacer()));
   const { steps, step } = renderer.quality;
   if (steps.length > 1)
     world.add(ResolutionGovernor(createGovernor(steps.map(getStepCost), step, 120)));

@@ -1,8 +1,9 @@
 import type { World } from 'koota';
 import { Viewport } from '../../camera/traits.ts';
+import { runSchedule } from '../../schedule.ts';
 import { getPixelRatio } from './quality.ts';
 import { drawFrame } from './renderer.ts';
-import { ResolutionGovernor, WebGPURenderer } from './traits.ts';
+import { FramePacer, ResolutionGovernor, WebGPURenderer } from './traits.ts';
 
 /** Keeps the drawing buffer at the size of the canvas on screen, and tells the camera. */
 export function resizeViewport(world: World) {
@@ -28,6 +29,14 @@ export function resizeViewport(world: World) {
 export function governResolution(world: World, now: number) {
   const governor = world.get(ResolutionGovernor);
   if (governor) world.get(WebGPURenderer)!.step = governor.frame(now);
+}
+
+/**
+ * Runs the app on the display's even beat. The frame's own time says when the browser got round
+ * to it, and stepping by that makes steady motion uneven on screen.
+ */
+export function runApp(world: World, now: number) {
+  runSchedule(world, world.get(FramePacer)!.frame(now));
 }
 
 /** Draws the frame, and tells the governor how long the GPU worked on it. */
