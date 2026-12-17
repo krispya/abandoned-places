@@ -22,6 +22,12 @@ export type Quality = {
    */
   upscaling: 'spatial' | 'temporal';
   /**
+   * How the upscaler writes its display-size passes: drawn as fullscreen triangles, or
+   * stored from compute passes. They give the same image. An iPhone's GPU works in tiles
+   * and stores from compute slowly: its copy-out pass alone took 3.8 ms that way.
+   */
+  displayPasses: 'render' | 'compute';
+  /**
    * Samples in each pixel of the scene pass. Four of them, with the two floating-point
    * targets the scene draws to, are more than a phone's GPU can hold in a tile: measured
    * on an iPhone, the pass took ten times as long with four samples as with one.
@@ -59,6 +65,7 @@ export const FULL: Quality = {
   maxPixelRatio: Infinity,
   maxBuffer: [2560, 1440],
   upscaling: 'spatial',
+  displayPasses: 'render',
   samples: 4,
   motionBlur: 0.5,
   steps: [],
@@ -83,6 +90,7 @@ export const MOBILE: Quality = {
   maxPixelRatio: 2,
   maxBuffer: [1920, 1080],
   upscaling: 'temporal',
+  displayPasses: 'render',
   samples: 1,
   motionBlur: 0,
   steps: [
@@ -108,15 +116,20 @@ const TIERS: Record<string, Quality> = { full: FULL, mobile: MOBILE };
 /**
  * A device held in the hand starts on the mobile tier and anything with a mouse gets the
  * full picture. The address can override the guess with `?quality=full` or `?quality=mobile`,
- * and compare the two ways of upscaling with `?upscaling=spatial` or `?upscaling=temporal`.
+ * compare the two ways of upscaling with `?upscaling=spatial` or `?upscaling=temporal`,
+ * and time the upscaler's compute form with `?passes=compute`.
  */
 export function pickQuality(): Quality {
   const query = new URLSearchParams(location.search);
   const handheld = matchMedia('(pointer: coarse) and (hover: none)').matches;
   const tier = TIERS[query.get('quality') ?? ''] ?? (handheld ? MOBILE : FULL);
   const upscaling = query.get('upscaling');
-  if (upscaling !== 'spatial' && upscaling !== 'temporal') return tier;
-  return { ...tier, upscaling };
+  const passes = query.get('passes');
+  return {
+    ...tier,
+    upscaling: upscaling === 'spatial' || upscaling === 'temporal' ? upscaling : tier.upscaling,
+    displayPasses: passes === 'render' || passes === 'compute' ? passes : tier.displayPasses,
+  };
 }
 
 /** The largest pixel ratio that keeps the drawing buffer within the limits of the tier and its step. */

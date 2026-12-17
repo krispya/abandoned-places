@@ -1,4 +1,4 @@
-import type { UpscalerCore } from '@pmndrs/upscaler/core';
+import type { UpscalerCore } from '../../../vendor/upscaler/index.ts';
 import { R, type World } from 'koota';
 import { vec3, type Mat4, type Vec3 } from 'math';
 import { IsActive, View } from '../../camera/traits.ts';
@@ -224,10 +224,14 @@ export async function createRenderer(
   let upscaler: UpscalerCore | undefined;
   if (quality.steps.length) {
     try {
-      const { UpscalerCore } = await import('@pmndrs/upscaler/core');
+      const { UpscalerCore } = await import('../../../vendor/upscaler/index.ts');
       if (UpscalerCore.isSupported(device)) {
         // Motion is stored as a fraction of the screen, with y down.
-        upscaler = new UpscalerCore({ device, motionScale: [1, 1] });
+        upscaler = new UpscalerCore({
+          device,
+          motionScale: [1, 1],
+          displayPasses: quality.displayPasses,
+        });
         upscaler.settings.sharpness = 0.5;
       }
     } catch (error) {
