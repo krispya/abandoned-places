@@ -5,7 +5,7 @@ import { Dream } from './dream/traits.ts';
 import { LookInput, MoveInput } from './input/traits.ts';
 import { levelActions } from './level/actions.ts';
 import { CELL, createMaze } from './level/maze.ts';
-import { DoorCycle, IsChunkLoader, Passage, FloorPlan, Outage } from './level/traits.ts';
+import { Chroma, DoorCycle, IsChunkLoader, Passage, FloorPlan, Outage } from './level/traits.ts';
 import { physicsActions } from './physics/actions.ts';
 import type { PhysicsContext } from './physics/context.ts';
 import { playerActions } from './player/actions.ts';
@@ -22,6 +22,7 @@ export function createWorld(physics: PhysicsContext, seed?: number) {
     Passage,
     DoorCycle,
     Outage,
+    Chroma,
     FloorPlan(createMaze(seed))
   );
   world.add(Viewport);

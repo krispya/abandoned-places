@@ -12,6 +12,13 @@ export const DoorCycle = trait({ remaining: 4.25, power: 1, spill: 1, locked: fa
 /** A local power cut. Times are in seconds on the simulation clock. */
 export const Outage = trait({ circuit: 0, power: 1, next: 0, cooldown: 0 });
 
+/**
+ * The colour the tubes on the room circuit have turned, as the light they give for each unit
+ * of their own brightness. At zero strength they keep their own colour. changed is when the
+ * cut that last changed it began.
+ */
+export const Chroma = trait({ red: 1, green: 1, blue: 1, strength: 0, turn: 0, changed: -1 });
+
 /** A loaded piece of the maze, by its place in the grid of chunks. */
 export const Chunk = trait({ x: 0, z: 0 });
 

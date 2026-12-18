@@ -145,6 +145,14 @@ export function furnish(cell: Cell, room: Room, col: number, z: number, layout: 
     case 'passage':
     case 'tunnel':
       break;
+    case 'chroma':
+      // One seat in the middle of the floor, to give the room and its colour a scale.
+      if (x === 0 && z === centre(room.z, room.length)) {
+        add('chair', room.width % 2 ? 0 : -CELL / 2, room.length % 2 ? 0 : -CELL / 2, {
+          yaw: (room.variant % 8) * (pi / 4),
+        });
+      }
+      break;
     case 'bay':
       if (last && wall && inner && room.variant % 5 === 0 && x === 0) {
         add('wallClock', 0, -1.105, { y: 1.9, scale: 1.23 });

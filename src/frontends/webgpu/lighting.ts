@@ -23,10 +23,11 @@ export function createProbePlan() {
     invalidate() {
       previous = [];
     },
-    refresh(x: number, z: number, mains: number, outage: number, depth: number) {
+    refresh(x: number, z: number, mains: number, outage: number, depth: number, turn = 0) {
       // The pre-entry flash is applied at shading time. Only mains and room
-      // circuits change the distribution of light within the grid.
-      const key = [Math.floor(x / CELL), Math.floor(z / CELL), mains, outage, Math.round(depth * 32)];
+      // circuits change the distribution of light within the grid, or its colour.
+      const cell = [Math.floor(x / CELL), Math.floor(z / CELL)];
+      const key = [...cell, mains, outage, Math.round(depth * 32), turn];
       if (key.every((value, i) => previous[i] === value)) return false;
       previous = key;
       origin[0] = key[0]! - PROBE_WIDTH / 4;
@@ -100,9 +101,10 @@ export function createLighting(
       z: number,
       mains: number,
       outage: number,
-      depth: number
+      depth: number,
+      turn: number
     ) {
-      if (!plan.refresh(x, z, mains, outage, depth)) return plan.origin;
+      if (!plan.refresh(x, z, mains, outage, depth, turn)) return plan.origin;
       const pass = encoder.beginComputePass({ label: 'Diffuse bounce' });
       pass.setPipeline(trace);
       pass.setBindGroup(0, traceGroup);

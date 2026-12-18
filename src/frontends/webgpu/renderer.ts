@@ -27,7 +27,7 @@ import {
   WALL_THICKNESS,
   lightColor,
 } from '../../level/maze.ts';
-import { Chunk, ChunkCells, type ChunkPlan, DoorCycle, Outage } from '../../level/traits.ts';
+import { Chroma, Chunk, ChunkCells, type ChunkPlan, DoorCycle, Outage } from '../../level/traits.ts';
 import { Time } from '../../time/traits.ts';
 import { createContacts } from './contact.ts';
 import { CHUNK_OVERHANG, buildChunkMesh, type Batch } from './geometry.ts';
@@ -68,7 +68,8 @@ const MOTE_GRID = 5;
 const MOTES_PER_CELL = 16;
 
 const JITTER_OFFSET = 56;
-const SHADOW_OFFSET = 60;
+const CHROMA_OFFSET = 60;
+const SHADOW_OFFSET = 64;
 const FRAME_FLOATS = SHADOW_OFFSET + SHADOW_FLOATS;
 // The shaders wrap a cell onto the grid with a mask, so its width must be a power of two.
 const GRID_SIZE = CHUNK_CELLS * 16;
@@ -954,6 +955,8 @@ export function drawFrame(renderer: RendererContext, world: World) {
   frame[47] = cycle.locked ? cycle.power : 1;
   const outage = world.get(Outage)!;
   frame[48] = 1 - outage.power;
+  const chroma = world.get(Chroma)!;
+  frame.set([chroma.red, chroma.green, chroma.blue, chroma.strength], CHROMA_OFFSET);
   frame[49] = cycle.spill;
   frame[50] = Math.min(1, Math.max(0, settings.gi));
   frame[51] = settings.debug ? 0 : Math.max(0, settings.volumetrics);
@@ -1023,7 +1026,8 @@ export function drawFrame(renderer: RendererContext, world: World) {
       frame[18]!,
       frame[47]!,
       frame[48]!,
-      frame[22]!
+      frame[22]!,
+      chroma.strength * chroma.turn
     );
     frame.set(origin, 52);
   }

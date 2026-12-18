@@ -49,6 +49,9 @@ struct Frame {
   // Sub-pixel offset of this frame's samples in pixels (x right, y down), and
   // how much finer than the pixel grid the surface maps are filtered.
   jitter: vec4f,
+  // What the room circuit's tubes give for each unit of their own brightness once they have
+  // turned colour, and how far they have turned.
+  chroma: vec4f,
   lights: array<ShadowView, 27>,
 };
 
@@ -111,8 +114,15 @@ fn panelPower(cell: Cell, roomPower: f32, officePower: f32) -> f32 {
   return supply(cell) * select(cut, officePower, cell.reserve.w == 1.0);
 }
 
+// Light from the room circuit in the colour its tubes have turned. 'share' is how much of
+// the light is theirs.
+fn recoloured(light: vec3f, share: f32) -> vec3f {
+  return mix(light, luminance(light) * frame.chroma.rgb, frame.chroma.a * share);
+}
+
 // Keep the light and its ballast in step with level/flicker.ts.
-fn radiance(index: vec2i, panel: vec4f) -> vec3f {
+fn radiance(index: vec2i, cell: Cell) -> vec3f {
+  let panel = vec4f(recoloured(cell.panel.rgb, cell.circuit.w), cell.panel.w);
   if (panel.w != 2.0) { return panel.rgb; }
   let seed = pcg(pcg(bitcast<u32>(index.x)) + bitcast<u32>(index.y));
   let time = frame.cameraPos.w;
@@ -142,7 +152,8 @@ fn windowLight(p: vec3f, footprint: f32) -> vec3f {
 
 fn indirect(index: vec2i) -> vec4f {
   let cell = cellAt(index);
-  let powered = max(vec3f(0.0), cell.ambient.rgb - frame.outage * cell.circuit.rgb);
+  let shift = (1.0 - frame.outage) * (recoloured(cell.circuit.rgb, 1.0) - cell.circuit.rgb);
+  let powered = max(vec3f(0.0), cell.ambient.rgb - frame.outage * cell.circuit.rgb + shift);
   return vec4f(mix(cell.reserve.rgb, powered, frame.anteroom.y), cell.edges.w);
 }
 
@@ -413,7 +424,7 @@ fn fs(in: VertexOut, @builtin(front_facing) front: bool) -> SceneOutput {
   if (material.emissive.w > 0.5) {
     let index = vec2i(floor(in.worldPos.xz / CELL));
     let cell = cellAt(index);
-    let glow = diffuser(in.uv, radiance(index,cell.panel), cell.panel.w == 2.0) * panelPower(cell, roomPower, officePower);
+    let glow = diffuser(in.uv, radiance(index, cell), cell.panel.w == 2.0) * panelPower(cell, roomPower, officePower);
     return sceneOutput(in, mix(HALL_FOG * roomPower, glow, haze) * lightScale);
   }
 
@@ -495,7 +506,7 @@ fn fs(in: VertexOut, @builtin(front_facing) front: bool) -> SceneOutput {
       vec4f(0,-1,0,0),cell.panel);
     let ff = rectDiffuse(n,rectFormFactor(p, light));
     if (ff <= 0.0) { continue; }
-    let incident = radiance(index, cell.panel) * panelPower(cell, roomPower, officePower) * (1.0 - smoothstep(reach-1.7,reach,d));
+    let incident = radiance(index, cell) * panelPower(cell, roomPower, officePower) * (1.0 - smoothstep(reach-1.7,reach,d));
     open += luminance(incident) * ff;
     if (strength <= 0.0) { continue; }
     unblocked += luminance(incident) * strength * ff;

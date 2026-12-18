@@ -242,6 +242,10 @@ function lightPanel(cell: Cell, room: Room, x: number, z: number, layout: Layout
       cell.hue = room.kind === 'garden' ? 5 : 0;
       cell.intensity = 0.66;
       break;
+    case 'chroma':
+      // Every tube works, the better to be seen from the next room.
+      cell.intensity = 0.92;
+      break;
     default: {
       // Tubes go dark in groups, leaving a warm patch around the next corner.
       const quiet = room.variant % 6 === 0;

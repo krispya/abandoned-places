@@ -67,7 +67,7 @@ fn airLight(p: vec3f, ray: vec3f, footprint: f32, reach: f32) -> vec3f {
     }
     let area = 4.0 * PANEL_HALF_SIZE * PANEL_HALF_SIZE;
     let flux = area/(4.0*PI*d2 + 2.0*area);
-    energy += radiance(index,panel.panel) * (PANEL_BEAM*flux*phase*beam*visibility*supply(panel));
+    energy += radiance(index,panel) * (PANEL_BEAM*flux*phase*beam*visibility*supply(panel));
   }
   if (inOffice(p)) {
     let shafts = windowLight(p,footprint) * airShadow(p,frame.lights[1],reach);

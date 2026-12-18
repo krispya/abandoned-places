@@ -36,7 +36,8 @@ export const themes = [
 ] as const;
 export const anterooms = ['empty', 'records', 'hall', 'waiting'] as const;
 type Anteroom = (typeof anterooms)[number];
-type Kind = (typeof themes)[number] | 'bay' | 'passage' | 'alcove' | 'anteroom' | 'planter';
+type Kind =
+  (typeof themes)[number] | 'bay' | 'passage' | 'alcove' | 'anteroom' | 'planter' | 'chroma';
 export type Room = {
   x: number;
   z: number;
@@ -243,6 +244,16 @@ function buildWing(maze: Maze, sx: number, sz: number, anteroom: Anteroom) {
     }
   }
 
+  // Close a room off behind door frames. Keep each connection to a neighbouring room and
+  // leave the wing perimeter untouched.
+  const enclose = (room: Room) => {
+    for (const { a, b, open, vertical, line, start, end } of ordinary) {
+      if (!open || (a !== room && b !== room)) continue;
+      const door = centre(start, end - start);
+      for (let i = start; i < end; i++) cut(vertical, line, i, i === door ? Edge.doorway : Edge.wall);
+    }
+  };
+
   // Revisit the office plant on its own, a few rooms later. The smallest
   // two-cell-wide bay leaves a lane on either side without an extra roll.
   if (kind === 'office') {
@@ -257,14 +268,8 @@ function buildWing(maze: Maze, sx: number, sz: number, anteroom: Anteroom) {
       .sort((a, b) => a.width * a.length - b.width * b.length);
     if (planter) {
       planter.kind = 'planter';
-      // A familiar door frame gives the tree its scale. Keep each connection
-      // to a neighbouring room and leave the wing perimeter untouched.
-      for (const { a, b, open, vertical, line, start, end } of ordinary) {
-        if (!open || (a !== planter && b !== planter)) continue;
-        const door = centre(start, end - start);
-        for (let i = start; i < end; i++)
-          cut(vertical, line, i, i === door ? Edge.doorway : Edge.wall);
-      }
+      // A familiar door frame gives the tree its scale.
+      enclose(planter);
     }
   }
 
@@ -326,6 +331,39 @@ function buildWing(maze: Maze, sx: number, sz: number, anteroom: Anteroom) {
       for (let j = from; j < end; j++) cut(vertical, line, base + j, Edge.wall);
     } else {
       at(x + range(0, width - 2), z + range(0, length - 2)).pillar = true;
+    }
+  }
+  // Most wings with a bay big enough hide a room whose lights turn colour around whoever
+  // walks in. Take the largest bay clear of the wing's edge and empty it: its own roll and
+  // the late choice leave the rest of the plan as it was. Door frames keep the colour inside.
+  if (rand(maze, sx, sz, 811) < 0.8) {
+    const [chroma] = queue
+      .filter(
+        (r) =>
+          r.kind === 'bay' &&
+          r.crossings >= 3 &&
+          Math.min(r.width, r.length) >= 4 &&
+          r.width * r.length >= 20 &&
+          r.x > left &&
+          r.z > back &&
+          r.x + r.width < left + SPAN &&
+          r.z + r.length < back + SPAN
+      )
+      .sort((a, b) => b.width * b.length - a.width * a.length);
+    if (chroma) {
+      const { x, z, width, length } = chroma;
+      chroma.kind = 'chroma';
+      // Every tube is on the one circuit, which is how they change together.
+      chroma.circuit = cellKey(x, z);
+      for (let dz = 0; dz < length; dz++)
+        for (let dx = 0; dx < width; dx++) {
+          const site = at(x + dx, z + dz);
+          site.roof = site.descent = undefined;
+          if (dx < width - 1) site.east = Edge.open;
+          if (dz < length - 1) site.north = Edge.open;
+          if (dx < width - 1 && dz < length - 1) site.pillar = false;
+        }
+      enclose(chroma);
     }
   }
   if (kind === 'tunnel') {

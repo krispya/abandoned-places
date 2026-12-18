@@ -1,4 +1,4 @@
-import { Global, R, type World } from 'koota';
+import { Global, R, type ExtractSchema, type TraitRecord, type World } from 'koota';
 import { quat } from 'math';
 import { cameraActions } from '../camera/actions.ts';
 import { placeCharacter } from '../physics/context.ts';
@@ -10,6 +10,7 @@ import { levelActions } from './actions.ts';
 import { CELL, CHUNK_SIZE } from './maze.ts';
 import { centre, rand, type Layout, type Room } from './layout.ts';
 import {
+  Chroma,
   Chunk,
   ChunkCells,
   DoorCycle,
@@ -105,13 +106,75 @@ const DIM_POWER = 0.0005;
 const quietInterval = (plan: Layout, room: Room, elapsed: number) =>
   13 + 11 * rand(plan, room.x, room.z, Math.floor(elapsed));
 
+// What a tube gives for each unit of its own brightness once it has turned. Blue and red
+// carry little brightness for their strength, so they are driven harder than green.
+const COLOURS = [
+  [3.1, 0.03, 0.02],
+  [0.04, 0.2, 4.6],
+  [2.5, 0.02, 1.9],
+  [0.05, 1.2, 0.1],
+  [0.03, 0.9, 1.5],
+  [2.4, 0.5, 0.01],
+] as const;
+// The tubes drop out for a fifth of a second and come back another colour.
+const TURN = { enter: 0.45, leave: 0.8, fall: 0.06, dark: 0.2, rise: 0.1 };
+
+/**
+ * The lights of a chroma room turn colour soon after someone walks in, turn again every so
+ * often while they stay, and go back to their own once they have left. Each change is hidden
+ * in a short cut on the room's circuit. Returns whether the circuit is taken up with this.
+ */
+function turnLights(
+  world: World,
+  plan: Layout,
+  room: Room,
+  outage: TraitRecord<ExtractSchema<typeof Outage>>,
+  elapsed: number
+) {
+  const chroma = world.get(Chroma)!;
+  const inside = room.kind === 'chroma' && room.circuit === outage.circuit;
+  const coloured = chroma.strength > 0;
+  // A cut that has put the colour back still has to bring the lights up again.
+  if (!inside && !coloured && chroma.changed !== outage.next) return false;
+  if (elapsed < outage.next) {
+    // Walking back in before the lights have gone back brings the next colour instead.
+    const wait = inside ? TURN.enter : TURN.leave;
+    if (inside !== coloured) outage.next = Math.min(outage.next, elapsed + wait);
+    return true;
+  }
+  const age = elapsed - outage.next;
+  outage.power =
+    age < TURN.dark ? Math.max(0, 1 - age / TURN.fall) : Math.min(1, (age - TURN.dark) / TURN.rise);
+  outage.cooldown = elapsed + 7;
+  if (age >= TURN.fall && chroma.changed !== outage.next) {
+    // Whoever left during the cut comes back to a room as they first saw it.
+    chroma.changed = outage.next;
+    chroma.strength = inside ? 1 : 0;
+    if (inside) {
+      // Never the same colour twice running.
+      const skip = Math.floor(rand(plan, room.x, room.z, 820 + chroma.turn) * (COLOURS.length - 1));
+      chroma.turn += 1 + skip;
+      [chroma.red, chroma.green, chroma.blue] = COLOURS[chroma.turn % COLOURS.length]!;
+    }
+    world.set(Chroma, chroma);
+  }
+  if (outage.power === 1 && age >= TURN.dark) {
+    outage.next = inside
+      ? elapsed + 6 + 5 * rand(plan, room.x, room.z, Math.floor(elapsed))
+      : Infinity;
+  }
+  return true;
+}
+
 // Only arm a room after the previous circuit has come back. Doubling back
 // or weaving through several doorways cannot trigger a rapid run of cuts.
 function updateOutage(world: World, plan: Layout, room: Room) {
   const outage = world.get(Outage)!;
   const { elapsed } = world.get(Time)!;
   if (world.get(DoorCycle)!.power < 1) outage.cooldown = elapsed + 7;
-  if (outage.power === 1 && room.circuit !== outage.circuit) {
+  if (turnLights(world, plan, room, outage, elapsed)) {
+    // The circuit stays with the room until its lights are their own colour again.
+  } else if (outage.power === 1 && room.circuit !== outage.circuit) {
     outage.circuit = room.circuit;
     outage.next = Infinity;
     // Narrow strips and quiet bays can have no working tubes at all.
