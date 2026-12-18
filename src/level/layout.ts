@@ -347,7 +347,12 @@ function buildWing(maze: Maze, sx: number, sz: number, anteroom: Anteroom) {
 export function createLayout(maze: Maze) {
   const cache = new Map<string, ReturnType<typeof buildWing>>();
   let anteroom: Anteroom = 'empty';
+  // Nearly every question is about the wing the one before it was about.
+  let last: ReturnType<typeof buildWing> | undefined;
+  let lastX = 0;
+  let lastZ = 0;
   function wing(sx: number, sz: number) {
+    if (last && sx === lastX && sz === lastZ) return last;
     const key = sx + ',' + sz;
     let plan = cache.get(key);
     if (!plan) {
@@ -355,6 +360,9 @@ export function createLayout(maze: Maze) {
       if (cache.size >= 36) cache.delete(cache.keys().next().value!);
       cache.set(key, plan);
     }
+    last = plan;
+    lastX = sx;
+    lastZ = sz;
     return plan;
   }
   return {
@@ -367,6 +375,7 @@ export function createLayout(maze: Maze) {
     cycleAnteroom() {
       anteroom = anterooms[(anterooms.indexOf(anteroom) + 1) % anterooms.length]!;
       cache.delete('0,0');
+      last = undefined;
     },
   };
 }

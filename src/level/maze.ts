@@ -339,16 +339,37 @@ export function cellAt(maze: Maze | Layout, x: number, z: number) {
   return buildCell('at' in maze ? maze : createLayout(maze), x, z);
 }
 
-/** Per chunk, including the halo used by the light flood. */
+/** Cells are kept in squares this many to a side. */
+const BLOCK = 16;
+/** Squares either side of the origin that have a key. Past them a cell is built each time. */
+const BLOCKS = 8192;
+
+/**
+ * Builds each cell once and hands it back after that. It serves the chunks being loaded and
+ * the halo their light floods through, for as long as the layout stays as it is: make a new
+ * one when the anteroom changes.
+ */
 export function createSampler(maze: Layout) {
-  const cells = new Map<number, Cell>();
+  // A key made of both coordinates is too large for a small integer, and a map is slow to
+  // hash those. So the map holds squares of cells under a small key, and most lookups find
+  // the square they found last time.
+  const blocks = new Map<number, (Cell | undefined)[]>();
+  let block: (Cell | undefined)[] | undefined;
+  let blockKey = -1;
   return (x: number, z: number) => {
-    const key = cellKey(x, z);
-    let cell = cells.get(key);
-    if (!cell) {
-      cell = buildCell(maze, x, z);
-      cells.set(key, cell);
+    const bx = Math.floor(x / BLOCK);
+    const bz = Math.floor(z / BLOCK);
+    if (bx < -BLOCKS || bx >= BLOCKS || bz < -BLOCKS || bz >= BLOCKS) return buildCell(maze, x, z);
+    const key = (bx + BLOCKS) * 2 * BLOCKS + bz + BLOCKS;
+    if (key !== blockKey) {
+      block = blocks.get(key);
+      if (!block) {
+        block = Array.from<Cell | undefined>({ length: BLOCK * BLOCK });
+        blocks.set(key, block);
+      }
+      blockKey = key;
     }
-    return cell;
+    const at = (z - bz * BLOCK) * BLOCK + x - bx * BLOCK;
+    return (block![at] ??= buildCell(maze, x, z));
   };
 }

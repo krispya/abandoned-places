@@ -24,6 +24,13 @@ import {
 export const LOAD_RADIUS = 3;
 /** Chunks loaded in one frame at most, so that walking into new ground never stalls a frame. */
 const LOADS_PER_FRAME = 1;
+/**
+ * Chunks let go in one frame at most. Crossing into the next chunk leaves a whole row behind,
+ * and each one takes its walls, lights and furniture with it.
+ */
+const UNLOADS_PER_FRAME = 2;
+/** Further out than this a chunk goes at once. Whoever draws the maze counts on its extent. */
+const KEEP_RADIUS = LOAD_RADIUS + 3;
 
 const _loaded = new Set<number>();
 const key = (x: number, z: number) => (x + 32768) * 65536 + (z + 32768);
@@ -35,9 +42,10 @@ export function streamChunks(world: World) {
     const centerZ = Math.floor(transform.position.$2 / CHUNK_SIZE);
 
     _loaded.clear();
+    let unloads = UNLOADS_PER_FRAME;
     world.query(R(Chunk)).each((chunk, entity) => {
       const distance = Math.max(Math.abs(chunk.x - centerX), Math.abs(chunk.z - centerZ));
-      if (distance > LOAD_RADIUS + 1) entity.destroy();
+      if (distance > KEEP_RADIUS || (distance > LOAD_RADIUS + 1 && unloads-- > 0)) entity.destroy();
       else _loaded.add(key(chunk.x, chunk.z));
     });
 

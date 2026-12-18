@@ -47,10 +47,13 @@ export function createFloorGrid(size: number) {
 export const cellAt = (grid: FloorGrid, x: number, z: number) =>
   (z & (grid.size - 1)) * grid.size + (x & (grid.size - 1));
 
+const NARROW_PILLAR = Math.fround(PILLAR_HALF_SIZE);
+const HALL_PILLAR = Math.fround(HALL_COLUMN);
+
 function pillarCode(halfWidth: number) {
   if (halfWidth === 0) return 0;
-  if (halfWidth === Math.fround(PILLAR_HALF_SIZE)) return 1;
-  if (halfWidth === Math.fround(HALL_COLUMN)) return 2;
+  if (halfWidth === NARROW_PILLAR) return 1;
+  if (halfWidth === HALL_PILLAR) return 2;
   throw new Error(`No code for a pillar ${halfWidth} m wide.`);
 }
 
@@ -76,6 +79,28 @@ function span(
     const fromAlong = i & 2 ? b1 : b0;
     const toAcross = i & 4 ? c1 : c0;
     const toAlong = i & 8 ? d1 : d0;
+    const at = fromAlong + ((toAlong - fromAlong) * (line - fromAcross)) / (toAcross - fromAcross);
+    if (at < _low) _low = at;
+    if (at > _high) _high = at;
+  }
+}
+
+// The same for segments that all end at one point. Four of them are distinct, and the least and
+// the greatest of those are what the sixteen would give.
+function spanToPoint(
+  line: number,
+  a0: number,
+  a1: number,
+  b0: number,
+  b1: number,
+  toAcross: number,
+  toAlong: number
+) {
+  _low = Infinity;
+  _high = -Infinity;
+  for (let i = 0; i < 4; i++) {
+    const fromAcross = i & 1 ? a1 : a0;
+    const fromAlong = i & 2 ? b1 : b0;
     const at = fromAlong + ((toAlong - fromAlong) * (line - fromAcross)) / (toAcross - fromAcross);
     if (at < _low) _low = at;
     if (at > _high) _high = at;
@@ -157,17 +182,7 @@ function listLight(
       }
 
       // The edges a ray from the cell to the middle of the panel can cross on this line.
-      span(
-        line * CELL,
-        a0,
-        a0 + CELL,
-        b0,
-        b0 + CELL,
-        lightAcross,
-        lightAcross,
-        lightAlong,
-        lightAlong
-      );
+      spanToPoint(line * CELL, a0, a0 + CELL, b0, b0 + CELL, lightAcross, lightAlong);
       const from = Math.floor((_low - 1e-4) / CELL);
       const to = Math.floor((_high + 1e-4) / CELL);
       for (let along = from; along <= to; along++) {
