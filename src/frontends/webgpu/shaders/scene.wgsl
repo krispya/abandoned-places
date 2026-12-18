@@ -157,6 +157,42 @@ fn bounce(p: vec2f) -> vec4f {
   return vec4f(light.rgb * vec3f(0.082,0.069,0.048) + fill, light.w);
 }
 
+// Bounce light thins where two surfaces meet, each standing in the other's view of the room,
+// and the probes are too far apart to show it. The depths were measured by path tracing a plain
+// room with one panel. Next to a wall a ceiling loses a quarter of its bounce light. A wall
+// loses a sixth next to the floor, an eighth next to the ceiling and a tenth next to another
+// wall, more if the walls are dark. A floor loses none: the wall beside it is as bright as the
+// ceiling it hides. The loss fades out over the 0.6 m between a wall and the nearest probes.
+const CORNER_REACH = 0.6;
+// The measured depths are scaled up by this much, to read at a glance.
+const CORNER_DEPTH = 1.5;
+
+fn cornerLight(p: vec3f, n: vec3f, reflectance: f32) -> f32 {
+  let grid = p.xz / CELL;
+  let index = vec2i(floor(grid));
+  let local = fract(grid);
+  let home = cellAt(index);
+  // The nearer grid line each way belongs to this cell or to the one before it.
+  let low = local < vec2f(0.5);
+  let owner = index - select(vec2i(0), vec2i(1), low);
+  let walls = vec2f(cellAt(vec2i(owner.x, index.y)).edges.x, cellAt(vec2i(index.x, owner.y)).edges.y);
+  let doorway = (walls == vec2f(2.0)) & (abs(local.yx - 0.5) * CELL < vec2f(0.5 * DOOR_WIDTH))
+    & vec2<bool>(p.y < DOOR_HEIGHT);
+  let solid = (walls > vec2f(0.0)) & !doorway;
+  let roof = home.ambient.w;
+  // Distances to the two walls, the ceiling and the floor.
+  let gaps = vec4f(min(local, 1.0 - local) * CELL - 0.5 * WALL_THICKNESS,
+    select(CORNER_REACH, roof - p.y, roof > 0.0), p.y - groundHeight(home, local));
+  let near = 1.0 - clamp(gaps / CORNER_REACH, vec4f(0.0), vec4f(1.0));
+  // A surface loses the most when it faces what it meets and nothing when it faces away.
+  let toward = select(vec2f(1.0), vec2f(-1.0), low);
+  let facing = clamp(1.0 + vec4f(n.xz * toward, n.y, -n.y), vec4f(0.0), vec4f(1.5));
+  let wall = 0.24 * (1.0 - reflectance) * (1.0 - abs(n.y)) + 0.25 * max(-n.y, 0.0);
+  let depth = vec4f(select(vec2f(0.0), vec2f(wall), solid), 0.12, 0.17);
+  let kept = 1.0 - min(vec4f(0.9), CORNER_DEPTH * depth * facing * near * near);
+  return kept.x * kept.y * kept.z * kept.w;
+}
+
 struct VertexIn {
   @location(0) position: vec3f,
   @location(1) normal: vec3f,
@@ -397,7 +433,8 @@ fn fs(in: VertexOut, @builtin(front_facing) front: bool) -> SceneOutput {
   let sky = atmosphere();
   let indirectLight = bounce(p.xz);
   let exposure = indirectLight.a;
-  let ambient = roomPower * (diffuseBounce(p, geometric, indirectLight.rgb * (1.0 - 0.13 * n.y))
+  let corner = cornerLight(p, geometric, luminance(material.average * material.tint.rgb));
+  let ambient = roomPower * corner * (diffuseBounce(p, geometric, indirectLight.rgb * (1.0 - 0.13 * n.y))
     + exposure * sky.fill * (0.63 + 0.37 * n.y));
   var diffuse = vec3f(0.0);
   var specular = vec3f(0.0);
