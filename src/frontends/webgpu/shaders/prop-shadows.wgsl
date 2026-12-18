@@ -105,7 +105,9 @@ fn propVisibility(p: vec3f, light: ShadowView) -> f32 {
   } else if (panel) {
     slope = PENUMBRA * PANEL_HALF_SIZE * light.source.y / (PANEL_SPAN * q.z);
   }
-  let search = max(tile.w, min(0.035, slope * min(1.1,q.z*0.45)));
+  // The tallest thing that can stand over a surface, and how far aside its shadow can start.
+  let rise = min(1.1,q.z*0.45);
+  let search = max(tile.w, min(0.035, slope * select(rise, rise / (q.z - rise), panel)));
   let centre = tile.xy + uv * tile.z;
   let depth = q.z - 0.018;
   // Most surfaces have nothing between them and the light. One lookup says so. The sun's
@@ -133,7 +135,9 @@ fn propVisibility(p: vec3f, light: ShadowView) -> f32 {
     return textureSampleCompareLevel(propDepth,shadowSampler,centre,depth/DEPTH_SPAN);
   }
   let blocker = total/count;
-  let widening = select(1.0, q.z / max(blocker,0.1), panel);
+  // Similar triangles: the panel's width as the surface sees it, times how far the blocker
+  // stands off the surface for each metre it hangs below the panel.
+  let widening = select(1.0, 1.0 / max(blocker,0.1), panel);
   let width = clamp(slope * (q.z-blocker) * widening, tile.w, 0.055);
   var lit = 0.0;
   let step = width * tile.z * inverseSqrt(f32(FILTER_TAPS));
