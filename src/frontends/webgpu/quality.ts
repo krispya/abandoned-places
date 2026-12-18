@@ -24,7 +24,8 @@ export type Quality = {
   /**
    * How the upscaler writes its display-size passes: drawn as fullscreen triangles, or
    * stored from compute passes. They give the same image. An iPhone's GPU works in tiles
-   * and stores from compute slowly: its copy-out pass alone took 3.8 ms that way.
+   * and draws them faster: measured on one, the two passes took 2.2 ms drawn and 2.8 ms
+   * stored.
    */
   displayPasses: 'render' | 'compute';
   /**

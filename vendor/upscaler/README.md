@@ -33,4 +33,21 @@ MacBook, phone-sized frame (393×695 to 786×1390), temporal path, per pass in m
 
 With the jitter phase pinned, a screenshot of the compute form with separable weights is identical to 0.6.1, and the render form differs from it by at most 1/255.
 
-On an iPhone 16 with 0.6.1, hot, the same frame cost 5.6 ms in accumulate, 5.5 ms in RCAS and 3.8 ms in blit when sharpening was off. The render form has not been timed on a phone yet.
+iPhone 16, Safari, same frame size, phone cool, the two forms alternated (both with separable weights), ms:
+
+| | accumulate | RCAS | every pass of the frame |
+| --- | --- | --- | --- |
+| compute, scene at 393×695 | 2.2 | 0.62 | 9.1 |
+| render, scene at 393×695 | 1.85 | 0.32 | 8.3 |
+| compute, scene at 604×1069 | 2.1 | 0.71 | 14.5 |
+| render, scene at 604×1069 | 1.83 | 0.31 | 13.6 |
+
+After three minutes flat out at 604×1069, one sequence read 22.4 ms for the whole frame in the compute form, 12.7 ms in the render form and 23.7 ms in the compute form again, with the game's own scene pass at 16 and 8 ms. The phone locked before that could be repeated, so it is unconfirmed. An earlier profile of 0.6.1 on a hot phone had read 5.6 ms in accumulate, 5.5 ms in RCAS and 3.8 ms in blit.
+
+Where the render form of accumulate spends its 1.9 ms on the phone, from variants with parts removed:
+
+- 0.35 ms for one tap and the two targets.
+- 0.85 ms for the nine-tap upsample, of which the weights are 0.27 and the YCoCg statistics 0.15. Reading one texel nine times was no faster, so it is arithmetic, not fetches.
+- 0.75 ms for history and blending: Catmull-Rom over bilinear 0.12, `rn16` 0.1, the dering loads 0.04.
+
+Settings, same phone: thin-feature locks off changed nothing. Shading-change detection off saves only its own pass (0.25 ms at 393×695, 0.55 ms at 604×1069). Blit in place of RCAS saves 0.1 ms.

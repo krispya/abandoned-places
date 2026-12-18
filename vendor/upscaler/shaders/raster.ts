@@ -2,10 +2,9 @@
  * Fragment-shader forms of the display-size passes (accumulate, RCAS, blit, EASU).
  *
  * Those passes visit every output pixel once and store one value per target, which is
- * what a render pass does. On a tile-based GPU a compute pass that stores to a texture
- * pays for it: on an iPhone 16 the blit alone, one bilinear sample and one store per
- * pixel, took 3.8 ms over 786×1390, and RCAS took as long as accumulate. The same work
- * as a fullscreen triangle writes through tile memory.
+ * what a render pass does, and a tile-based GPU writes a render pass through tile
+ * memory. On an iPhone 16 over 786×1390, RCAS took 0.62 ms as a compute pass and
+ * 0.32 ms drawn, and accumulate 2.2 ms and 1.85 ms.
  *
  * The fragment form is generated from the compute source by exact substitutions, the
  * way `RECONSTRUCT_LINEAR_SHADER` is, so there is one body per pass and a fix to it

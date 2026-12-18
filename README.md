@@ -26,7 +26,7 @@ Furniture casts soft shadows from a depth atlas with one view for each panel nea
 
 A computer draws the full picture: every pixel up to 1440p, multisampled. A phone or tablet starts on the mobile tier, sized on an iPhone. It draws the scene at a fraction of the screen without multisampling, and the temporal path of [@pmndrs/upscaler](https://github.com/pmndrs/upscaler) brings it up to size and smooths its edges, with cheaper shadows and half-size textures. Four samples a pixel, with the floating-point targets the scene draws to, made the scene pass ten times slower on an iPhone's GPU.
 
-The upscaler's core is vendored in `vendor/upscaler` from v0.6.1, so the game can change it. Its display-size passes are drawn as fullscreen triangles here instead of dispatched as compute passes, because an iPhone's GPU is slow to store to a texture from a compute pass. `vendor/upscaler/README.md` lists every change and what was measured.
+The upscaler's core is vendored in `vendor/upscaler` from v0.6.1, so the game can change it. Its display-size passes are drawn as fullscreen triangles here instead of dispatched as compute passes, which an iPhone's GPU does about a fifth faster. `vendor/upscaler/README.md` lists every change and what was measured.
 
 Every device loads the half-size images in `public/assets/small` first, behind a spinner and a percentage. A computer then swaps in the full-size ones while the game runs, and a phone keeps the small ones. After adding or changing an image, run `node scripts/shrink-assets.mjs` to write its half-size copy (it needs `sips`, which comes with macOS).
 
