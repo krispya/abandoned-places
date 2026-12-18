@@ -14,6 +14,9 @@ importers:
       '@pmndrs/klipp':
         specifier: ^0.20.0
         version: 0.20.0
+      gputex:
+        specifier: 0.16.0
+        version: 0.16.0
       koota:
         specifier: 0.7.0-canary.6b21363
         version: 0.7.0-canary.6b21363
@@ -482,6 +485,14 @@ packages:
     engines: {node: ^8.16.0 || ^10.6.0 || >=11.0.0}
     os: [darwin]
 
+  gputex@0.16.0:
+    resolution: {integrity: sha512-RPTcU4cxr/sVdWMQ7eOI3O8kjD6gPlrh+vAV/dq5VSEo5ChmcmAkcRIz2ITXuBpT9My+KAOJy1FJH5v1ahTqLg==}
+    peerDependencies:
+      three: '>=0.170'
+    peerDependenciesMeta:
+      three:
+        optional: true
+
   koota@0.7.0-canary.6b21363:
     resolution: {integrity: sha512-Y7jj1xkUxXtTey74wgEEoxTWQL5Eq3JX2R8zqfpCLzePo++JDVbRcoO4MuIRZEn4doMd85YbqW3NDysP3NYItA==}
     peerDependencies:
@@ -901,6 +912,8 @@ snapshots:
 
   fsevents@2.3.3:
     optional: true
+
+  gputex@0.16.0: {}
 
   koota@0.7.0-canary.6b21363: {}
 

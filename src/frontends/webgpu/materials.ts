@@ -7,6 +7,8 @@ export type Material = {
   /** Mean surface colour in linear space, what the surface bounces back in the bake. */
   average: [number, number, number];
   tile: number;
+  /** The images it draws with, for whoever decides which deserve their full size. */
+  textures: LoadedTexture[];
 };
 
 export const MATERIAL_UNIFORM_FLOATS = 32;
@@ -126,6 +128,7 @@ export function createMaterialFactory(
       bindGroup: bind(),
       average: [color.average[0] * tint[0], color.average[1] * tint[1], color.average[2] * tint[2]],
       tile: description.tile ?? 1,
+      textures: sources,
     };
     const rebind = () => (material.bindGroup = bind());
     for (const source of sources) source.users.add(rebind);

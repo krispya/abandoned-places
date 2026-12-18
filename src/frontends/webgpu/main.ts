@@ -32,7 +32,7 @@ async function start() {
   await loadCatalog(renderer, materialList, modelList, track);
   loading.remove();
   // The first frame is drawn with half-size images. A computer swaps in the full ones as it goes.
-  if (renderer.quality.sharpTextures) void renderer.textures.sharpen();
+  if (renderer.quality.sharpTextures === 'all') void renderer.textures.sharpen();
 
   // A shared seed lets two walks start on the same floor plan.
   const seed = new URLSearchParams(location.search).get('seed');

@@ -14,8 +14,13 @@ export type TextureLoader = {
   /** A map with one channel is stored as one, at a quarter of the memory. */
   load: (url: string, srgb: boolean, channels?: 1 | 4) => Promise<LoadedTexture>;
   solid: (r: number, g: number, b: number, a?: number) => LoadedTexture;
-  /** Replaces every half-size image with the full one, a few at a time, while the game runs. */
-  sharpen: () => Promise<void>;
+  /**
+   * Replaces these half-size images with the full ones, or every image, a few at a time
+   * while the game runs. The first asked for are the first to arrive.
+   */
+  sharpen: (only?: Iterable<LoadedTexture>) => Promise<void>;
+  /** Whether full-size images are made off the page's thread, cheap enough to ask for in play. */
+  streams: boolean;
   /** Full-size images still to arrive. */
   pending: number;
   track: Track;
@@ -26,11 +31,40 @@ function srgbToLinear(value: number) {
   return c <= 0.04045 ? c / 12.92 : Math.pow((c + 0.055) / 1.055, 2.4);
 }
 
+/** Keeps images in blocks the GPU samples directly. See compression.ts. */
+export type Compress = {
+  /** Whether a map with one channel can be kept as one. */
+  single: boolean;
+  /** Takes an `rgba8unorm` image with its smaller copies and returns the same in blocks. */
+  encode: (source: GPUTexture, srgb: boolean, channels: 1 | 4, label: string) => Promise<GPUTexture>;
+};
+
+/** Makes the blocks of a full-size image somewhere else. See texture-stream.ts. */
+export type Stream = {
+  encode: (
+    url: string,
+    channels: 1 | 4,
+    handlers: {
+      size: (width: number, height: number) => void;
+      tile: (tile: {
+        x: number;
+        y: number;
+        width: number;
+        height: number;
+        bytesPerRow: number;
+        data: Uint8Array<ArrayBuffer>;
+      }) => void;
+    }
+  ) => Promise<void>;
+};
+
 export type TextureOptions = {
   /** Where the half-size copy of an image is. Every image is first loaded from there. */
   small?: (url: string) => string;
   /** How many images may be decoded at once. */
   decodes?: number;
+  compress?: Compress;
+  stream?: Stream;
 };
 
 /** Full-size images fetched and uploaded at once while the game is being played. */
@@ -59,7 +93,7 @@ function createQueue(limit: number) {
 export function createTextureLoader(
   device: GPUDevice,
   module: GPUShaderModule,
-  { small, decodes = Infinity }: TextureOptions = {}
+  { small, decodes = Infinity, compress, stream }: TextureOptions = {}
 ): TextureLoader {
   // A decoded image is many times the size of its file. Holding a hundred of
   // them at once is more than a phone will give a page.
@@ -68,7 +102,11 @@ export function createTextureLoader(
   const pipelines = new Map<GPUTextureFormat, GPURenderPipeline>();
   const cache = new Map<string, Promise<LoadedTexture>>();
   /** What to fetch to replace a half-size image with the full one. */
-  const blurred: { url: string; format: GPUTextureFormat; loaded: LoadedTexture }[] = [];
+  const blurred = new Map<LoadedTexture, { url: string; format: GPUTextureFormat }>();
+  /** Those asked for and not yet begun, and what is working through them. */
+  const wanted: { url: string; format: GPUTextureFormat; loaded: LoadedTexture }[] = [];
+  const idle: (() => void)[] = [];
+  let workers = 0;
   const averageCanvas = new OffscreenCanvas(8, 8);
   const averageContext = averageCanvas.getContext('2d', { willReadFrequently: true })!;
 
@@ -85,21 +123,24 @@ export function createTextureLoader(
     return pipeline;
   }
 
-  function generateMips(texture: GPUTexture) {
-    const pipeline = mipPipeline(texture.format);
+  function generateMips(texture: GPUTexture, format = texture.format) {
+    const pipeline = mipPipeline(format);
     const encoder = device.createCommandEncoder();
     for (let level = 1; level < texture.mipLevelCount; level++) {
       const bindGroup = device.createBindGroup({
         layout: pipeline.getBindGroupLayout(0),
         entries: [
-          { binding: 1, resource: texture.createView({ baseMipLevel: level - 1, mipLevelCount: 1 }) },
+          {
+            binding: 1,
+            resource: texture.createView({ format, baseMipLevel: level - 1, mipLevelCount: 1 }),
+          },
           { binding: 2, resource: sampler },
         ],
       });
       const pass = encoder.beginRenderPass({
         colorAttachments: [
           {
-            view: texture.createView({ baseMipLevel: level, mipLevelCount: 1 }),
+            view: texture.createView({ format, baseMipLevel: level, mipLevelCount: 1 }),
             loadOp: 'clear',
             storeOp: 'store',
           },
@@ -124,31 +165,39 @@ export function createTextureLoader(
   async function loadImage(url: string, format: GPUTextureFormat): Promise<LoadedTexture> {
     // An image with no half-size copy is loaded as it is.
     const blob = await (small ? fetchImage(small(url)).catch(() => null) : null);
-    const bitmap = await decode(async () =>
-      createImageBitmap(blob ?? (await fetchImage(url)), DECODE)
-    );
-    const texture = upload(bitmap, format);
-
-    averageContext.drawImage(bitmap, 0, 0, 8, 8);
-    const pixels = averageContext.getImageData(0, 0, 8, 8).data;
     const average: [number, number, number] = [0, 0, 0];
-    for (let i = 0; i < pixels.length; i += 4) {
-      average[0] += srgbToLinear(pixels[i]!) / 64;
-      average[1] += srgbToLinear(pixels[i + 1]!) / 64;
-      average[2] += srgbToLinear(pixels[i + 2]!) / 64;
-    }
-    bitmap.close();
+    // An image keeps its place in the queue until it is a finished texture. Were it to wait
+    // for the encoder outside, decoded images would pile up at four times the size they end at.
+    const texture = await decode(async () => {
+      const bitmap = await createImageBitmap(blob ?? (await fetchImage(url)), DECODE);
+      averageContext.drawImage(bitmap, 0, 0, 8, 8);
+      const pixels = averageContext.getImageData(0, 0, 8, 8).data;
+      for (let i = 0; i < pixels.length; i += 4) {
+        average[0] += srgbToLinear(pixels[i]!) / 64;
+        average[1] += srgbToLinear(pixels[i + 1]!) / 64;
+        average[2] += srgbToLinear(pixels[i + 2]!) / 64;
+      }
+      try {
+        return await upload(bitmap, format, url);
+      } finally {
+        bitmap.close();
+      }
+    });
 
     const loaded = { texture, view: texture.createView(), average, users: new Set<() => void>() };
-    if (blob) blurred.push({ url, format, loaded });
+    if (blob) blurred.set(loaded, { url, format });
     return loaded;
   }
 
-  function upload(bitmap: ImageBitmap, format: GPUTextureFormat) {
+  // The image as the GPU first holds it, with its smaller copies. `stored` is the format of
+  // its bytes, and `seen` the one they are averaged in: the same, unless the bytes are sRGB
+  // and must be read as they are.
+  function uploadPlain(bitmap: ImageBitmap, stored: GPUTextureFormat, seen = stored) {
     const size = [bitmap.width, bitmap.height];
     const texture = device.createTexture({
       size,
-      format,
+      format: stored,
+      viewFormats: seen === stored ? [] : [seen],
       mipLevelCount: Math.floor(Math.log2(Math.max(bitmap.width, bitmap.height))) + 1,
       usage:
         GPUTextureUsage.TEXTURE_BINDING |
@@ -156,8 +205,103 @@ export function createTextureLoader(
         GPUTextureUsage.RENDER_ATTACHMENT,
     });
     device.queue.copyExternalImageToTexture({ source: bitmap }, { texture }, size);
-    generateMips(texture);
+    generateMips(texture, seen);
     return texture;
+  }
+
+  async function upload(bitmap: ImageBitmap, format: GPUTextureFormat, url: string) {
+    const channels = format === 'r8unorm' ? 1 : 4;
+    // A block format wants whole blocks across the image.
+    const fits = bitmap.width % 4 === 0 && bitmap.height % 4 === 0;
+    if (compress && fits && (channels === 4 || compress.single)) {
+      const srgb = format === 'rgba8unorm-srgb';
+      // The encoder reads the bytes as they are stored. The smaller copies are still
+      // averaged as light, through a view that knows the bytes are sRGB.
+      const source = uploadPlain(bitmap, 'rgba8unorm', srgb ? format : 'rgba8unorm');
+      try {
+        return await compress.encode(source, srgb, channels, url);
+      } catch (error) {
+        console.warn('Keeping the textures as they are decoded.', error);
+        compress = undefined;
+      } finally {
+        source.destroy();
+      }
+    }
+    return uploadPlain(bitmap, format);
+  }
+
+  // The full-size copy of an image held in blocks, with nothing but short writes on this
+  // thread. Its smaller copies are the half-size image already here, block for block.
+  async function streamed(url: string, old: GPUTexture, channels: 1 | 4) {
+    let texture: GPUTexture | undefined;
+    try {
+      await stream!.encode(url, channels, {
+        size(width, height) {
+          if (width !== old.width * 2 || height !== old.height * 2)
+            throw new Error(`${url} is not twice the size of its half-size copy.`);
+          texture = device.createTexture({
+            label: url,
+            size: [width, height],
+            format: old.format,
+            mipLevelCount: old.mipLevelCount + 1,
+            usage:
+              GPUTextureUsage.TEXTURE_BINDING | GPUTextureUsage.COPY_DST | GPUTextureUsage.COPY_SRC,
+          });
+          const encoder = device.createCommandEncoder();
+          for (let level = 0; level < old.mipLevelCount; level++) {
+            // A level smaller than a block is still stored as one whole block.
+            const size = [old.width, old.height].map(
+              (side) => Math.ceil(Math.max(1, side >> level) / 4) * 4
+            );
+            encoder.copyTextureToTexture(
+              { texture: old, mipLevel: level },
+              { texture, mipLevel: level + 1 },
+              size
+            );
+          }
+          device.queue.submit([encoder.finish()]);
+        },
+        tile({ x, y, width, height, bytesPerRow, data }) {
+          device.queue.writeTexture({ texture: texture!, origin: [x, y] }, data, { bytesPerRow }, [
+            width,
+            height,
+          ]);
+        },
+      });
+    } catch (error) {
+      texture?.destroy();
+      throw error;
+    }
+    return texture!;
+  }
+
+  async function sharper(url: string, format: GPUTextureFormat, old: GPUTexture) {
+    // Only an image that was put into blocks has a format other than the one asked for.
+    if (stream && old.format !== format) return streamed(url, old, format === 'r8unorm' ? 1 : 4);
+    const bitmap = await createImageBitmap(await fetchImage(url), DECODE);
+    try {
+      return await upload(bitmap, format, url);
+    } finally {
+      bitmap.close();
+    }
+  }
+
+  async function work() {
+    for (let entry; (entry = wanted.shift());) {
+      const { loaded } = entry;
+      try {
+        const old = loaded.texture;
+        loaded.texture = await sharper(entry.url, entry.format, old);
+        loaded.view = loaded.texture.createView();
+        // Everything that drew with the old copy binds the new one before it goes.
+        for (const use of loaded.users) use();
+        old.destroy();
+      } catch (error) {
+        console.warn(`Keeping the half-size copy of ${entry.url}.`, error);
+      }
+      loader.pending--;
+    }
+    if (--workers === 0) for (const resolve of idle.splice(0)) resolve();
   }
 
   const loader: TextureLoader = {
@@ -171,30 +315,21 @@ export function createTextureLoader(
       }
       return pending;
     },
-    async sharpen() {
-      const waiting = blurred.splice(0);
-      loader.pending += waiting.length;
-      const next = async (): Promise<void> => {
-        const entry = waiting.shift();
-        if (!entry) return;
-        const { loaded } = entry;
-        try {
-          const bitmap = await createImageBitmap(await fetchImage(entry.url), DECODE);
-          const old = loaded.texture;
-          loaded.texture = upload(bitmap, entry.format);
-          loaded.view = loaded.texture.createView();
-          bitmap.close();
-          // Everything that drew with the old copy binds the new one before it goes.
-          for (const use of loaded.users) use();
-          old.destroy();
-        } catch (error) {
-          console.warn(`Keeping the half-size copy of ${entry.url}.`, error);
-        }
-        loader.pending--;
-        return next();
-      };
-      await Promise.all(Array.from({ length: SHARPEN_AT_ONCE }, next));
+    sharpen(only = blurred.keys()) {
+      for (const loaded of only) {
+        const entry = blurred.get(loaded);
+        if (!entry) continue;
+        blurred.delete(loaded);
+        wanted.push({ ...entry, loaded });
+        loader.pending++;
+      }
+      while (workers < SHARPEN_AT_ONCE && workers < wanted.length) {
+        workers++;
+        void work();
+      }
+      return workers ? new Promise<void>((resolve) => idle.push(resolve)) : Promise.resolve();
     },
+    streams: Boolean(compress && stream),
     pending: 0,
     track: (work) => work,
     solid(r, g, b, a = 1) {

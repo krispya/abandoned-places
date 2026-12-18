@@ -52,12 +52,18 @@ export type Quality = {
   /** Slices of air between the eye and the end of the fog. */
   fogSlices: number;
   /**
-   * Every image is first loaded at half size. With this set, the full ones replace them
-   * once the game is running.
+   * Every image is first loaded at half size. With 'all', the full ones replace them once
+   * the game is running. With 'nearby', a worker brings in those of each chunk as it loads,
+   * where the textures are kept in blocks. See texture-stream.ts.
    */
-  sharpTextures: boolean;
+  sharpTextures: 'all' | 'nearby' | false;
   /** Images decoded at once. A phone runs out of memory long before a laptop does. */
   textureDecodes: number;
+  /**
+   * Re-encodes each image on the GPU into the blocks a phone's hardware samples, where it
+   * can, at a quarter of the memory. See compression.ts.
+   */
+  compressTextures: boolean;
   anisotropy: number;
 };
 
@@ -75,8 +81,9 @@ export const FULL: Quality = {
   filterTaps: 24,
   contactTaps: 9,
   fogSlices: 48,
-  sharpTextures: true,
+  sharpTextures: 'all',
   textureDecodes: Infinity,
+  compressTextures: false,
   anisotropy: 8,
 };
 
@@ -107,8 +114,9 @@ export const MOBILE: Quality = {
   filterTaps: 16,
   contactTaps: 6,
   fogSlices: 32,
-  sharpTextures: false,
+  sharpTextures: 'nearby',
   textureDecodes: 4,
+  compressTextures: true,
   anisotropy: 4,
 };
 

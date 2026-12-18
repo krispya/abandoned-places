@@ -20,7 +20,15 @@ export async function createGpu(canvas: HTMLCanvasElement): Promise<Gpu> {
   if (!('gpu' in navigator)) throw new Error('This browser has no WebGPU.');
   const adapter = await navigator.gpu.requestAdapter({ powerPreference: 'high-performance' });
   if (!adapter) throw new Error('No WebGPU adapter is available.');
-  const device = await adapter.requestDevice();
+  // Block formats a phone samples, for textures.ts, and the half floats its encoder prefers.
+  const optional: GPUFeatureName[] = [
+    'texture-compression-astc',
+    'texture-compression-etc2',
+    'shader-f16',
+  ];
+  const device = await adapter.requestDevice({
+    requiredFeatures: optional.filter((feature) => adapter.features.has(feature)),
+  });
   device.addEventListener('uncapturederror', (event) => {
     console.error('WebGPU:', event.error.message);
   });

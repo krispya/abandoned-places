@@ -7,6 +7,7 @@ import {
   MODELS,
   PANEL_RADIANCE,
   materialId,
+  modelId,
   type MaterialDescription,
   type ModelDescription,
 } from '../../level/catalog.ts';
@@ -62,6 +63,7 @@ import {
 import { createPropShadows, SHADOW_FLOATS } from './prop-shadows.ts';
 import { getRenderSize, pickQuality, type Quality } from './quality.ts';
 import { createTextureLoader, type TextureLoader, type Track } from './textures.ts';
+import { createTextureStream } from './texture-stream.ts';
 import { createVisibility, type Visibility, type Wall } from './visibility.ts';
 
 const HDR_FORMAT: GPUTextureFormat = 'rgba16float';
@@ -225,15 +227,26 @@ export async function createRenderer(
   quality = pickQuality()
 ): Promise<RendererContext> {
   // Fetch the shader sources while the adapter and device are being requested.
-  const [gpu, shaders] = await Promise.all([
+  // Only a tier that keeps its textures in blocks downloads the encoder.
+  const [gpu, shaders, compression] = await Promise.all([
     existing ?? createGpu(canvas),
     import('./shaders/index.ts'),
+    quality.compressTextures
+      ? import('./compression.ts').catch((error: unknown) => {
+          console.warn('The texture encoder is unavailable. Keeping textures as decoded.', error);
+        })
+      : undefined,
   ]);
   const { device } = gpu;
   const postModule = device.createShaderModule({ code: shaders.post });
+  const compress =
+    compression && compression.canCompress(device) ? compression.createCompressor(device) : undefined;
   const textures = createTextureLoader(device, postModule, {
     small: (url) => url.replace(ASSETS, `${ASSETS}small/`),
     decodes: quality.textureDecodes,
+    compress,
+    // Full-size images in blocks are made by a worker, as the chunks that use them load.
+    stream: compress && quality.sharpTextures === 'nearby' ? createTextureStream() : undefined,
   });
   // Only a tier that draws below the display size downloads the upscaler. It compiles
   // its passes in the background. Until it is ready, or if it never is, the smaller
@@ -675,6 +688,15 @@ function syncChunks(renderer: RendererContext, world: World, activeCircuit: numb
       writeLights(renderer, plan, chunk.x, chunk.z, circuit);
       if (!mesh) {
         mesh = loadChunk(renderer, plan, chunk.x, chunk.z, world.get(FloorPlan)!);
+        // A chunk loads well before anyone reaches it: the time to send for the full-size
+        // images of what stands in it.
+        if (renderer.textures.streams) {
+          const used = new Set(mesh.batches.map((batch) => renderer.materials[batch.material]!));
+          for (const cell of plan.cells)
+            for (const prop of cell.props)
+              for (const part of renderer.models[modelId(prop.name)]!.parts) used.add(part.material);
+          void renderer.textures.sharpen([...used].flatMap((material) => material.textures));
+        }
         renderer.lightLists.load(chunk.x, chunk.z);
         renderer.chunks.set(plan, mesh);
         built.push(mesh);
