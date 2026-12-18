@@ -18,11 +18,19 @@ Audio starts on the first click or tap. On iPhones with audio session support, t
 
 The two files in `public/assets/audio` each contain six walking takes and four heavier takes in 300 ms slots. They were trimmed, filtered and levelled from [mlsulli's carpet footsteps](https://freesound.org/people/mlsulli/sounds/234855/) and SpliceSound's sneakers on tile at a [slow pace](https://freesound.org/people/SpliceSound/sounds/170506/) and a [run](https://freesound.org/people/SpliceSound/sounds/170505/). All three recordings are [CC0](https://creativecommons.org/publicdomain/zero/1.0/).
 
-Each maze has one television, usually one wing beyond the office. From up to 56 metres away, follow the sound to the next opening. The signal gets clearer as you round each corner.
+Each maze has one television, usually one wing beyond the office. Follow the sound to the next opening. It fades over the last 16 metres of its 48-metre path through the maze. The signal gets clearer as you round each corner.
 
-The television plays the automated kitchen sequence from [_Design for Dreaming_](https://archive.org/details/Designfo1956) (MPO Productions, 1956, 03:22–04:06). The Prelinger Archives [record](https://archive.org/metadata/Designfo1956) marks the film as public domain. Its mono soundtrack loads within earshot. The muted 320 × 240 film and a track of average frame colors load closer to the set. Both follow the audio clock. The muffled sound through walls and the clearer sound coming around corners travel separately, with delays based on the lengths of their paths.
+The TV shuffles three public-domain clips from the Prelinger Archives. Each plays once per cycle, with no immediate repeats between cycles.
+
+- Masked cyclists in [_One Got Fat_](https://archive.org/details/OneGotFa1963) (Interlude Films, 1963, 02:19–03:03)
+- A singing queen and a dancing dragon in [_A Touch of Magic_](https://archive.org/details/TouchofM1961) (MPO Television Films, 1961, 01:58–02:42)
+- A queue of paper figures in [_All About Polymorphics_](https://archive.org/details/AllAboutPolymorphics) (Thompson Ramo Wooldridge, 1959, 00:48–01:32)
+
+The mono soundtrack loads within earshot. The muted 320 × 240 picture and a track of average frame colors load closer to the set. All three follow the audio clock. Within their respective ranges, they preload the next clip during the final four seconds of the current one. The muffled sound through walls and the clearer sound coming around corners travel separately, with delays based on the lengths of their paths.
 
 ## Lighting
+
+Light from the TV follows the average color of each film frame. Each light probe stores how much of the dark room it can see through the doorways, so the reflected light and haze can change color without tracing the room again. A soft patch on the carpet follows the angle from the set through each opening.
 
 Every ceiling panel is an area light. When a stretch of floor loads, the game lists for each cell the panels that can reach it. With each panel it lists the walls, doorways and pillars that light could meet on its way to the cell. A pixel reads the list for the cell it is in, so it tests only those. A panel that no part of the cell can see is left off. Both tiers read the same lists, and a change to the floor rebuilds only the cells near it. `src/frontends/webgpu/light-lists.ts` writes the lists and `listedLight` in `shaders/shadows.wgsl` reads them, so the two have to pack a word the same way.
 

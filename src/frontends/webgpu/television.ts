@@ -3,10 +3,18 @@ import { IsActive, View } from '../../camera/traits.ts';
 import { CELL, TV } from '../../level/maze.ts';
 import { DoorCycle, FloorPlan, Television } from '../../level/traits.ts';
 import { Transform } from '../../spatial/traits.ts';
-import { AUDIBLE_RANGE, PROGRAMME_SECONDS, createTelevisionSound } from '../audio/television.ts';
+import { AUDIBLE_RANGE, createTelevisionSound } from '../audio/television.ts';
 import { Audio } from '../audio/traits.ts';
+import {
+  createBroadcast,
+  createReceiver,
+  FILM_FPS,
+  type Broadcast,
+  type Programme,
+} from '../programmes.ts';
 
-const FPS = 15;
+// The tube has a slight blue cast. The light it casts on the walls still
+// follows the colours of the individual film frames.
 const PHOSPHOR = [0.63, 0.95, 1.35];
 const SIZE = { width: 320, height: 240 };
 
@@ -21,60 +29,65 @@ export function createTelevision(device: GPUDevice) {
   });
   const uniforms = new Float32Array(12);
   let sound: ReturnType<typeof createTelevisionSound> | undefined;
-  let video: HTMLVideoElement | undefined;
-  let averages: Uint8Array | undefined;
+  const broadcast = createBroadcast();
+  const pictures = createReceiver(
+    ({ film }: Programme) => {
+      const video = document.createElement('video');
+      video.muted = true;
+      video.preload = 'auto';
+      video.playsInline = true;
+      video.src = `assets/television/${film}.mp4`;
+      const track: { video: HTMLVideoElement; averages?: Uint8Array } = { video };
+      // One RGB triplet per frame, so the room can follow the picture without GPU readback.
+      void fetch(`assets/television/${film}.bin`)
+        .then(async (response) => {
+          if (response.ok) track.averages = new Uint8Array(await response.arrayBuffer());
+        })
+        .catch(() => {});
+      return track;
+    },
+    ({ video }) => {
+      video.pause();
+      video.removeAttribute('src');
+      video.load();
+    }
+  );
+
+  let playing: HTMLVideoElement | undefined;
   let last = -1;
-
-  function tuneIn() {
-    const element = document.createElement('video');
-    element.muted = true;
-    element.preload = 'auto';
-    element.playsInline = true;
-    element.loop = true;
-    element.src = 'assets/television/kitchen.mp4';
-    // One RGB triplet per frame, so the room can follow the picture without GPU readback.
-    void fetch('assets/television/kitchen.bin')
-      .then(async (response) => {
-        if (response.ok) averages = new Uint8Array(await response.arrayBuffer());
-      })
-      .catch(() => {});
-    return element;
-  }
-
-  let playing = false;
   function pause() {
     if (!playing) return;
-    playing = false;
-    video?.pause();
-    last = -1;
+    pictures.clear();
+    playing = undefined;
   }
 
-  function picture(time: number) {
-    video ??= tuneIn();
-    if (!playing) {
-      playing = true;
+  function picture(show: Broadcast, now: number) {
+    const { video, averages } = pictures.tune(show);
+    const time = now - show.current.start;
+    if (playing !== video) {
+      playing = video;
+      last = -1;
       // If autoplay is unavailable, step the muted picture by seeking instead.
       void video.play().catch(() => {});
     }
     if (video.readyState < 1 || video.seeking) return;
-    const drift = Math.abs(time - video.currentTime);
+    const behind = Math.abs(time - video.currentTime);
     // Seek before uploading the first frame after returning to the set.
-    const behind = Math.min(drift, PROGRAMME_SECONDS - drift);
     if (behind > 0.15 && !video.paused) {
       video.currentTime = time;
       return;
     }
     if (video.readyState < 2) return;
-    const frame = Math.floor(video.currentTime * FPS);
+    const frame = Math.floor(video.currentTime * FILM_FPS);
     if (last !== frame) {
       device.queue.copyExternalImageToTexture({ source: video }, { texture }, SIZE);
       last = frame;
       for (let i = 0; i < 3; i++) {
         const mean = averages?.[3 * frame + i] ?? 72;
-        uniforms[8 + i] = (mean / 84) ** 1.55 * PHOSPHOR[i]!;
+        uniforms[8 + i] = (mean / 106) ** 1.55 * PHOSPHOR[i]!;
       }
     }
-    if (video.paused && behind > 1 / FPS) video.currentTime = time;
+    if (video.paused && behind > 1 / FILM_FPS) video.currentTime = time;
   }
 
   function stop() {
@@ -103,11 +116,13 @@ export function createTelevision(device: GPUDevice) {
     if (distance >= AUDIBLE_RANGE) return stop();
 
     const rig = world.get(Audio);
+    const now = rig?.context.state === 'running' ? rig.context.currentTime : performance.now() / 1000;
+    const show = broadcast(now);
     if (rig?.context.state === 'running') {
       sound ??= createTelevisionSound(rig);
-      sound.update(plan, { x, z }, { x: tx, z: tz });
+      sound.update(plan, { x, z }, { x: tx, z: tz }, show);
     }
-    if (distance > 18 && here.kind !== 'television') {
+    if (distance > (playing ? 20 : 18) && here.kind !== 'television') {
       uniforms[3] = 0;
       return pause();
     }
@@ -123,9 +138,7 @@ export function createTelevision(device: GPUDevice) {
       (room.x + room.width) * CELL,
       (room.z + room.length) * CELL,
     ]);
-    const clock =
-      rig?.context.state === 'running' ? rig.context.currentTime : performance.now() / 1000;
-    picture(clock % PROGRAMME_SECONDS);
+    picture(show, now);
   }
 
   return {
@@ -135,10 +148,6 @@ export function createTelevision(device: GPUDevice) {
     destroy() {
       document.removeEventListener('visibilitychange', visibility);
       stop();
-      if (video) {
-        video.removeAttribute('src');
-        video.load();
-      }
       texture.destroy();
     },
   };

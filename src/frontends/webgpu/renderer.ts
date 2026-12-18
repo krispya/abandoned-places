@@ -1000,6 +1000,8 @@ export function drawFrame(renderer: RendererContext, world: World) {
   frame[48] = 1 - outage.power;
   const chroma = world.get(Chroma)!;
   frame.set([chroma.red, chroma.green, chroma.blue, chroma.strength], CHROMA_OFFSET);
+  // Probes store how much of the TV room they see, independent of the film.
+  if (frame[TV_OFFSET + 3] !== renderer.television.uniforms[3]) renderer.lighting.invalidate();
   frame.set(renderer.television.uniforms, TV_OFFSET);
   frame[49] = cycle.spill;
   frame[50] = Math.min(1, Math.max(0, settings.gi));

@@ -23,8 +23,12 @@ fn probeUv(p: vec3f) -> vec3f {
   let owner = index - select(vec2i(0),vec2i(1),local < vec2f(0.5));
   let walls = vec2f(cellAt(vec2i(owner.x,index.y)).edges.x,cellAt(vec2i(index.x,owner.y)).edges.y);
   let gap = abs(local.yx - 0.5) * CELL;
-  let door = (walls == vec2f(2)) & (gap < vec2f(0.5 * DOOR_WIDTH)) & vec2<bool>(p.y < DOOR_HEIGHT);
-  let adjusted = select(local,clamp(local,vec2f(0.25),vec2f(0.75)),(walls > vec2f(0)) & !door);
+  // Ease the interpolation back onto this side at the jamb. A binary
+  // switch leaves a rectangular patch on the carpet under a bright door.
+  let door = (walls == vec2f(2)) & vec2<bool>(p.y < DOOR_HEIGHT);
+  let gapWeight = smoothstep(vec2f(0),vec2f(0.18),vec2f(0.5 * DOOR_WIDTH) - gap);
+  let weight = select(vec2f(walls == vec2f(0)),gapWeight,door);
+  let adjusted = mix(clamp(local,vec2f(0.25),vec2f(0.75)),local,weight);
   let count = vec3f(textureDimensions(probeLight));
   let xz = (vec2f(index) + adjusted - frame.probeOrigin) * 2.0;
   return vec3f(xz, (p.y - FIRST_LAYER)/LAYER_HEIGHT + 0.5) / count;
@@ -34,11 +38,13 @@ fn diffuseBounce(p: vec3f, normal: vec3f, distant: vec3f) -> vec3f {
   let weight = frame.gi * probeReach(p);
   if (weight <= 0.0) { return distant; }
   let uv = probeUv(p);
-  let mean = textureSampleLevel(probeLight,probeSampler,uv,0).rgb;
+  let light = textureSampleLevel(probeLight,probeSampler,uv,0);
+  let mean = light.rgb;
   let moment = textureSampleLevel(probeDirection,probeSampler,uv,0).xyz;
   let cosine = clamp(1.0 + 2.0 * dot(normal,moment) / max(0.001,luminance(mean)),0.18,2.2);
   // The old diffuse flood supplies the low-energy tail of subsequent bounces.
-  return mix(distant,mean * cosine + 0.22 * distant,weight);
+  let tv = televisionBounce(light.a);
+  return mix(distant,mean * cosine + 0.22 * distant + tv,weight);
 }
 
 // Same profile as the floor mesh, including corner runs that meet diagonally.
@@ -161,6 +167,7 @@ fn traceProbes(@builtin(global_invocation_id) id: vec3u) {
   let p = vec3f(xz.x,clamp(y,floorY+0.16,cell.ambient.w-0.16),xz.y);
   var sum = vec3f(0);
   var moment = vec3f(0);
+  var tv = 0.0;
   if (y <= cell.ambient.w + LAYER_HEIGHT && cell.ambient.w > 0.0) {
     // A fixed spherical Fibonacci set makes the solution independent of time
     // and camera motion. The surface shader convolves it with a cosine lobe.
@@ -170,11 +177,18 @@ fn traceProbes(@builtin(global_invocation_id) id: vec3u) {
       let a = f32(i)*2.39996323;
       let radius = sqrt(1.0 - h*h);
       let dir = vec3f(radius*cos(a),h,radius*sin(a));
-      let incoming = reflectedLight(firstSurface(p,dir));
+      let hit = firstSurface(p,dir);
+      // Cache the share of this probe's view filled by surfaces in the
+      // dark room. A new film frame changes only the colour of that light.
+      if (inTelevisionRoom(hit.p) && any(hit.normal != vec3f(0))) {
+        tv += televisionReturn(hit.p) / f32(RAYS);
+        continue;
+      }
+      let incoming = reflectedLight(hit);
       sum += incoming / f32(RAYS);
       moment += dir * (luminance(incoming)/f32(RAYS));
     }
   }
-  textureStore(lightOutput,id,vec4f(sum,1));
+  textureStore(lightOutput,id,vec4f(sum,tv));
   textureStore(directionOutput,id,vec4f(moment,1));
 }

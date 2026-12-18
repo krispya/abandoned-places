@@ -3,11 +3,14 @@ import { strict as assert } from 'node:assert';
 import { readFileSync, statSync } from 'node:fs';
 import { test } from 'node:test';
 import { createSoundPath } from '../src/frontends/audio/sound-path.ts';
+import { AUDIBLE_RANGE, televisionLevels } from '../src/frontends/audio/television.ts';
 import {
-  AUDIBLE_RANGE,
+  createBroadcast,
+  createReceiver,
+  FILMS,
+  FILM_FPS,
   PROGRAMME_SECONDS,
-  televisionLevels,
-} from '../src/frontends/audio/television.ts';
+} from '../src/frontends/programmes.ts';
 import { CELL, Edge } from '../src/level/layout.ts';
 import { TV, cellAt, createMaze } from '../src/level/maze.ts';
 
@@ -140,10 +143,20 @@ await test('a distant signal leads to the doorway, then to the TV, growing clear
   assert.ok(distant.cutoff < televisionLevels(inside).cutoff);
   const sharedWall = televisionLevels(trace({ x: 0.5, z: 1.2 }));
   assert.ok(sharedWall.leak > 0 && sharedWall.gain > 2 * sharedWall.leak);
-  const longWay = trace({ x: 39, z: 1.2 });
+  const longWay = trace({ x: set.x + AUDIBLE_RANGE - 1, z: set.z });
   assert.ok(longWay.direct < AUDIBLE_RANGE && longWay.route!.length > AUDIBLE_RANGE);
   assert.equal(televisionLevels(longWay).gain, 0);
   assert.deepEqual(trace({ x: 15.6, z: 1.2 }), far);
+});
+
+await test('the TV fades over the last sixteen metres and falls silent at 48 metres', () => {
+  const plan = { at: () => ({ east: Edge.open, north: Edge.open }) };
+  const trace = createSoundPath(plan, { x: 0, z: 1 }, AUDIBLE_RANGE);
+  const volume = (x: number) => televisionLevels(trace({ x, z: 1 })).gain;
+  assert.ok(volume(32) > 0.13);
+  assert.ok(volume(40) > 0 && volume(40) < 0.5 * volume(32));
+  assert.ok(volume(47) > 0 && volume(47) < 0.01 * volume(32));
+  assert.equal(volume(48), 0);
 });
 
 await test('sealed rooms leave only transmission through each wall', () => {
@@ -153,12 +166,64 @@ await test('sealed rooms leave only transmission through each wall', () => {
   assert.equal(path.route, undefined);
 });
 
-await test('the light track covers the entire TV loop, with the picture and sound kept small', () => {
-  const asset = (name: string) =>
-    new URL('../public/assets/television/kitchen.' + name, import.meta.url);
-  const track = readFileSync(asset('bin'));
-  assert.equal(track.length, PROGRAMME_SECONDS * 15 * 3);
-  assert.ok(Math.max(...track) - Math.min(...track) > 50);
-  assert.ok(statSync(asset('mp4')).size < 1024 * 1024);
-  assert.ok(statSync(asset('mp3')).size < 300 * 1024);
+await test('each shuffled group plays all three films without a repeat across the cut', () => {
+  for (const roll of [0, 0.41, 0.99]) {
+    const show = createBroadcast(() => roll);
+    let last;
+    for (let group = 0; group < 6; group++) {
+      const seen = new Set<string>();
+      for (let i = 0; i < FILMS.length; i++) {
+        const start = (group * FILMS.length + i) * PROGRAMME_SECONDS;
+        const { current } = show(start);
+        assert.equal(current.start, start);
+        assert.notEqual(current.film, last);
+        assert.equal(show(start + 30).current, current);
+        assert.equal(show(start + 30).upcoming, undefined);
+        const { upcoming } = show(start + 42);
+        assert.equal(upcoming, show(start + PROGRAMME_SECONDS).current);
+        last = current.film;
+        seen.add(last);
+      }
+      assert.deepEqual(seen, new Set(FILMS));
+    }
+  }
+});
+
+await test('receivers reuse a preloaded film and release both tracks when leaving', () => {
+  const show = createBroadcast();
+  const loaded: string[] = [],
+    released: string[] = [];
+  const tracks = createReceiver(
+    ({ film }) => {
+      loaded.push(film);
+      return film;
+    },
+    (film) => released.push(film)
+  );
+  const first = tracks.tune(show(5));
+  assert.deepEqual(loaded, [first]);
+  assert.equal(tracks.tune(show(43)), first);
+  assert.equal(loaded.length, 2);
+  const second = tracks.tune(show(44));
+  assert.deepEqual(loaded, [first, second]);
+  assert.deepEqual(released, [first]);
+  tracks.tune(show(87));
+  tracks.clear();
+  assert.deepEqual(released, loaded);
+  // Walk out of earshot and come back after several cuts.
+  const later = show(10 * PROGRAMME_SECONDS + 4);
+  assert.equal(later.current.start, 10 * PROGRAMME_SECONDS);
+  assert.equal(tracks.tune(later), later.current.film);
+});
+
+await test('each film has a matching light track and a small picture and sound download', () => {
+  for (const film of FILMS) {
+    const asset = (name: string) =>
+      new URL(`../public/assets/television/${film}.${name}`, import.meta.url);
+    const track = readFileSync(asset('bin'));
+    assert.equal(track.length, PROGRAMME_SECONDS * FILM_FPS * 3);
+    assert.ok(Math.max(...track) - Math.min(...track) > 50);
+    assert.ok(statSync(asset('mp4')).size < 1024 * 1024);
+    assert.ok(statSync(asset('mp3')).size < 300 * 1024);
+  }
 });

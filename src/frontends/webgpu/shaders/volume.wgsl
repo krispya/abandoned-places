@@ -48,7 +48,8 @@ fn airLight(p: vec3f, ray: vec3f, footprint: f32, reach: f32) -> vec3f {
   let cell = cellAt(vec2i(floor(p.xz/CELL)));
   if (p.y > cell.ambient.w || p.y < frame.minFloor) { return vec3f(0); }
   let gain = mix(1.0,frame.anteroom.x,smoothstep(-0.1,0.1,-2.0*CELL-p.z));
-  let fill = textureSampleLevel(probeLight,probeSampler,probeUv(p),0).rgb;
+  let probe = textureSampleLevel(probeLight,probeSampler,probeUv(p),0);
+  let fill = probe.rgb + televisionBounce(probe.a);
   var energy = mix(indirect(vec2i(floor(p.xz/CELL))).rgb*0.05,fill,probeReach(p))*0.52;
   // A local pool under each fluorescent diffuser. Fade it out before
   // crossing into the next fixture's footprint.

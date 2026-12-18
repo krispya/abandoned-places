@@ -1,12 +1,12 @@
 import { CELL, type Layout } from '../../level/layout.ts';
 import { ceiling } from '../../level/maze.ts';
+import { createReceiver, PROGRAMME_SECONDS, type Broadcast, type Programme } from '../programmes.ts';
 import type { AudioRig } from './rig.ts';
 import { createSoundPath, type Point } from './sound-path.ts';
 
 const SPEED_OF_SOUND = 343;
-export const PROGRAMME_SECONDS = 44;
 // Within the always-streamed 3 chunks (57.6 m). Measure along the sound path.
-export const AUDIBLE_RANGE = 56;
+export const AUDIBLE_RANGE = 48;
 
 function falloff(metres: number) {
   // The last rooms fade gently. Along the corridor the early reflections
@@ -100,25 +100,43 @@ export function createTelevisionSound(rig: AudioRig) {
   const open = channel(rig, amp, send);
   const leak = channel(rig, amp, send);
 
-  let buffer: AudioBuffer | undefined;
-  let source: AudioBufferSourceNode | undefined;
+  // Schedule the next soundtrack on the audio clock while its predecessor
+  // finishes. A late download joins at the same offset as the picture.
+  const tracks = createReceiver(
+    ({ film, start }: Programme) => {
+      const controller = new AbortController();
+      const { signal } = controller;
+      let source: AudioBufferSourceNode | undefined;
+      void fetch(`assets/television/${film}.mp3`, { priority: 'low', signal })
+        .then(async (response) => {
+          if (!response.ok) throw new Error(`HTTP ${response.status}`);
+          const buffer = await context.decodeAudioData(await response.arrayBuffer());
+          const at = Math.max(start, context.currentTime);
+          if (signal.aborted || at >= start + PROGRAMME_SECONDS) return;
+          source = context.createBufferSource();
+          source.buffer = buffer;
+          source.connect(speaker);
+          source.start(at, at - start);
+          source.stop(start + PROGRAMME_SECONDS);
+        })
+        .catch((error: unknown) => {
+          if (!signal.aborted) console.warn('Could not tune in the television', error);
+        });
+      return () => {
+        controller.abort();
+        source?.stop();
+        source?.disconnect();
+      };
+    },
+    (release) => release()
+  );
+
   let next = 0;
   let trace: ReturnType<typeof createSoundPath> | undefined;
   let floor: Layout | undefined;
   let interior: Layout['anteroom'] | undefined;
-  let loading = false;
 
-  function load() {
-    loading = true;
-    void fetch('assets/television/kitchen.mp3', { priority: 'low' })
-      .then(async (response) => {
-        if (!response.ok) throw new Error(`HTTP ${response.status}`);
-        buffer = await context.decodeAudioData(await response.arrayBuffer());
-      })
-      .catch((error: unknown) => console.warn('Could not tune in the television', error));
-  }
-
-  function update(plan: Layout, ear: Point, set: Point) {
+  function update(plan: Layout, ear: Point, set: Point, broadcast: Broadcast) {
     const now = context.currentTime;
     if (now < next) return;
     next = now + 0.06;
@@ -130,19 +148,7 @@ export function createTelevisionSound(rig: AudioRig) {
     const path = trace(ear);
     const { walls, direct, route } = path;
     const levels = televisionLevels(path);
-    if (!buffer) {
-      if (!loading && levels.gain + levels.leak > 0.001) load();
-      return;
-    }
-    if (!source && levels.gain + levels.leak <= 0.001) return;
-    if (!source) {
-      source = context.createBufferSource();
-      source.buffer = buffer;
-      source.loop = true;
-      source.loopEnd = PROGRAMME_SECONDS;
-      source.connect(speaker);
-      source.start(now, now % PROGRAMME_SECONDS);
-    }
+    if (levels.gain + levels.leak > 0.001) tracks.tune(broadcast);
     if (route) open(route.arrival, route.length, levels.gain, levels.cutoff);
     else open(set, direct, 0, 0);
     leak(set, direct, levels.leak, 560 / Math.max(1, walls));
@@ -168,13 +174,11 @@ export function createTelevisionSound(rig: AudioRig) {
   return {
     update,
     stop() {
-      if (!source) return;
-      source.stop();
-      source.disconnect();
+      if (!next) return;
+      tracks.clear();
       const silent = { x: 0, z: 0 };
       open(silent, 0, 0, 0);
       leak(silent, 0, 0, 0);
-      source = undefined;
       next = 0;
     },
   };

@@ -444,16 +444,22 @@ fn fs(in: VertexOut, @builtin(front_facing) front: bool) -> SceneOutput {
   let v = normalize(frame.cameraPos.xyz - in.worldPos);
   let nov = clamp(dot(n, v), 1e-3, 1.0);
   let p = in.worldPos + geometric * 0.005;
-  if (inTelevisionRoom(p)) {
-    let picture = televisionLight(in.worldPos,geometric,n,v,albedo,ao,roughness,f0,distance);
-    return sceneOutput(in, picture * lightScale * haze);
+  var doorLight = vec2f(0);
+  var picture = vec3f(0);
+  let inside = inTelevisionRoom(p);
+  if (frame.tv.w > 0.0) {
+    doorLight = televisionDoor(p,n);
+    if (inside) {
+      picture = televisionLight(in.worldPos,geometric,n,v,albedo,ao,roughness,f0,distance);
+      if (doorLight.y <= 0.0) { return sceneOutput(in, picture * lightScale * haze); }
+    }
   }
   let sky = atmosphere();
   let indirectLight = bounce(p.xz);
   let exposure = indirectLight.a;
   let corner = cornerLight(p, geometric, luminance(material.average * material.tint.rgb));
   let ambient = roomPower * corner * (diffuseBounce(p, geometric, indirectLight.rgb * (1.0 - 0.13 * n.y))
-    + exposure * sky.fill * (0.63 + 0.37 * n.y));
+    + exposure * sky.fill * (0.63 + 0.37 * n.y)) + frame.tvLight.rgb * (4.1 * doorLight.x);
   var diffuse = vec3f(0.0);
   var specular = vec3f(0.0);
   var open = 0.0;
@@ -581,5 +587,7 @@ fn fs(in: VertexOut, @builtin(front_facing) front: bool) -> SceneOutput {
 
   // The post pass reads linear view depth from the unused alpha channel.
   let mist = select(HALL_FOG, vec3f(0), debug > 0.5);
-  return sceneOutput(in, mix(mist * roomPower, color, haze) * lightScale);
+  color = mix(mist * roomPower, color, haze);
+  if (inside) { color = mix(picture * haze,color,doorLight.y); }
+  return sceneOutput(in, color * lightScale);
 }
