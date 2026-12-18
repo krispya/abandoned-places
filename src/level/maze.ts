@@ -33,6 +33,17 @@ export const HALL_HEIGHT = 8.4;
 export const DOOR_WIDTH = 1.04;
 export const DOOR_HEIGHT = 2.05;
 
+/** The CRT sits on the top shelf, facing +Z. Offsets are from the centre of its cell. */
+export const TV = {
+  x: -0.27,
+  z: -0.38,
+  shelf: 0.78,
+  scale: 1.72,
+  halfWidth: 0.41,
+  halfDepth: 0.34,
+  inset: 0.09,
+};
+
 export type Prop = {
   name: ModelName;
   /** In metres from the centre of this cell. */
@@ -74,7 +85,7 @@ export type Cell = {
   /** The same for the cells across the east and north edges, for where two ceilings meet. */
   eastHeight: number;
   northHeight: number;
-  detail?: 'window' | 'workstation';
+  detail?: 'window' | 'workstation' | 'television';
   /** Twice the centre of a folded tunnel, in metres, for matching surfaces. */
   fold?: [number, number];
   outlook?: 'gallery' | 'horizon';
@@ -352,6 +363,20 @@ function buildCell(layout: Layout, x: number, z: number): Cell {
       cell.northHeight,
       ceiling(layout.at(x + 1, z + 1), x + 1, z + 1, layout)
     );
+  }
+  if (room.kind === 'television') {
+    if (site.television) {
+      cell.detail = 'television';
+      cell.props.push({
+        name: 'television',
+        x: TV.x,
+        y: TV.shelf,
+        z: TV.z,
+        scale: TV.scale,
+        solid: false,
+      });
+    }
+    return cell;
   }
   if (room.kind === 'anteroom') {
     // The near wall is also the office wall. Its finish and frame stay put.

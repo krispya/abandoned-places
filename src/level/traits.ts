@@ -47,6 +47,9 @@ export type ChunkPlan = {
 /** What a chunk holds, for whoever draws it. */
 export const ChunkCells = trait(required<ChunkPlan>());
 
+/** The trolley carrying the only television in the maze. */
+export const Television = trait();
+
 /** Ties a thing to the chunk it stands in, so it goes when the chunk does. */
 export const InChunk = relation({ autoDestroy: 'orphan' });
 

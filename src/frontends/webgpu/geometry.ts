@@ -12,6 +12,7 @@ import {
   Edge,
   PANEL_HALF_SIZE,
   PILLAR_HALF_SIZE,
+  TV,
   WALL_HEIGHT,
   WALL_THICKNESS,
   ceiling,
@@ -328,6 +329,26 @@ export function buildChunkMesh(
         for (const dx of [-half + 0.02, half - 0.02])
           block('ink', x + dx, (sill + top) / 2, front + 0.024, 0.02, (top - sill) / 2, 0.026);
       }
+    }
+    if (cell.detail === 'television') {
+      // A school AV trolley with rolled shelf edges, uprights and small casters.
+      const cx = x + TV.x,
+        cz = z + TV.z - TV.inset;
+      const w = TV.halfWidth,
+        d = TV.halfDepth;
+      for (const top of [0.17, TV.shelf]) {
+        upright(surface('ink'), cx, cz, w, d, top - 0.041, top, Sides.all, 0.006, true);
+        face('ink', [cx, top - 0.041, cz], 1, -1, w, d);
+        block('trim', cx, top - 0.004, cz + d - 0.017, w - 0.025, 0.009, 0.012);
+      }
+      for (const i of [-1, 1])
+        for (const j of [-1, 1]) {
+          const px = cx + i * (w - 0.035),
+            pz = cz + j * (d - 0.036);
+          block('ink', px, 0.455, pz, 0.019, 0.292, 0.019);
+          block('metal', px, 0.105, pz, 0.012, 0.027, 0.012);
+          upright(surface('ink'), px, pz, 0.037, 0.026, 0, 0.082, Sides.all, 0.014, true);
+        }
     }
     if (cell.detail === 'window') {
       const left = x - half + t;

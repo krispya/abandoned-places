@@ -62,6 +62,7 @@ import {
 } from './motion.ts';
 import { createPropShadows, SHADOW_FLOATS } from './prop-shadows.ts';
 import { getRenderSize, pickQuality, type Quality } from './quality.ts';
+import { createTelevision } from './television.ts';
 import { createTextureLoader, type TextureLoader, type Track } from './textures.ts';
 import { createTextureStream } from './texture-stream.ts';
 import { createVisibility, type Visibility, type Wall } from './visibility.ts';
@@ -79,7 +80,8 @@ const MOTES_PER_CELL = 16;
 
 const JITTER_OFFSET = 56;
 const CHROMA_OFFSET = 60;
-const SHADOW_OFFSET = 64;
+const TV_OFFSET = 64;
+const SHADOW_OFFSET = TV_OFFSET + 12;
 const FRAME_FLOATS = SHADOW_OFFSET + SHADOW_FLOATS;
 // The shaders wrap a cell onto the grid with a mask, so its width must be a power of two.
 const GRID_SIZE = CHUNK_CELLS * 16;
@@ -161,6 +163,7 @@ export type RendererContext = {
   /** Index into the tier's steps. Written by the resolution governor. */
   step: number;
   textures: TextureLoader;
+  television: ReturnType<typeof createTelevision>;
   createMaterial: MaterialFactory;
   /** Materials and models by their id in the level's catalog. */
   materials: Material[];
@@ -291,6 +294,7 @@ export async function createRenderer(
       { binding: 7, visibility: GPUShaderStage.FRAGMENT, sampler: {} },
       { binding: 11, visibility: GPUShaderStage.FRAGMENT, buffer: { type: 'read-only-storage' } },
       { binding: 12, visibility: GPUShaderStage.FRAGMENT, texture: { sampleType: 'depth' } },
+      { binding: 13, visibility: GPUShaderStage.FRAGMENT, texture: {} },
     ],
   });
   const materialLayout = createMaterialLayout(device);
@@ -378,6 +382,7 @@ export async function createRenderer(
     quality.fogSlices
   );
   const lightLists = createLightLists(device, GRID_SIZE);
+  const television = createTelevision(device);
   const bindFrame = () =>
     device.createBindGroup({
       layout: frameLayout,
@@ -392,6 +397,7 @@ export async function createRenderer(
         { binding: 7, resource: lighting.sampler },
         { binding: 11, resource: { buffer: lightLists.buffer } },
         { binding: 12, resource: propShadows.cover },
+        { binding: 13, resource: television.texture.createView() },
       ],
     });
   return {
@@ -403,6 +409,7 @@ export async function createRenderer(
     lighting,
     lightLists,
     propShadows,
+    television,
     textures,
     createMaterial: createMaterialFactory(device, materialLayout, textures, quality.anisotropy),
     materials: [],
@@ -993,6 +1000,7 @@ export function drawFrame(renderer: RendererContext, world: World) {
   frame[48] = 1 - outage.power;
   const chroma = world.get(Chroma)!;
   frame.set([chroma.red, chroma.green, chroma.blue, chroma.strength], CHROMA_OFFSET);
+  frame.set(renderer.television.uniforms, TV_OFFSET);
   frame[49] = cycle.spill;
   frame[50] = Math.min(1, Math.max(0, settings.gi));
   frame[51] = settings.debug ? 0 : Math.max(0, settings.volumetrics);

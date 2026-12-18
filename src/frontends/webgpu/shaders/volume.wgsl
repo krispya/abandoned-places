@@ -41,6 +41,10 @@ fn airShadow(p: vec3f, light: ShadowView, reach: f32) -> f32 {
 }
 
 fn airLight(p: vec3f, ray: vec3f, footprint: f32, reach: f32) -> vec3f {
+  if (inTelevisionRoom(p)) {
+    let delta = p - frame.tv.xyz;
+    return frame.tvLight.rgb * (0.012 + 0.22 * max(delta.z,0.0)) / (0.2 + dot(delta,delta));
+  }
   let cell = cellAt(vec2i(floor(p.xz/CELL)));
   if (p.y > cell.ambient.w || p.y < frame.minFloor) { return vec3f(0); }
   let gain = mix(1.0,frame.anteroom.x,smoothstep(-0.1,0.1,-2.0*CELL-p.z));

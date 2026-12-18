@@ -134,7 +134,6 @@ export function furnish(cell: Cell, room: Room, col: number, z: number, layout: 
       if (x === -1 && last) {
         cell.detail = 'workstation';
         add('desk', 0.22, -0.53, { yaw: pi });
-        add('television', -0.22, -0.62, { y: 0.79, yaw: 0.27, solid: false });
         add('chair', 0.46, 0.54, { yaw: pi - 0.38 });
       }
       if (x === 1 && last) {
@@ -146,7 +145,6 @@ export function furnish(cell: Cell, room: Room, col: number, z: number, layout: 
       if (x === 1 && row === 1) {
         add('desk', 0.58, 0, { yaw: pi / 2 });
         add('chair', -0.52, 0.15, { yaw: pi / 2 + 0.28 });
-        add('television', 0.68, -0.42, { yaw: -1.22, y: 0.79, solid: false });
         potted('calathea', 0.8, 0.63, 0.36, 0.788);
       }
       if (row === 0 && x === 1) shelf(0.81, 0.15, -pi / 2);
@@ -197,7 +195,6 @@ export function furnish(cell: Cell, room: Room, col: number, z: number, layout: 
         if (room.variant % 3 === 0) shelf(0, -0.81, 0);
         else if (room.variant % 3 === 1) {
           add('desk', 0, -0.6, { yaw: pi });
-          add('television', -0.38, -0.61, { y: 0.79, solid: false });
           add('wallClock', 0.43, -1.105, { y: 1.93, scale: 1.38 });
         } else add('chair', 0, -0.66, { yaw: roll * 0.44 });
       }
@@ -241,7 +238,6 @@ export function furnish(cell: Cell, room: Room, col: number, z: number, layout: 
     case 'horizon':
       if (underPanel(room, col, z)) {
         add('desk', 0, 0, { yaw: pi });
-        add('television', -0.4, 0, { y: 0.79, solid: false });
         add('chair', 0.29, 0.98, { yaw: pi - 0.32 });
       }
       if (side >= 2 && side % 2 === 0 && inner && row % 2 === 1 && !last) {

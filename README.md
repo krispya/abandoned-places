@@ -18,6 +18,10 @@ Audio starts on the first click or tap. On iPhones with audio session support, t
 
 The two files in `public/assets/audio` each contain six walking takes and four heavier takes in 300 ms slots. They were trimmed, filtered and levelled from [mlsulli's carpet footsteps](https://freesound.org/people/mlsulli/sounds/234855/) and SpliceSound's sneakers on tile at a [slow pace](https://freesound.org/people/SpliceSound/sounds/170506/) and a [run](https://freesound.org/people/SpliceSound/sounds/170505/). All three recordings are [CC0](https://creativecommons.org/publicdomain/zero/1.0/).
 
+Each maze has one television, usually one wing beyond the office. From up to 56 metres away, follow the sound to the next opening. The signal gets clearer as you round each corner.
+
+The television plays the automated kitchen sequence from [_Design for Dreaming_](https://archive.org/details/Designfo1956) (MPO Productions, 1956, 03:22–04:06). The Prelinger Archives [record](https://archive.org/metadata/Designfo1956) marks the film as public domain. Its mono soundtrack loads within earshot. The muted 320 × 240 film and a track of average frame colors load closer to the set. Both follow the audio clock. The muffled sound through walls and the clearer sound coming around corners travel separately, with delays based on the lengths of their paths.
+
 ## Lighting
 
 Every ceiling panel is an area light. When a stretch of floor loads, the game lists for each cell the panels that can reach it. With each panel it lists the walls, doorways and pillars that light could meet on its way to the cell. A pixel reads the list for the cell it is in, so it tests only those. A panel that no part of the cell can see is left off. Both tiers read the same lists, and a change to the floor rebuilds only the cells near it. `src/frontends/webgpu/light-lists.ts` writes the lists and `listedLight` in `shaders/shadows.wgsl` reads them, so the two have to pack a word the same way.

@@ -16,6 +16,7 @@ import {
   HALL_HEIGHT,
   HALL_COLUMN,
   PILLAR_HALF_SIZE,
+  TV,
   WALL_HEIGHT,
   WALL_THICKNESS,
   createMaze,
@@ -23,7 +24,17 @@ import {
   lightColor,
   type Cell,
 } from './maze.ts';
-import { Chunk, ChunkCells, Drift, Flicker, InChunk, FloorPlan, Model, RectLight } from './traits.ts';
+import {
+  Chunk,
+  ChunkCells,
+  Drift,
+  Flicker,
+  InChunk,
+  FloorPlan,
+  Model,
+  RectLight,
+  Television,
+} from './traits.ts';
 
 export type PropOptions = {
   position: Vector;
@@ -301,6 +312,16 @@ export const levelActions = createActions((world) => {
       const north = (z + 1) * CELL;
       const middleX = (x + 0.5) * CELL;
       const middleZ = (z + 0.5) * CELL;
+
+      if (here.detail === 'television') {
+        const halfHeight = (TV.shelf + 0.411 * TV.scale) / 2;
+        world.spawn(
+          Television,
+          Transform({ position: [middleX + TV.x, halfHeight, middleZ + TV.z - TV.inset] }),
+          BoxCollider({ halfExtents: [TV.halfWidth, halfHeight, TV.halfDepth] }),
+          InChunk(chunk)
+        );
+      }
 
       if (uneven) {
         floorFaces(middleX, middleZ, CELL, here.descent, (_, points) => {

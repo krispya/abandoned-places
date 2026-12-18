@@ -69,6 +69,7 @@ function release(renderer: RendererContext, keepModels: boolean) {
   renderer.contacts?.destroy();
   renderer.propShadows.destroy();
   renderer.lighting.destroy();
+  renderer.television.destroy();
   renderer.upscaler?.dispose();
   const { frame, cells, instances, post } = renderer.buffers;
   for (const buffer of [frame, cells, instances, ...post]) buffer.destroy();

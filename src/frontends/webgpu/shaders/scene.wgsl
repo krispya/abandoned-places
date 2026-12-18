@@ -52,6 +52,9 @@ struct Frame {
   // What the room circuit's tubes give for each unit of their own brightness once they have
   // turned colour, and how far they have turned.
   chroma: vec4f,
+  tv: vec4f, // centre of the tube and scale of the cabinet, zero while out of range
+  tvRoom: vec4f, // floor plan bounds in metres
+  tvLight: vec4f, // mean light emitted by this frame of the film
   lights: array<ShadowView, 27>,
 };
 
@@ -441,6 +444,10 @@ fn fs(in: VertexOut, @builtin(front_facing) front: bool) -> SceneOutput {
   let v = normalize(frame.cameraPos.xyz - in.worldPos);
   let nov = clamp(dot(n, v), 1e-3, 1.0);
   let p = in.worldPos + geometric * 0.005;
+  if (inTelevisionRoom(p)) {
+    let picture = televisionLight(in.worldPos,geometric,n,v,albedo,ao,roughness,f0,distance);
+    return sceneOutput(in, picture * lightScale * haze);
+  }
   let sky = atmosphere();
   let indirectLight = bounce(p.xz);
   let exposure = indirectLight.a;

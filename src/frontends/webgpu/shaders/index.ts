@@ -6,6 +6,7 @@ import forward from './scene.wgsl?raw';
 import shadows from './shadows.wgsl?raw';
 import sky from './sky.wgsl?raw';
 import surfaces from './surfaces.wgsl?raw';
+import television from './television.wgsl?raw';
 import volume from './volume.wgsl?raw';
 
 // Render and compute entry points share the floor plan, light sources and occlusion tests.
@@ -18,6 +19,7 @@ export const scene = [
   props,
   sky,
   irradiance,
+  television,
   volume,
 ].join('\n');
 export { default as post } from './post.wgsl?raw';

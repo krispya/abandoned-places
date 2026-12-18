@@ -79,6 +79,7 @@ async function start() {
     cancelAnimationFrame(frameId);
     game.detachControls();
     void world.get(Audio)?.context.close();
+    renderer.television.destroy();
     world.destroy();
     showError(new Error('The graphics device was lost. Reload to try again.'));
   });

@@ -39,6 +39,10 @@ export function runApp(world: World, now: number) {
   runSchedule(world, world.get(FramePacer)!.frame(now));
 }
 
+export function updateTelevision(world: World) {
+  world.get(WebGPURenderer)!.television.update(world);
+}
+
 /** Draws the frame, and tells the governor how long the GPU worked on it. */
 export function renderWorld(world: World) {
   const renderer = world.get(WebGPURenderer)!;

@@ -37,7 +37,14 @@ export const themes = [
 export const anterooms = ['empty', 'records', 'hall', 'waiting'] as const;
 type Anteroom = (typeof anterooms)[number];
 type Kind =
-  (typeof themes)[number] | 'bay' | 'passage' | 'alcove' | 'anteroom' | 'planter' | 'chroma';
+  | (typeof themes)[number]
+  | 'bay'
+  | 'passage'
+  | 'alcove'
+  | 'anteroom'
+  | 'planter'
+  | 'chroma'
+  | 'television';
 export type Room = {
   x: number;
   z: number;
@@ -58,6 +65,8 @@ export type Site = {
   east: Edge;
   north: Edge;
   pillar: boolean;
+  /** Only the cell holding the set. */
+  television?: boolean;
   void: boolean;
   reserve?: number;
   descent?: Descent;
@@ -79,7 +88,7 @@ type Link = {
   open: boolean;
 };
 
-function buildWing(maze: Maze, sx: number, sz: number, anteroom: Anteroom) {
+function buildWing(maze: Maze, sx: number, sz: number, anteroom: Anteroom, placeTelevision: boolean) {
   const left = sx * SPAN - SPAN / 2,
     back = sz * SPAN - SPAN / 2;
   let sequence = 0;
@@ -351,6 +360,53 @@ function buildWing(maze: Maze, sx: number, sz: number, anteroom: Anteroom) {
       if (room.cartWall !== undefined) break;
     }
   }
+  // Leave all the entrances, but clear partitions, pillars and changes of level.
+  const clearBay = (room: Room) => {
+    const { x, z, width, length } = room;
+    for (let dz = 0; dz < length; dz++)
+      for (let dx = 0; dx < width; dx++) {
+        const site = at(x + dx, z + dz);
+        site.roof = site.descent = undefined;
+        if (dx < width - 1) site.east = Edge.open;
+        if (dz < length - 1) site.north = Edge.open;
+        if (dx < width - 1 && dz < length - 1) site.pillar = false;
+      }
+    enclose(room);
+  };
+  const insideWing = (r: Room) =>
+    r.x > left && r.z > back && r.x + r.width < left + SPAN && r.z + r.length < back + SPAN;
+
+  // A set on a trolley, facing into a dark bay. Pick a solid stretch of
+  // the south wall between the doorways that enclose() will leave there.
+  if (placeTelevision) {
+    // On the second ring, prefer a bay on the approach from the office.
+    const distance = (room: Room) => Math.hypot(centre(room.x, room.width), room.z + 3);
+    const candidates = radius === 0 ? queue : [...queue].sort((a, b) => distance(a) - distance(b));
+    for (const room of candidates) {
+      if (
+        room.kind !== 'bay' ||
+        room.cartWall !== undefined ||
+        !insideWing(room) ||
+        room.crossings < (radius === 0 ? 3 : 1) ||
+        Math.min(room.width, room.length) < 3 ||
+        neighbors.get(room)!.some((r) => r.cartWall !== undefined)
+      )
+        continue;
+      const col = room.x + (room.variant % 2 ? 1 : room.width - 2);
+      if (
+        ordinary.some(
+          (l) =>
+            l.open && !l.vertical && l.line === room.z && centre(l.start, l.end - l.start) === col
+        )
+      )
+        continue;
+      room.kind = 'television';
+      room.circuit = 0;
+      clearBay(room);
+      at(col, room.z).television = true;
+      break;
+    }
+  }
   // A side exit can reach a neighbouring wing almost immediately. Keep the
   // whole opening free of colour, then ease it in one ring further out.
   const chromaChance = radius < 2 ? 0 : radius === 2 ? 0.2 : 0.95;
@@ -366,26 +422,14 @@ function buildWing(maze: Maze, sx: number, sz: number, anteroom: Anteroom) {
           r.crossings >= 3 &&
           Math.min(r.width, r.length) >= 4 &&
           r.width * r.length >= 20 &&
-          r.x > left &&
-          r.z > back &&
-          r.x + r.width < left + SPAN &&
-          r.z + r.length < back + SPAN
+          insideWing(r)
       )
       .sort((a, b) => b.width * b.length - a.width * a.length);
     if (chroma) {
-      const { x, z, width, length } = chroma;
       chroma.kind = 'chroma';
       // Every tube is on the one circuit, which is how they change together.
-      chroma.circuit = cellKey(x, z);
-      for (let dz = 0; dz < length; dz++)
-        for (let dx = 0; dx < width; dx++) {
-          const site = at(x + dx, z + dz);
-          site.roof = site.descent = undefined;
-          if (dx < width - 1) site.east = Edge.open;
-          if (dz < length - 1) site.north = Edge.open;
-          if (dx < width - 1 && dz < length - 1) site.pillar = false;
-        }
-      enclose(chroma);
+      chroma.circuit = cellKey(chroma.x, chroma.z);
+      clearBay(chroma);
     }
   }
   if (kind === 'tunnel') {
@@ -407,6 +451,34 @@ function buildWing(maze: Maze, sx: number, sz: number, anteroom: Anteroom) {
 export function createLayout(maze: Maze) {
   const cache = new Map<string, ReturnType<typeof buildWing>>();
   let anteroom: Anteroom = 'empty';
+  // One set in the entire maze. Try the office wing one time in five.
+  // Otherwise try the adjacent wings in seed order, with the diagonals as
+  // a fallback. Pick before streaming, so approaching from a different side
+  // or forgetting an old wing never moves the sound.
+  const wings: [number, number][] = [
+    [0, -1],
+    [-1, 0],
+    [1, 0],
+    [0, 1],
+    [-1, -1],
+    [1, -1],
+    [-1, 1],
+    [1, 1],
+  ];
+  const order = ([x, z]: [number, number]) => Math.abs(x) + Math.abs(z) + rand(maze, x, z, 813);
+  wings.sort((a, b) => order(a) - order(b));
+  if (rand(maze, 0, 0, 812) < 0.2) wings.unshift([0, 0]);
+  let televisionWing: string | undefined;
+  for (const [sx, sz] of wings) {
+    const plan = buildWing(maze, sx, sz, anteroom, true);
+    const key = sx + ',' + sz;
+    cache.set(key, plan);
+    if (plan.rooms.some((room) => room.kind === 'television')) {
+      televisionWing = key;
+      break;
+    }
+  }
+
   // Nearly every question is about the wing the one before it was about.
   let last: ReturnType<typeof buildWing> | undefined;
   let lastX = 0;
@@ -416,7 +488,7 @@ export function createLayout(maze: Maze) {
     const key = sx + ',' + sz;
     let plan = cache.get(key);
     if (!plan) {
-      plan = buildWing(maze, sx, sz, anteroom);
+      plan = buildWing(maze, sx, sz, anteroom, key === televisionWing);
       if (cache.size >= 36) cache.delete(cache.keys().next().value!);
       cache.set(key, plan);
     }
