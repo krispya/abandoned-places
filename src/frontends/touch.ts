@@ -9,25 +9,22 @@ const SPRINT_RADIUS = 26;
 const SPRINT_OFFSET = STICK_RADIUS + SPRINT_RADIUS + 20;
 const SPRINT_REVEAL_RADIUS = SPRINT_RADIUS + 12;
 const SPRINT_HOLD_MS = 140;
-const MAX_TURN_RATE = Math.PI * 0.6;
+// A 250px swipe turns about 90 degrees in portrait.
+const TOUCH_LOOK_GAIN = 3;
 
 function axis(distance: number) {
   if (Math.abs(distance) <= DEAD_ZONE) return 0;
-  const amount = (Math.abs(distance) - DEAD_ZONE) / (STICK_RADIUS - DEAD_ZONE);
-  return Math.sign(distance) * Math.min(1, amount);
+  return distance - Math.sign(distance) * DEAD_ZONE;
 }
 
-/** The rim gives full walking speed, with a narrow band across the middle to turn in place. */
+/** Allow small errors on each axis, but reach full walking speed anywhere on the rim. */
 export function getStickInput(dx: number, dy: number, sprint = false) {
-  const turn = axis(dx);
-  const drive = axis(-dy);
-  const speed = Math.min(axis(Math.hypot(dx, dy)), 4 * Math.abs(drive));
-  return {
-    forward: sprint ? 1 : Math.sign(drive) * speed,
-    // Ease into turns so small corrections are possible in a narrow portrait view.
-    turnRate: turn * Math.abs(turn) * MAX_TURN_RATE,
-    sprint,
-  };
+  const x = axis(dx);
+  const y = axis(-dy);
+  const length = Math.hypot(x, y);
+  if (!length) return { x: 0, y: sprint ? 1 : 0, sprint };
+  const speed = Math.min(1, (Math.hypot(dx, dy) - DEAD_ZONE) / (STICK_RADIUS - DEAD_ZONE));
+  return { x: (x / length) * speed, y: sprint ? 1 : (y / length) * speed, sprint };
 }
 
 /** Keep the runner above the rim, swinging it inwards when a thumb lands near the top. */
@@ -79,7 +76,7 @@ export function createSprintLock(onLock: () => void) {
   };
 }
 
-/** One floating stick, anchored wherever the first thumb lands. */
+/** The first thumb moves and the second looks. Each keeps its role until it lifts. */
 export function attachTouch(
   world: World,
   target: HTMLElement,
@@ -104,13 +101,17 @@ export function attachTouch(
   });
   let origin:
     { id: number; x: number; y: number; runner: ReturnType<typeof getSprintTarget> } | undefined;
+  let look: { id: number; x: number; y: number } | undefined;
 
   function land(event: PointerEvent) {
     if (event.pointerType !== 'touch') return;
     event.preventDefault();
-    if (origin) return;
-    const { clientX: x, clientY: y } = event;
-    origin = { id: event.pointerId, x, y, runner: getSprintTarget(x, y, window.innerWidth) };
+    const { pointerId: id, clientX: x, clientY: y } = event;
+    if (origin) {
+      if (!look) look = { id, x, y };
+      return;
+    }
+    origin = { id, x, y, runner: getSprintTarget(x, y, window.innerWidth) };
     pad.className = 'touch-pad';
     pad.style.translate = `${origin.x}px ${origin.y}px`;
     runner.style.translate = `${origin.runner.dx}px ${origin.runner.dy}px`;
@@ -119,6 +120,16 @@ export function attachTouch(
   }
 
   function drag(event: PointerEvent) {
+    if (look?.id === event.pointerId) {
+      const input = world.get(LookInput)!;
+      world.set(LookInput, {
+        dx: input.dx + (event.clientX - look.x) * TOUCH_LOOK_GAIN,
+        dy: input.dy + (event.clientY - look.y) * TOUCH_LOOK_GAIN,
+      });
+      look.x = event.clientX;
+      look.y = event.clientY;
+      return;
+    }
     if (origin?.id !== event.pointerId) return;
     const dx = event.clientX - origin.x;
     const dy = event.clientY - origin.y;
@@ -127,27 +138,30 @@ export function attachTouch(
     const aiming = proximity === 'inside';
     const sprint = lock.update(aiming);
     // A slightly off-centre hold on the runner should still go straight.
-    const { forward, turnRate } = aiming
-      ? { forward: 1, turnRate: 0 }
-      : getStickInput(dx, dy, sprint);
-    world.set(MoveInput, { x: 0, y: forward, sprint });
-    world.set(LookInput, { turnRate });
+    world.set(MoveInput, aiming ? { x: 0, y: 1, sprint } : getStickInput(dx, dy, sprint));
 
     const scale = STICK_RADIUS / Math.max(STICK_RADIUS, Math.hypot(dx, dy));
     thumb.style.transform = `translate(${dx * scale}px, ${dy * scale}px)`;
   }
 
-  function reset() {
+  function stopMoving() {
     if (!origin) return;
     origin = undefined;
     lock.reset();
     pad.remove();
     world.set(MoveInput, { x: 0, y: 0, sprint: false });
-    world.set(LookInput, { turnRate: 0 });
   }
+
+  function reset() {
+    stopMoving();
+    if (look) world.set(LookInput, { dx: 0, dy: 0 });
+    look = undefined;
+  }
+
   function lift(event: PointerEvent) {
-    if (origin?.id !== event.pointerId) return;
-    reset();
+    if (origin?.id === event.pointerId) stopMoving();
+    else if (look?.id === event.pointerId) look = undefined;
+    else return;
     // Browsers accept the end of a touch as a gesture for starting audio.
     if (event.type === 'pointerup') onEngage?.();
   }
