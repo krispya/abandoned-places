@@ -14,7 +14,7 @@ import {
   updateDoorCycle,
   updatePassage,
 } from './level/systems.ts';
-import { createColliders } from './physics/systems.ts';
+import { createColliders, updateDynamics } from './physics/systems.ts';
 import { updateGait, updateHead, updateLook, updateMovement } from './player/systems.ts';
 import { updateWorldMatrices } from './spatial/systems.ts';
 import { updateTime } from './time/systems.ts';
@@ -25,6 +25,7 @@ export const schedule = [
   createColliders,
   updateLook,
   updateMovement,
+  updateDynamics,
   crossFold,
   updateDoorCycle,
   updateGait,

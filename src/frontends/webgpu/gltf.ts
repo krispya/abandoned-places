@@ -46,7 +46,11 @@ function readAccessor(
   ]!;
   const stride = view.byteStride ?? size * bytes;
   const source = new DataView(buffer, offset);
-  const float = accessor.componentType === 5126;
+  // Quantized positions may be signed. Normals and UVs use normalized
+  // integers, while the same unsigned types used for indices must stay whole.
+  const signed = accessor.componentType === 5120 || accessor.componentType === 5122;
+  const float = accessor.componentType === 5126 || signed || accessor.normalized;
+  const divisor = 2 ** (bytes * 8 - (signed ? 1 : 0)) - 1;
   const data = float
     ? new Float32Array(accessor.count * size)
     : new Uint32Array(accessor.count * size);
@@ -64,13 +68,19 @@ function readAccessor(
         case 5123:
           value = source.getUint16(at, true);
           break;
+        case 5122:
+          value = source.getInt16(at, true);
+          break;
         case 5121:
           value = source.getUint8(at);
+          break;
+        case 5120:
+          value = source.getInt8(at);
           break;
         default:
           throw new Error(`Unsupported component type ${accessor.componentType}`);
       }
-      data[i * size + c] = value;
+      data[i * size + c] = accessor.normalized ? Math.max(-1, value / divisor) : value;
     }
   }
   return { data, size };

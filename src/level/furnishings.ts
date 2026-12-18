@@ -1,8 +1,13 @@
+import { cartPile } from './cart-pile.ts';
 import type { ModelName } from './catalog.ts';
+import { furnishEveryday } from './everyday.ts';
 import type { Cell, Prop } from './maze.ts';
 import { CELL, centre, Edge, rand, underPanel, type Layout, type Room } from './layout.ts';
 
 const pi = Math.PI;
+
+const boxChance = 0.1;
+const furnitureRoll = (layout: Layout, x: number, z: number) => rand(layout, x, z, 87);
 
 /** Furniture is authored relative to the thresholds. Keep the centre of each doorway clear. */
 export function furnish(cell: Cell, room: Room, col: number, z: number, layout: Layout) {
@@ -11,7 +16,7 @@ export function furnish(cell: Cell, room: Room, col: number, z: number, layout: 
   const last = z === room.z;
   const side = Math.abs(x);
   const sign = Math.sign(x);
-  const roll = rand(layout, col, z, 87);
+  const roll = furnitureRoll(layout, col, z);
   const wall = layout.at(col, z - 1).north === Edge.wall;
   const inner = col > room.x && col < room.x + room.width - 1;
   const add = (name: ModelName, dx: number, dz: number, options: Partial<Prop> = {}) => {
@@ -23,6 +28,15 @@ export function furnish(cell: Cell, room: Room, col: number, z: number, layout: 
     add('pot', dx, dz, { y, scale, solid });
     add(name, dx, dz, { y: y + 0.3 * scale, scale: (name === 'tree' ? 0.91 : 1.6) * scale, solid });
   };
+  if (room.cartWall !== undefined) {
+    // One chunk owns the pile, even when the carts straddle a seam.
+    if (col === room.cartWall && last) {
+      for (const [dx, y, dz, rotation] of cartPile) {
+        add('shoppingCart', dx + CELL / 2, dz - CELL / 2, { y, rotation });
+      }
+    }
+    return;
+  }
   if (room.kind === 'planter') {
     if (x === 0 && z === centre(room.z, room.length)) {
       // The middle of an even span falls on a cell boundary.
@@ -157,8 +171,18 @@ export function furnish(cell: Cell, room: Room, col: number, z: number, layout: 
       if (last && wall && inner && room.variant % 5 === 0 && x === 0) {
         add('wallClock', 0, -1.105, { y: 1.9, scale: 1.23 });
       }
-      if (last && wall && !inner && roll < 0.1)
+      if (last && wall && !inner && roll < boxChance)
         add('cardboardBox', sign * 0.57, -0.79, { yaw: roll });
+      // Reserve the whole room for clocks, boxes and inverted seats, even if
+      // their cells are in a chunk we haven't loaded yet.
+      if (room.variant % 5 === 0 || (room.stage === 0 && room.crossings === 4)) break;
+      if (rand(layout, room.x, room.z, 480) >= 0.24) break;
+      if (
+        furnitureRoll(layout, room.x, room.z) < boxChance ||
+        furnitureRoll(layout, room.x + room.width - 1, room.z) < boxChance
+      )
+        break;
+      furnishEveryday(cell, room, col, z, layout);
       break;
     case 'alcove':
     case 'waiting': {

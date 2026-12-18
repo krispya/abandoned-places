@@ -1,6 +1,6 @@
 import { createActions, type Entity } from 'koota';
 import { quat, vec3, type Quat } from 'math';
-import { BoxCollider, MeshCollider } from '../physics/traits.ts';
+import { BoxCollider, DynamicCollider, MeshCollider } from '../physics/traits.ts';
 import { Transform, WorldMatrix } from '../spatial/traits.ts';
 import { MODELS, PANEL_RADIANCE, modelId, type ModelName, type Vector } from './catalog.ts';
 import { lightSeed } from './flicker.ts';
@@ -236,6 +236,10 @@ export const levelActions = createActions((world) => {
         })
       );
     if (!solid) return;
+    if ('mass' in description) {
+      model.add(DynamicCollider({ mass: description.mass, boxes: description.proxies }));
+      return;
+    }
     for (const proxy of description.proxies) {
       const center = vec3.scale(vec3.create(), proxy.center, scale);
       vec3.transformQuat(center, center, rotation);
@@ -278,16 +282,16 @@ export const levelActions = createActions((world) => {
     }
     const positions: number[] = [];
     const indices: number[] = [];
-    const tall = (WALL_HEIGHT + MAX_DROP) / 2;
     const thin = WALL_THICKNESS / 2;
     const long = CELL / 2 + thin;
     // A wall with a doorway in it blocks as the two pieces either side of the opening
     const side = (long - DOOR_WIDTH / 2) / 2;
     const aside = DOOR_WIDTH / 2 + side;
-    const block = (chunk: Entity, x: number, z: number, halfX: number, halfZ: number) =>
+    // Falling objects can hit the upper part of a wall in a double-height bay.
+    const block = (x: number, z: number, halfX: number, halfZ: number, top: number) =>
       world.spawn(
-        Transform({ position: [x, WALL_HEIGHT - tall, z] }),
-        BoxCollider({ halfExtents: [halfX, tall, halfZ] }),
+        Transform({ position: [x, (top - MAX_DROP) / 2, z] }),
+        BoxCollider({ halfExtents: [halfX, (top + MAX_DROP) / 2, halfZ] }),
         InChunk(chunk)
       );
     cells.forEach((here, index) => {
@@ -304,19 +308,21 @@ export const levelActions = createActions((world) => {
           for (const point of points) positions.push(...point);
         });
       }
-      if (here.east === Edge.wall) block(chunk, east, middleZ, thin, long);
+      const eastTop = Math.max(WALL_HEIGHT, here.height, here.eastHeight);
+      const northTop = Math.max(WALL_HEIGHT, here.height, here.northHeight);
+      if (here.east === Edge.wall) block(east, middleZ, thin, long, eastTop);
       if (here.east === Edge.doorway) {
-        block(chunk, east, middleZ - aside, thin, side);
-        block(chunk, east, middleZ + aside, thin, side);
+        block(east, middleZ - aside, thin, side, eastTop);
+        block(east, middleZ + aside, thin, side, eastTop);
       }
-      if (here.north === Edge.wall) block(chunk, middleX, north, long, thin);
+      if (here.north === Edge.wall) block(middleX, north, long, thin, northTop);
       if (here.north === Edge.doorway) {
-        block(chunk, middleX - aside, north, side, thin);
-        block(chunk, middleX + aside, north, side, thin);
+        block(middleX - aside, north, side, thin, northTop);
+        block(middleX + aside, north, side, thin, northTop);
       }
       if (here.pillar) {
         const size = here.height === HALL_HEIGHT ? HALL_COLUMN : PILLAR_HALF_SIZE;
-        block(chunk, east, north, size, size);
+        block(east, north, size, size, Math.max(WALL_HEIGHT, here.pillarTop ?? here.height));
       }
       if (here.light > 0) {
         const light = world.spawn(
@@ -334,8 +340,8 @@ export const levelActions = createActions((world) => {
         if (here.light === 2) light.add(Flicker({ seed: lightSeed(x, z) }));
       }
       for (const prop of here.props) {
-        const rotation = yawOf(prop.yaw ?? 0);
-        if (prop.roll) quat.rotateZ(rotation, rotation, prop.roll);
+        const rotation = prop.rotation ?? yawOf(prop.yaw ?? 0);
+        if (prop.roll && !prop.rotation) quat.rotateZ(rotation, rotation, prop.roll);
         spawnProp(
           prop.name,
           {

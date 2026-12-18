@@ -1,3 +1,4 @@
+import type { Quat } from 'math';
 import type { Color, MaterialName, ModelName } from './catalog.ts';
 import type { Descent } from './floors.ts';
 import { furnish } from './furnishings.ts';
@@ -40,6 +41,7 @@ export type Prop = {
   y?: number;
   yaw?: number;
   roll?: number;
+  rotation?: Quat;
   scale?: number;
   solid?: boolean;
   drift?: number;
@@ -178,6 +180,7 @@ function ceiling(site: Site, x: number, z: number, layout: Layout) {
     case 'passage':
       return room.stage === 2 ? 2.19 : 2.39;
     case 'bay':
+      if (room.cartWall !== undefined) return 6.1;
       return room.variant % 5 === 0 ? 3.24 : 2.66;
     default:
       return CEILING_HEIGHT;
@@ -195,6 +198,15 @@ function lightPanel(cell: Cell, room: Room, x: number, z: number, layout: Layout
   }
   if (x % 2 || z % 2 || !cell.height) return;
   cell.light = 1;
+  if (room.cartWall !== undefined && z === ((room.z + 1) & ~1)) {
+    // Light the bottom of the pile from the side. The high carts block
+    // much of the light directly overhead.
+    const offset = Math.abs(x - room.cartWall - 0.5);
+    if (offset < 2) {
+      cell.intensity = offset < 1 ? 1.35 : 1.95;
+      return;
+    }
+  }
   const roll = rand(layout, x, z, 201);
   switch (room.kind) {
     case 'anteroom':

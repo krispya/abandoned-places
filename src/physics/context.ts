@@ -3,6 +3,7 @@ import {
   addObjectLayer,
   box,
   capsule,
+  compound,
   createWorld,
   createWorldSettings,
   enableCollision,
@@ -85,6 +86,41 @@ export function createStaticBox(
   });
   // The body holds the shape from here on
   releaseShape(shape);
+  return body;
+}
+
+export type DynamicShape = {
+  mass: number;
+  boxes: { center: Vec3; halfExtents: Vec3 }[];
+};
+
+/** Keep the authored pose until something touches the object. */
+export function createDynamicBody(
+  physics: PhysicsContext,
+  position: Vec3,
+  quaternion: Quat,
+  { mass, boxes }: DynamicShape
+) {
+  const children = boxes.map(({ center, halfExtents }) => ({
+    position: center,
+    shape: box.create({ halfExtents, convexRadius: Math.min(0.015, Math.min(...halfExtents) / 2) }),
+  }));
+  const shape = compound.create({ children });
+  for (const child of children) releaseShape(child.shape);
+  const body = rigidBody.create(physics.world, {
+    shape,
+    objectLayer: physics.layers.moving,
+    motionType: MotionType.DYNAMIC,
+    position,
+    quaternion,
+    mass,
+    friction: 0.21,
+    restitution: 0.035,
+    linearDamping: 0.25,
+    angularDamping: 0.29,
+  });
+  releaseShape(shape);
+  rigidBody.sleep(physics.world, body);
   return body;
 }
 

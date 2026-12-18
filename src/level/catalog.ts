@@ -40,6 +40,8 @@ export type ModelDescription = {
   nodes?: string[];
   scale?: number;
   proxies: ProxyDescription[];
+  /** In kilograms. With a mass the boxes move together as one body. */
+  mass?: number;
   /** How wide a shadow it leaves on the floor under it, in metres from its middle. */
   footprint: number;
 };
@@ -178,6 +180,60 @@ export const MATERIALS = {
 } satisfies Record<string, MaterialDescription>;
 
 export const MODELS = {
+  foldingStool: {
+    url: 'models/everyday/stool.gltf',
+    proxies: [{ center: [0, 0.22, 0], halfExtents: [0.25, 0.22, 0.24] }],
+    footprint: 0.35,
+  },
+  suitcase: {
+    url: 'models/everyday/case.gltf',
+    proxies: [{ center: [0, 0.25, 0], halfExtents: [0.34, 0.25, 0.11] }],
+    footprint: 0.36,
+  },
+  patioChair: {
+    url: 'models/everyday/patio.gltf',
+    proxies: [
+      { center: [0, 0.23, 0], halfExtents: [0.29, 0.23, 0.28] },
+      { center: [0, 0.65, -0.235], halfExtents: [0.24, 0.21, 0.055] },
+    ],
+    footprint: 0.4,
+  },
+  rainBoots: {
+    url: 'models/everyday/boots.gltf',
+    proxies: [{ center: [0, 0.17, 0], halfExtents: [0.13, 0.17, 0.14] }],
+    footprint: 0.2,
+  },
+  wateringCan: {
+    url: 'models/everyday/can.gltf',
+    proxies: [{ center: [-0.11, 0.15, 0], halfExtents: [0.12, 0.15, 0.1] }],
+    footprint: 0.23,
+  },
+  laundryBasket: {
+    url: 'models/everyday/hamper.gltf',
+    proxies: [{ center: [0, 0.28, 0], halfExtents: [0.22, 0.28, 0.21] }],
+    footprint: 0.28,
+  },
+  shoppingCart: {
+    url: 'models/shopping_cart/cart.gltf',
+    mass: 10,
+    footprint: 0.48,
+    // Open basket, handle, back, lower rack and the four casters. A wheel
+    // can drop inside another basket or catch in the gap under it.
+    proxies: [
+      { center: [0, 0.507, -0.02], halfExtents: [0.24, 0.016, 0.36] },
+      { center: [-0.253, 0.707, 0.015], halfExtents: [0.021, 0.21, 0.414] },
+      { center: [0.253, 0.707, 0.015], halfExtents: [0.021, 0.21, 0.414] },
+      { center: [0, 0.71, 0.393], halfExtents: [0.254, 0.209, 0.04] },
+      { center: [0, 0.903, 0.513], halfExtents: [0.27, 0.02, 0.023] },
+      { center: [0, 0.98, -0.518], halfExtents: [0.29, 0.039, 0.024] },
+      { center: [0, 0.56, -0.378], halfExtents: [0.235, 0.4, 0.045] },
+      { center: [0, 0.17, 0.046], halfExtents: [0.216, 0.055, 0.415] },
+      { center: [-0.17, 0.07, 0.411], halfExtents: [0.025, 0.07, 0.055] },
+      { center: [0.17, 0.07, 0.411], halfExtents: [0.025, 0.07, 0.055] },
+      { center: [-0.24, 0.07, -0.35], halfExtents: [0.025, 0.07, 0.055] },
+      { center: [0.24, 0.07, -0.35], halfExtents: [0.025, 0.07, 0.055] },
+    ],
+  },
   desk: {
     url: 'models/metal_office_desk/metal_office_desk.gltf',
     proxies: [{ center: [0, 0.395, 0], halfExtents: [1, 0.395, 0.475] }],
@@ -308,6 +364,13 @@ const modelNames: ModelName[] = [
   'calathea',
   'anthurium',
   'pot',
+  'shoppingCart',
+  'foldingStool',
+  'suitcase',
+  'patioChair',
+  'rainBoots',
+  'wateringCan',
+  'laundryBasket',
 ];
 
 export const materialId = (name: MaterialName) => materialNames.indexOf(name);

@@ -50,6 +50,8 @@ export type Room = {
   circuit: number;
   /** Fewest open room boundaries to the landmark in this wing. */
   crossings: number;
+  /** Column of the first of two wall panels behind the shopping carts. */
+  cartWall?: number;
 };
 export type Site = {
   room: Room;
@@ -235,7 +237,7 @@ function buildWing(maze: Maze, sx: number, sz: number, anteroom: Anteroom) {
   // Count after opening the shortcuts. A loop back to the same room should
   // always reach the same threshold, whichever branch the player took.
   anchor.crossings = 0;
-  const queue = [anchor];
+  const queue: Room[] = [anchor];
   for (const room of queue) {
     for (const next of neighbors.get(room)!) {
       if (next.crossings !== Infinity) continue;
@@ -333,14 +335,33 @@ function buildWing(maze: Maze, sx: number, sz: number, anteroom: Anteroom) {
       at(x + range(0, width - 2), z + range(0, length - 2)).pillar = true;
     }
   }
+  // Choose once, after the partitions and stairs are in. Keep a full cell
+  // clear at each end of the pile and a lane in front of it.
+  if (kind === 'office') {
+    for (const room of queue) {
+      const { x, z, width, crossings } = room;
+      if (room.kind !== 'bay' || crossings < 4 || z === back || at(x, z).roof) continue;
+      for (let i = x + 1; i < x + width - 2; i++) {
+        if (at(i, z - 1).north !== Edge.wall || at(i + 1, z - 1).north !== Edge.wall) continue;
+        if (at(i - 1, z).east || at(i, z).east || at(i + 1, z).east) continue;
+        if (at(i, z).north || at(i + 1, z).north || at(i, z + 1).east || at(i, z).pillar) continue;
+        room.cartWall = i;
+        break;
+      }
+      if (room.cartWall !== undefined) break;
+    }
+  }
   // Most wings with a bay big enough hide a room whose lights turn colour around whoever
   // walks in. Take the largest bay clear of the wing's edge and empty it: its own roll and
-  // the late choice leave the rest of the plan as it was. Door frames keep the colour inside.
+  // the late choice leave the rest of the plan as it was. Door frames keep the colour inside,
+  // so the wall behind the carts cannot be one of its own.
   if (rand(maze, sx, sz, 811) < 0.8) {
     const [chroma] = queue
       .filter(
         (r) =>
           r.kind === 'bay' &&
+          r.cartWall === undefined &&
+          neighbors.get(r)!.every((next) => next.cartWall === undefined) &&
           r.crossings >= 3 &&
           Math.min(r.width, r.length) >= 4 &&
           r.width * r.length >= 20 &&
