@@ -1,4 +1,4 @@
-import { Global, R, type World } from 'koota';
+import { Global, R, Self, type World } from 'koota';
 import { vec3 } from 'math';
 import { IsActive, View } from '../../camera/traits.ts';
 import { Dream } from '../../dream/traits.ts';
@@ -53,7 +53,7 @@ export function updateHums(world: World) {
   const [x, , z] = world.queryFirst(View, IsActive)!.get(View)!.position;
   const hums = (rig.hums ??= []);
   let count = 0;
-  world.query(R(Transform, RectLight)).each((transform, light, entity) => {
+  world.query(R(Transform, RectLight), Self).each((transform, light, entity) => {
     const p = transform.position;
     const distance = Math.hypot(p.$0 - x, p.$2 - z);
     if (distance >= 8) return;

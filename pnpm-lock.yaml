@@ -18,8 +18,8 @@ importers:
         specifier: 0.16.0
         version: 0.16.0
       koota:
-        specifier: 0.7.0-canary.6b21363
-        version: 0.7.0-canary.6b21363
+        specifier: 0.7.0-canary.6a7de31
+        version: 0.7.0-canary.6a7de31
       math:
         specifier: 0.0.0-canary-20261216-4fdbb02a
         version: 0.0.0-canary-20261216-4fdbb02a
@@ -493,8 +493,8 @@ packages:
       three:
         optional: true
 
-  koota@0.7.0-canary.6b21363:
-    resolution: {integrity: sha512-Y7jj1xkUxXtTey74wgEEoxTWQL5Eq3JX2R8zqfpCLzePo++JDVbRcoO4MuIRZEn4doMd85YbqW3NDysP3NYItA==}
+  koota@0.7.0-canary.6a7de31:
+    resolution: {integrity: sha512-jHyKGfyGyd5ieyBwT+8iImuIKy5BZfaAws1W3i84EtrN2F3TDEqH4/39Sb61UHxhKbdPI44j0EDM1Y4ir4+C8Q==}
     peerDependencies:
       '@types/react': '>=18.0.0'
       react: '>=18.0.0'
@@ -915,7 +915,7 @@ snapshots:
 
   gputex@0.16.0: {}
 
-  koota@0.7.0-canary.6b21363: {}
+  koota@0.7.0-canary.6a7de31: {}
 
   lightningcss-android-arm64@1.33.0:
     optional: true

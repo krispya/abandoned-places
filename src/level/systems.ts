@@ -1,4 +1,4 @@
-import { Global, R, type ExtractSchema, type TraitRecord, type World } from 'koota';
+import { Global, R, Self, type ExtractSchema, type TraitRecord, type World } from 'koota';
 import { quat } from 'math';
 import { cameraActions } from '../camera/actions.ts';
 import { placeCharacter } from '../physics/context.ts';
@@ -44,7 +44,7 @@ export function streamChunks(world: World) {
 
     _loaded.clear();
     let unloads = UNLOADS_PER_FRAME;
-    world.query(R(Chunk)).each((chunk, entity) => {
+    world.query(R(Chunk), Self).each((chunk, entity) => {
       const distance = Math.max(Math.abs(chunk.x - centerX), Math.abs(chunk.z - centerZ));
       if (distance > KEEP_RADIUS || (distance > LOAD_RADIUS + 1 && unloads-- > 0)) entity.destroy();
       else _loaded.add(key(chunk.x, chunk.z));
@@ -70,7 +70,14 @@ export function streamChunks(world: World) {
 // halfway along the passage, when neither threshold is visible.
 export function crossFold(world: World) {
   world
-    .query(Transform, Look, Velocity, R(Character, Global(Physics), Global(FloorPlan)), IsPlayer)
+    .query(
+      Transform,
+      Look,
+      Velocity,
+      R(Character, Global(Physics), Global(FloorPlan)),
+      IsPlayer,
+      Self
+    )
     .each((transform, look, velocity, body, physics, layout, entity) => {
       const x = transform.position.$0;
       const z = transform.position.$2;

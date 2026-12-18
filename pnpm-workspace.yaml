@@ -5,5 +5,5 @@ allowBuilds:
 
 minimumReleaseAgeExclude:
   - math@0.0.0-canary-20261216-4fdbb02a
-  - koota@0.7.0-canary.6b21363
+  - koota@0.7.0-canary.6a7de31
   - tumble.js@0.0.0-canary-20261215-ddc02393

@@ -1,4 +1,4 @@
-import { createActions, type Entity } from 'koota';
+import { createActions, Self, type Entity } from 'koota';
 import { quat, vec3, type Quat } from 'math';
 import { BoxCollider, DynamicCollider, MeshCollider } from '../physics/traits.ts';
 import { Transform, WorldMatrix } from '../spatial/traits.ts';
@@ -388,7 +388,7 @@ export const levelActions = createActions((world) => {
       // changes. One that comes out the same is left alone, with its bodies, and whoever draws
       // it has nothing to rebuild. One with the same cells and different light keeps its bodies.
       const refresh: Entity[] = [];
-      world.query(Chunk).each((chunk, entity) => {
+      world.query(Chunk, Self).each((chunk, entity) => {
         const x = chunk.x * CHUNK_CELLS,
           z = chunk.z * CHUNK_CELLS;
         const gap = Math.max(
