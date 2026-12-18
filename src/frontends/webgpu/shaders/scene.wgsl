@@ -340,6 +340,43 @@ fn endlessOffice(p: vec3f) -> vec3f {
   return color;
 }
 
+// What the doorway lamp adds to a surface
+struct DoorwayLamp {
+  diffuse: vec3f,  // the light that gets past the walls
+  open: f32,       // how bright it would be with no wall in the way
+  unblocked: f32,  // how bright it is past the walls
+};
+
+// Ceiling panels shine down, so little of their light gets far past a doorway. What lights
+// a dark room beside a lit one is the lit room itself, seen through the opening. During the
+// cut the office doorway is a soft lamp the size of the door. It starts clear of the frame,
+// where a surface lies in the plane of the opening.
+fn doorwayLamp(p: vec3f, n: vec3f, geometric: vec3f, depth: f32) -> DoorwayLamp {
+  var lamp = DoorwayLamp(vec3f(0.0), 0.0, 0.0);
+  let within = smoothstep(2.0 * WALL_THICKNESS, 4.0 * WALL_THICKNESS, depth)
+    * (1.0 - smoothstep(0.6 * GLOW_REACH, GLOW_REACH, depth));
+  let glow = frame.spill * (1.0 - min(1.0, frame.anteroom.x)) * within;
+  // On the rim of a surface seen edge on, a pixel's normal is taken from beyond the surface
+  // and can be anything at all. The panels shrug that off; a light this close cannot.
+  if (glow > 0.0 && dot(geometric, geometric) < 2.0 && dot(n, n) < 2.0) {
+    let centre = vec3f(0.5 * CELL, 0.5 * DOOR_HEIGHT, -2.0 * CELL);
+    let door = RectLight(vec4f(centre, 1), vec4f(0.5 * DOOR_WIDTH, 0, 0, 0),
+      vec4f(0, 0.5 * DOOR_HEIGHT, 0, 0), vec4f(0, 0, -1, 0), vec4f(0));
+    let ff = rectDiffuse(n, rectFormFactor(p, door));
+    if (ff > 0.0 && ff <= 1.0) {
+      let incident = SPILL_GLOW * glow * bounce(centre.xz + vec2f(0.0, 0.5 * CELL)).rgb;
+      lamp.open = luminance(incident) * ff;
+      // A partition inside the room shades it as it would a panel.
+      let strength = transmission(p, centre + vec3f(0.0, 0.0, 0.05), false);
+      if (strength > 0.0) {
+        lamp.unblocked = luminance(incident) * strength * ff;
+        lamp.diffuse = incident * strength * ff;
+      }
+    }
+  }
+  return lamp;
+}
+
 @fragment
 fn fs(in: VertexOut, @builtin(front_facing) front: bool) -> SceneOutput {
   // Jitter changes the turn each frame, for the upscaler to average. Without it the grain is still.
@@ -444,6 +481,10 @@ fn fs(in: VertexOut, @builtin(front_facing) front: bool) -> SceneOutput {
   let v = normalize(frame.cameraPos.xyz - in.worldPos);
   let nov = clamp(dot(n, v), 1e-3, 1.0);
   let p = in.worldPos + geometric * 0.005;
+  // Work this out here, not further down where its light is added. Down there the shader
+  // compiler of an A17 Pro iPhone on iOS 27.2 goes wrong: during the cut, patches of the
+  // office walls go missing and the dark room shows through them.
+  let lamp = doorwayLamp(p, n, geometric, depth);
   var doorLight = vec2f(0);
   var picture = vec3f(0);
   let inside = inTelevisionRoom(p);
@@ -534,31 +575,9 @@ fn fs(in: VertexOut, @builtin(front_facing) front: bool) -> SceneOutput {
     diffuse += visible * ff;
     specular += visible * rectSpecular(p,n,v,roughness,f0,light,ff);
   }
-  // Ceiling panels shine down, so little of their light gets far past a doorway. What lights
-  // a dark room beside a lit one is the lit room itself, seen through the opening. During the
-  // cut the office doorway is a soft lamp the size of the door. It starts clear of the frame,
-  // where a surface lies in the plane of the opening.
-  let within = smoothstep(2.0 * WALL_THICKNESS, 4.0 * WALL_THICKNESS, depth)
-    * (1.0 - smoothstep(0.6 * GLOW_REACH, GLOW_REACH, depth));
-  let glow = frame.spill * (1.0 - min(1.0, frame.anteroom.x)) * within;
-  // On the rim of a surface seen edge on, a pixel's normal is taken from beyond the surface
-  // and can be anything at all. The panels above shrug that off; a light this close cannot.
-  if (glow > 0.0 && dot(geometric, geometric) < 2.0 && dot(n, n) < 2.0) {
-    let centre = vec3f(0.5 * CELL, 0.5 * DOOR_HEIGHT, -2.0 * CELL);
-    let door = RectLight(vec4f(centre, 1), vec4f(0.5 * DOOR_WIDTH, 0, 0, 0),
-      vec4f(0, 0.5 * DOOR_HEIGHT, 0, 0), vec4f(0, 0, -1, 0), vec4f(0));
-    let ff = rectDiffuse(n, rectFormFactor(p, door));
-    if (ff > 0.0 && ff <= 1.0) {
-      let incident = SPILL_GLOW * glow * bounce(centre.xz + vec2f(0.0, 0.5 * CELL)).rgb;
-      open += luminance(incident) * ff;
-      // A partition inside the room shades it as it would a panel.
-      let strength = transmission(p, centre + vec3f(0.0, 0.0, 0.05), false);
-      if (strength > 0.0) {
-        unblocked += luminance(incident) * strength * ff;
-        diffuse += incident * strength * ff;
-      }
-    }
-  }
+  open += lamp.open;
+  unblocked += lamp.unblocked;
+  diffuse += lamp.diffuse;
   let visibility = luminance(diffuse) / max(open, 1e-4);
   let specularOcclusion = clamp(pow(nov + ao, exp2(-16.0 * roughness - 1.0)) - 1.0 + ao, 0.0, 1.0);
   // Bounced light arrives from much the same directions as the lamps that made it, so
