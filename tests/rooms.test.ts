@@ -226,6 +226,87 @@ await test('scuffs stay light for several rooms and develop gradually across win
   assert.ok(cellAt(plan, 0, -80).wear > wear.at(-1)!);
 });
 
+await test('the office tree repeats exactly twice in one sunken pot under a single light', () => {
+  const office = cellAt(createMaze(9), -1, -1);
+  const original = office.props.find((p) => p.name === 'tree')!;
+  const pot = office.props.find((p) => p.name === 'pot')!;
+  assert.ok(!office.breeze);
+  assert.equal(office.props.filter((p) => p.name === 'tree').length, 1);
+  assert.equal(pot.y, 0);
+  assert.equal(pot.roll ?? 0, 0);
+  assert.deepEqual([pot.x, pot.z], [original.x, original.z]);
+  assert.ok(original.y! > 0 && original.y! < 0.36);
+  let seen = 0;
+  for (let seed = 0; seed < 48; seed++) {
+    const plan = createMaze(seed);
+    const rooms = plan.wing(0, 0).rooms.filter((r) => r.kind === 'planter');
+    assert.ok(rooms.length <= 1);
+    const room = rooms[0];
+    if (!room) continue;
+    seen++;
+    assert.ok(room.crossings >= 3);
+    let lights = 0;
+    let pots = 0;
+    for (let x = room.x; x < room.x + room.width; x++) {
+      for (let z = room.z; z < room.z + room.length; z++) {
+        const cell = cellAt(plan, x, z);
+        assert.equal(cell.descent, undefined);
+        // The roots can land on opposite sides of a cell or chunk boundary.
+        assert.equal(cell.breeze, true);
+        if (cell.light > 0) lights++;
+        if (!cell.props.length) continue;
+        assert.deepEqual(cell.props.map((p) => p.name).sort(), ['pot', 'tree', 'tree']);
+        const vessel = cell.props.find((p) => p.name === 'pot')!;
+        pots++;
+        assert.equal(x + 0.5 + vessel.x / CELL, room.x + room.width / 2);
+        assert.equal(z + 0.5 + vessel.z / CELL, room.z + room.length / 2);
+        // The saucer's lip crosses the carpet, leaving a crescent visible.
+        const lip = vessel.y! + 0.048 * vessel.scale! * Math.cos(vessel.roll!);
+        assert.ok(vessel.y! < 0 && Math.abs(lip) < 0.178 * vessel.scale! * Math.sin(vessel.roll!));
+        const trees = cell.props.filter((p) => p.name === 'tree');
+        assert.notEqual(trees[0]!.x, trees[1]!.x);
+        for (const tree of trees) {
+          assert.equal(tree.scale, trees[0]!.scale);
+          assert.equal(tree.yaw, original.yaw);
+          assert.equal(tree.roll, original.roll);
+          assert.ok(tree.scale! > original.scale!);
+          assert.ok(Math.hypot(tree.x - vessel.x, tree.z - vessel.z) < 0.2 * vessel.scale!);
+          // The tallest leaf of the unscaled Pachira is 1.887 metres up.
+          const gap = cell.height - tree.y! - 1.887 * tree.scale!;
+          assert.ok(gap > 0 && gap < 0.2);
+        }
+      }
+    }
+    assert.equal(pots, 1);
+    assert.equal(lights, 1);
+  }
+  assert.ok(seen > 0);
+});
+
+await test('a player can reach the small plant room and walk around both sides of the pot', async () => {
+  const { world, plan, walk } = await walkTest(9);
+  try {
+    assert.equal(plan.at(3, -5).room.kind, 'planter');
+    for (const [col, row] of [
+      [0, -2],
+      [0, -3],
+      [1, -3],
+      [1, -4],
+      [2, -4],
+      [3, -4],
+      [3, -5],
+      [3, -6],
+      [2, -6],
+      [2, -5],
+      [3, -5],
+      [3, -4],
+    ])
+      walk(col, row);
+  } finally {
+    world.destroy();
+  }
+});
+
 await test('inverted waiting areas stay clear of lamps, doorways and the walking path', () => {
   let rows = 0;
   for (let seed = 0; seed < 24; seed++) {

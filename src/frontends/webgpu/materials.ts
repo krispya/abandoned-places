@@ -15,17 +15,24 @@ export function createMaterialLayout(device: GPUDevice): GPUBindGroupLayout {
   const texture: GPUBindGroupLayoutEntry['texture'] = { sampleType: 'float' };
   return device.createBindGroupLayout({
     entries: [
-      { binding: 0, visibility: GPUShaderStage.FRAGMENT, buffer: { type: 'uniform' } },
+      {
+        binding: 0,
+        visibility: GPUShaderStage.VERTEX | GPUShaderStage.FRAGMENT,
+        buffer: { type: 'uniform' },
+      },
       { binding: 1, visibility: GPUShaderStage.FRAGMENT, sampler: { type: 'filtering' } },
       { binding: 2, visibility: GPUShaderStage.FRAGMENT, texture },
       { binding: 3, visibility: GPUShaderStage.FRAGMENT, texture },
       { binding: 4, visibility: GPUShaderStage.FRAGMENT, texture },
       { binding: 5, visibility: GPUShaderStage.FRAGMENT, texture },
+      { binding: 6, visibility: GPUShaderStage.VERTEX, buffer: { type: 'read-only-storage' } },
     ],
   });
 }
 
-export type MaterialFactory = (description: MaterialDescription) => Promise<Material>;
+export type MaterialFactory = (
+  description: MaterialDescription & { hinges?: Float32Array<ArrayBuffer> }
+) => Promise<Material>;
 
 export function createMaterialFactory(
   device: GPUDevice,
@@ -43,6 +50,7 @@ export function createMaterialFactory(
   });
   const white = textures.solid(1, 1, 1);
   const flatNormal = textures.solid(0.5, 0.5, 1);
+  const fixed = device.createBuffer({ size: 16, usage: GPUBufferUsage.STORAGE });
 
   return async (description) => {
     const pending: Promise<LoadedTexture>[] = [
@@ -86,7 +94,16 @@ export function createMaterialFactory(
     data.set([1, 0, 0, 0], 16);
     data.set(description.arm ? [0, 0, description.metallic ?? 1, 0] : [0, 0, 0, 0], 20);
     data.set([description.pattern ?? 0, 1, description.tile ?? 1, description.cutout ? 1 : 0], 24);
-    data.set([color.average[0], color.average[1], color.average[2], 1], 28);
+    data.set(color.average, 28);
+    data[31] = description.hinges ? 1 : 0;
+    let hinges = fixed;
+    if (description.hinges) {
+      hinges = device.createBuffer({
+        size: description.hinges.byteLength,
+        usage: GPUBufferUsage.STORAGE | GPUBufferUsage.COPY_DST,
+      });
+      device.queue.writeBuffer(hinges, 0, description.hinges);
+    }
 
     const buffer = device.createBuffer({
       size: data.byteLength,
@@ -102,6 +119,7 @@ export function createMaterialFactory(
           { binding: 0, resource: { buffer } },
           { binding: 1, resource: sampler },
           ...sources.map((source, i) => ({ binding: 2 + i, resource: source.view })),
+          { binding: 6, resource: { buffer: hinges } },
         ],
       });
     const material: Material = {

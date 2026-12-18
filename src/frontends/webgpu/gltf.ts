@@ -2,6 +2,7 @@ import { mat4, quat, vec3, type Mat4, type Vec3 } from 'math';
 import { VERTEX_FLOATS } from './gpu.ts';
 
 export type GltfMaterial = {
+  name?: string;
   color: string | null;
   normal: string | null;
   /** Occlusion, roughness and metalness packed into red, green and blue. */
@@ -102,6 +103,7 @@ export async function loadGltf(url: string, nodes?: readonly string[]): Promise<
   const materials: GltfMaterial[] = (json.materials as Json[]).map((material) => {
     const pbr = material.pbrMetallicRoughness ?? {};
     return {
+      name: material.name,
       color: imageOf(pbr.baseColorTexture),
       normal: imageOf(material.normalTexture),
       arm: imageOf(pbr.metallicRoughnessTexture),

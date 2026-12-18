@@ -4,6 +4,7 @@ import { vec3, type Mat4, type Vec3 } from 'math';
 import { IsActive, View } from '../../camera/traits.ts';
 import { Dream } from '../../dream/traits.ts';
 import {
+  MODELS,
   PANEL_RADIANCE,
   materialId,
   type MaterialDescription,
@@ -32,6 +33,7 @@ import { createContacts } from './contact.ts';
 import { CHUNK_OVERHANG, buildChunkMesh, type Batch } from './geometry.ts';
 import { loadGltf } from './gltf.ts';
 import { createGpu, drawFullscreen, VERTEX_LAYOUT, type Gpu } from './gpu.ts';
+import { leafHinges } from './leaf-hinges.ts';
 import { createLighting, FOG_RANGE } from './lighting.ts';
 import { createLightLists } from './light-lists.ts';
 import {
@@ -248,7 +250,11 @@ export async function createRenderer(
         visibility: GPUShaderStage.VERTEX | GPUShaderStage.FRAGMENT,
         buffer: { type: 'uniform' },
       },
-      { binding: 1, visibility: GPUShaderStage.FRAGMENT, buffer: { type: 'read-only-storage' } },
+      {
+        binding: 1,
+        visibility: GPUShaderStage.VERTEX | GPUShaderStage.FRAGMENT,
+        buffer: { type: 'read-only-storage' },
+      },
       { binding: 2, visibility: GPUShaderStage.VERTEX, buffer: { type: 'read-only-storage' } },
       { binding: 3, visibility: GPUShaderStage.FRAGMENT, texture: { sampleType: 'depth' } },
       { binding: 4, visibility: GPUShaderStage.FRAGMENT, sampler: { type: 'comparison' } },
@@ -268,6 +274,7 @@ export async function createRenderer(
       vertex: {
         module: sceneModule,
         entryPoint: 'vs',
+        constants: { CELL, GRID_SIZE },
         buffers: [VERTEX_LAYOUT],
       },
       fragment: {
@@ -490,6 +497,10 @@ async function loadModel(
     if (primitive.material.blend) continue;
     const [r, g, b] = primitive.material.tint;
     const material = await renderer.createMaterial({
+      hinges:
+        description === MODELS.tree && primitive.material.name === 'pachira_aquatica_01_leaves'
+          ? leafHinges(primitive.vertices, primitive.indices)
+          : undefined,
       color: primitive.material.color ?? undefined,
       normal: primitive.material.normal ?? undefined,
       arm: primitive.material.arm ?? undefined,
@@ -533,7 +544,8 @@ function writeLights(
       if (circuit) row.set(circuit.subarray(index * 4, index * 4 + 4), at + 16);
       const ramp = cell.descent;
       row.set(ramp ? [ramp.x, ramp.z, ramp.depth, ramp.steps] : [0, 0, 0, 0], at + 20);
-      packed[at + 24] = cell.floor ? albedo(materialId(cell.floor)) : 0;
+      // Store the breeze flag in the spare high byte of the floor colour.
+      packed[at + 24] = cell.floor ? albedo(materialId(cell.floor)) | (cell.breeze ? 1 << 24 : 0) : 0;
       packed[at + 25] = albedo(materialId(cell.wall));
       packed[at + 26] = albedo(materialId(cell.ceiling));
       row[at + 27] = cell.wear;

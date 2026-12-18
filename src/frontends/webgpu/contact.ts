@@ -144,7 +144,8 @@ export function createContacts(
     },
     // The centre and two half axes preserve the orientation and scale of each instance.
     add(id: number, mat: ArrayLike<number>, at: number, visible: Visibility['visible']) {
-      if (mat[at + 13] !== 0 || mat[at + 5]! <= 0) return;
+      // A prop can sink partway into the carpet. Its shadow stays on the floor.
+      if (mat[at + 13]! > 0 || mat[at + 5]! <= 0) return;
       // A plant just off screen can still cast a visible shadow.
       const [u, v] = extents[id]!;
       const ux = mat[at]! * u,
@@ -157,7 +158,7 @@ export function createContacts(
       if (count >= capacity) throw new Error('Too many contact shadows.');
       const i = count++ * 8;
       data[i] = mat[at + 12]!;
-      data[i + 1] = mat[at + 13]!;
+      data[i + 1] = 0;
       data[i + 2] = mat[at + 14]!;
       data[i + 3] = id;
       data[i + 4] = ux;

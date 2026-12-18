@@ -258,8 +258,6 @@ export function buildChunkMesh(
       for (const side of [-1, 1])
         block('trim', left + 0.148, 1.65, z + side * 0.69, 0.005, 0.69, 0.006);
       block('frame', left + 0.115, 0.925, z, 0.115, 0.028, 1.02);
-      block('ink', x - 0.64, 0.146, z - 0.65, 0.186, 0.146, 0.186);
-      block('trim', x - 0.64, 0.288, z - 0.65, 0.207, 0.028, 0.207);
     }
     if (cell.detail === 'workstation') {
       const back = z - half + t;

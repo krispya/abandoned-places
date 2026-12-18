@@ -1,6 +1,6 @@
 import type { ModelName } from './catalog.ts';
 import type { Cell, Prop } from './maze.ts';
-import { centre, Edge, rand, underPanel, type Layout, type Room } from './layout.ts';
+import { CELL, centre, Edge, rand, underPanel, type Layout, type Room } from './layout.ts';
 
 const pi = Math.PI;
 
@@ -17,6 +17,34 @@ export function furnish(cell: Cell, room: Room, col: number, z: number, layout: 
   const add = (name: ModelName, dx: number, dz: number, options: Partial<Prop> = {}) => {
     cell.props.push({ name, x: dx, z: dz, ...options });
   };
+  // Seat the root flare just below the soil, 32 cm up the unscaled pot.
+  const potted = (name: 'tree' | 'calathea', dx: number, dz: number, scale: number, y = 0) => {
+    const solid = y === 0;
+    add('pot', dx, dz, { y, scale, solid });
+    add(name, dx, dz, { y: y + 0.3 * scale, scale: (name === 'tree' ? 0.91 : 1.6) * scale, solid });
+  };
+  if (room.kind === 'planter') {
+    if (x === 0 && z === centre(room.z, room.length)) {
+      // The middle of an even span falls on a cell boundary.
+      const dx = room.width % 2 ? 0 : -CELL / 2;
+      const dz = room.length % 2 ? 0 : -CELL / 2;
+      // Only half the saucer breaks the surface of the carpet.
+      const scale = 1.75;
+      const tilt = 0.155;
+      const base = -0.08;
+      add('pot', dx, dz, { scale, y: base, yaw: pi / 4, roll: tilt });
+
+      // The office plant remembered twice, down to the angle of each leaf.
+      // Centre the two upright stems in the tilted soil.
+      const lean = 0.32 * scale * Math.sin(tilt);
+      const root = base + 0.3 * scale * Math.cos(tilt);
+      for (const stem of [-0.12, 0.12]) {
+        const offset = (stem - lean) * Math.SQRT1_2;
+        add('tree', dx + offset, dz - offset, { y: root, scale: 1.48 });
+      }
+    }
+    return;
+  }
   // A waiting area on the wrong side of the room. Leave the lights, exits
   // and headroom clear, even when walking directly below the chair backs.
   if (
@@ -87,7 +115,7 @@ export function furnish(cell: Cell, room: Room, col: number, z: number, layout: 
     case 'office':
       if (x === -1 && row === 1) {
         cell.detail = 'window';
-        add('tree', -0.64, -0.65, { scale: 0.91 });
+        potted('tree', -0.56, -0.65, 1);
       }
       if (x === -1 && last) {
         cell.detail = 'workstation';
@@ -105,7 +133,7 @@ export function furnish(cell: Cell, room: Room, col: number, z: number, layout: 
         add('desk', 0.58, 0, { yaw: pi / 2 });
         add('chair', -0.52, 0.15, { yaw: pi / 2 + 0.28 });
         add('television', 0.68, -0.42, { yaw: -1.22, y: 0.79, solid: false });
-        add('calathea', 0.8, 0.63, { y: 0.79, scale: 0.58, solid: false });
+        potted('calathea', 0.8, 0.63, 0.36, 0.788);
       }
       if (row === 0 && x === 1) shelf(0.81, 0.15, -pi / 2);
       if (row === 0 && x === -1) {

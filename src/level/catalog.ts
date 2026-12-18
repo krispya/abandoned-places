@@ -207,6 +207,11 @@ export const MODELS = {
     footprint: 0.6,
   },
   wallClock: { url: 'models/wall_clock/wall_clock.gltf', proxies: [], footprint: 0 },
+  pot: {
+    url: 'models/terracotta/pot.gltf',
+    proxies: [{ center: [0, 0.18, 0], halfExtents: [0.17, 0.18, 0.17] }],
+    footprint: 0.22,
+  },
   // Plant files contain several specimens. Select one by node name.
   tree: {
     url: 'models/pachira_aquatica_01/pachira_aquatica_01.gltf',
@@ -302,6 +307,7 @@ const modelNames: ModelName[] = [
   'fern',
   'calathea',
   'anthurium',
+  'pot',
 ];
 
 export const materialId = (name: MaterialName) => materialNames.indexOf(name);

@@ -12,6 +12,7 @@ import { Audio } from '../audio/traits.ts';
 import { attachControls } from '../controls.ts';
 import { exposeDebug } from './debug.ts';
 import { loadGltf } from './gltf.ts';
+import { leafHinges } from './leaf-hinges.ts';
 import type { Game } from './main.ts';
 import { createMaterialFactory } from './materials.ts';
 import { createModelMesh } from './model-mesh.ts';
@@ -47,6 +48,7 @@ const code = {
     materialList,
     modelList,
     loadGltf,
+    leafHinges,
     createModelMesh,
     createMaterialFactory,
     createTextureLoader,

@@ -1,5 +1,7 @@
 import { shapeRoom, type Descent } from './floors.ts';
 
+/** Metres along the side of a cell, or four ceiling tiles. */
+export const CELL = 2.4;
 /** The plan is generated in squares, with shared openings decided by the edge owner. */
 export const SPAN = 20;
 export const Edge = { open: 0, wall: 1, doorway: 2 } as const;
@@ -34,7 +36,7 @@ export const themes = [
 ] as const;
 export const anterooms = ['empty', 'records', 'hall', 'waiting'] as const;
 type Anteroom = (typeof anterooms)[number];
-type Kind = (typeof themes)[number] | 'bay' | 'passage' | 'alcove' | 'anteroom';
+type Kind = (typeof themes)[number] | 'bay' | 'passage' | 'alcove' | 'anteroom' | 'planter';
 export type Room = {
   x: number;
   z: number;
@@ -238,6 +240,31 @@ function buildWing(maze: Maze, sx: number, sz: number, anteroom: Anteroom) {
       if (next.crossings !== Infinity) continue;
       next.crossings = room.crossings + 1;
       queue.push(next);
+    }
+  }
+
+  // Revisit the office plant on its own, a few rooms later. The smallest
+  // two-cell-wide bay leaves a lane on either side without an extra roll.
+  if (kind === 'office') {
+    const [planter] = queue
+      .filter(
+        (r) =>
+          r.kind === 'bay' &&
+          r.crossings >= 3 &&
+          Math.min(r.width, r.length) === 2 &&
+          Math.max(r.width, r.length) <= 4
+      )
+      .sort((a, b) => a.width * a.length - b.width * b.length);
+    if (planter) {
+      planter.kind = 'planter';
+      // A familiar door frame gives the tree its scale. Keep each connection
+      // to a neighbouring room and leave the wing perimeter untouched.
+      for (const { a, b, open, vertical, line, start, end } of ordinary) {
+        if (!open || (a !== planter && b !== planter)) continue;
+        const door = centre(start, end - start);
+        for (let i = start; i < end; i++)
+          cut(vertical, line, i, i === door ? Edge.doorway : Edge.wall);
+      }
     }
   }
 

@@ -2,6 +2,7 @@ import type { MaterialName, ModelName } from './catalog.ts';
 import type { Descent } from './floors.ts';
 import { furnish } from './furnishings.ts';
 import {
+  CELL,
   Edge,
   cellKey,
   centre,
@@ -13,10 +14,8 @@ import {
   type Room,
   type Site,
 } from './layout.ts';
-export { Edge, hash, rand, type Maze } from './layout.ts';
+export { CELL, Edge, hash, rand, type Maze } from './layout.ts';
 
-/** Metres along the side of a cell: four ceiling tiles. */
-export const CELL = 2.4;
 export const WALL_THICKNESS = 0.16;
 /** Ordinary wall height, also the guaranteed occluding height below taller ceilings. */
 export const WALL_HEIGHT = 3.5;
@@ -58,6 +57,8 @@ export type Cell = {
   door: boolean;
   /** -1 is open to the sky, 0 unlit, 1 steady, 2 failing, 3 on the doorway circuit. */
   light: -1 | 0 | 1 | 2 | 3;
+  /** A faint draught that stirs the leaves. */
+  breeze?: boolean;
   /** A panel on an intermittent room circuit. */
   circuit?: number;
   /** Fraction of this panel's output retained when the mains dip. */
@@ -145,6 +146,8 @@ function ceiling(site: Site, x: number, z: number, layout: Layout) {
       return x === room.x || x === room.x + room.width - 1 ? 2.68 : 4.8;
     case 'garden':
       return GARDEN_HEIGHT;
+    case 'planter':
+      return 3.35;
     case 'gallery':
       return HALL_HEIGHT;
     case 'tunnel':
@@ -188,6 +191,11 @@ function lightPanel(cell: Cell, room: Room, x: number, z: number, layout: Layout
       // The office stays on its own supply during the anteroom's power cuts.
       cell.reserve = 1;
       cell.intensity = z === 0 ? 0.61 : 1;
+      break;
+    case 'planter':
+      // Only the closest panel on the even grid lights the canopy.
+      if (x !== (centre(room.x, room.width) & ~1) || z !== (centre(room.z, room.length) & ~1))
+        cell.light = 0;
       break;
     case 'tunnel':
       cell.hue = room.variant % 2 === 0 ? 4 : 5;
@@ -316,6 +324,7 @@ function buildCell(layout: Layout, x: number, z: number): Cell {
   if (room.kind === 'tunnel' && z <= room.z + 2)
     cell.fold = [(2 * room.x + room.width) * CELL, (2 * room.z + room.length) * CELL];
   if (!site.void) {
+    if (room.kind === 'planter') cell.breeze = true;
     lightPanel(cell, room, x, z, layout);
     // A longer throw to the low landing needs a stronger pool of light.
     if (cell.descent) cell.intensity *= 1 + 0.24 * cell.descent.depth;

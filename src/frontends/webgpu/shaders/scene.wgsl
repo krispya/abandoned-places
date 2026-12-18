@@ -22,7 +22,7 @@ struct Cell {
   reserve: vec4f, // RGB bounce and panel power when the mains drop out
   circuit: vec4f, // RGB bounce and panel mask on the active room circuit
   grade: vec4f, // descent axes, drop in metres, number of risers
-  finishes: vec3u, // packed linear albedo of floor, wall and ceiling
+  finishes: vec3u, // floor, wall and ceiling RGB. Bit 24 of the floor marks a breeze.
   wear: f32,
 };
 
@@ -68,8 +68,13 @@ struct Material {
   metalMask: vec4f,
   // surface detail, contrast of the colour map, metres per repeat, 1 to cut out what is clear
   detail: vec4f,
-  // The colour map's mean
-  average: vec4f,
+  average: vec3f, // mean colour
+  hasHinges: f32,
+};
+
+struct LeafHinge {
+  pivot: vec3f,
+  vein: u32,
 };
 
 @group(0) @binding(0) var<uniform> frame: Frame;
@@ -82,6 +87,7 @@ struct Material {
 @group(1) @binding(3) var normalTexture: texture_2d<f32>;
 @group(1) @binding(4) var roughTexture: texture_2d<f32>;
 @group(1) @binding(5) var aoTexture: texture_2d<f32>;
+@group(1) @binding(6) var<storage, read> hinges: array<LeafHinge>;
 
 // The grid is a power of two across, so wrapping a cell onto it is a mask. An integer
 // remainder is slow on a phone's GPU, and the wall test wraps dozens of cells a pixel.
@@ -165,16 +171,52 @@ struct VertexOut {
   @location(3) previousClip: vec4f,
 };
 
+// The draught comes and goes in patches. Each leaf rocks at its own rate
+// and twists a little along its midrib. Every vertex gets the same quaternion.
+fn leafTurn(vein: vec3f, across: vec3f, delay: f32, seed: vec4f, t: f32) -> vec4f {
+  let air = 0.5 + 0.28 * sin(1.53*t - delay) + 0.22 * sin(0.87*t - 1.7*delay);
+  let response = (0.09 + 0.91 * smoothstep(0.25,0.88,air)) * (0.55 + 0.45*seed.z);
+  let rock = sin((3.7 + 2.2*seed.x)*t + 6.28*seed.y);
+  let tremor = sin((8.2 + 4.1*seed.w)*t + 6.28*seed.x);
+  let pitch = 0.027*rock + 0.011*tremor;
+  let twist = 0.055*tremor + 0.022*rock;
+  return normalize(vec4f((across*pitch + vein*twist) * (0.5*response), 1.0));
+}
+
+fn turnLeaf(v: vec3f, q: vec4f) -> vec3f {
+  return v + 2.0 * cross(q.xyz, cross(q.xyz,v) + q.w*v);
+}
+
 @vertex
-fn vs(in: VertexIn, @builtin(instance_index) instance: u32) -> VertexOut {
+fn vs(in: VertexIn, @builtin(instance_index) instance: u32, @builtin(vertex_index) vertex: u32) -> VertexOut {
   let model = instances[instance].model;
-  let world = model * vec4f(in.position, 1.0);
+  var position = in.position;
+  var oldPosition = in.position;
+  var normal = in.normal;
+  if (material.hasHinges > 0.5) {
+    let room = cellAt(vec2i(floor(model[3].xz / CELL)));
+    let hinge = hinges[vertex];
+    if ((room.finishes.x & (1u << 24u)) != 0u && hinge.vein != 0u) {
+      let vein = normalize(unpack4x8snorm(hinge.vein).xyz);
+      let across = normalize(vec3f(-vein.z,0.0,vein.x));
+      let pivot = (model * vec4f(hinge.pivot,1.0)).xyz;
+      let seed = unpack4x8unorm(pcg(hinge.vein ^ bitcast<u32>(pivot.x)));
+      let delay = dot(pivot,vec3f(2.1,1.4,-1.6)) + seed.w;
+      let now = leafTurn(vein,across,delay,seed,frame.cameraPos.w);
+      let old = leafTurn(vein,across,delay,seed,frame.history.x);
+      let local = in.position - hinge.pivot;
+      position = hinge.pivot + turnLeaf(local,now);
+      oldPosition = hinge.pivot + turnLeaf(local,old);
+      normal = turnLeaf(normal,now);
+    }
+  }
+  let world = model * vec4f(position,1.0);
+  let previous = instances[instance].previousModel * vec4f(oldPosition,1.0);
   var out: VertexOut;
-  let previous = instances[instance].previousModel * vec4f(in.position, 1.0);
   out.clip = frame.viewProj * world;
   out.previousClip = frame.previousViewProj * previous;
   out.worldPos = world.xyz;
-  out.normal = (model * vec4f(in.normal, 0.0)).xyz;
+  out.normal = (model * vec4f(normal, 0.0)).xyz;
   out.uv = in.uv;
   return out;
 }
