@@ -66,3 +66,75 @@ fn overlap(color: vec3f, p: vec3f, ray: vec3f, loss: f32) -> vec3f {
   if (strength < 0.001) { return color; }
   return mix(color, otherFloor(ray), strength);
 }
+
+// Each cell owns its motes. Only the set of cells we draw follows the viewer.
+override MOTE_GRID: u32;
+
+struct Mote {
+  @builtin(position) clip: vec4f,
+  @location(0) corner: vec2f,
+  @location(1) center: vec3f,
+  @location(2) strength: f32,
+};
+
+@vertex
+fn vsMote(@builtin(vertex_index) vertex: u32, @builtin(instance_index) id: u32) -> Mote {
+  let halfGrid = i32(MOTE_GRID / 2u);
+  let offset = vec2i(i32(id % MOTE_GRID), i32(id / MOTE_GRID % MOTE_GRID)) - halfGrid;
+  let index = vec2i(floor(frame.cameraPos.xz / CELL)) + offset;
+  let slot = id / (MOTE_GRID * MOTE_GRID);
+  let seed = pcg(pcg(pcg(slot) + bitcast<u32>(index.x)) + bitcast<u32>(index.y));
+  let origin = unpack4x8unorm(seed);
+  let drift = unpack4x8unorm(pcg(seed));
+  let cell = cellAt(index);
+  let local = 0.05 + 0.9 * origin.xy;
+  let floorY = groundHeight(cell, local);
+  let height = clamp(cell.ambient.w - floorY, 0.1, 4.0);
+  let t = frame.cameraPos.w;
+  let rise = fract(origin.z + t * mix(0.065, 0.16, drift.x) / height);
+  let sway = 0.036 * sin(t * vec2f(0.82, 1.13) + 2.0 * PI * drift.yz);
+  let xz = (vec2f(index) + local) * CELL + sway;
+  let p = vec3f(xz.x, floorY + rise * height, xz.y);
+  let clip = frame.viewProj * vec4f(p, 1.0);
+  let reach = f32(halfGrid) * CELL;
+  let distance = length(p - frame.cameraPos.xyz);
+  var out: Mote;
+  out.clip = vec4f(0.0, 0.0, 2.0, 1.0);
+  if (distance >= reach || any(abs(clip.xy) > vec2f(1.08 * clip.w))) { return out; }
+
+  // More specks lift where the surfaces are losing their finish. Stagger their
+  // arrival and let the last few disappear as the slower memory catches up.
+  let memory = frame.forgetting;
+  let pulse = smoothstep(0.02, 0.21, memory.y) * smoothstep(0.2, 0.46, memory.x);
+  let start = 0.75 * drift.w;
+  let presence = smoothstep(start, start + 0.23, pulse * mix(0.4, 1.0, lostDetail(p)));
+  let fade = smoothstep(0.5, 1.25, distance) * (1.0 - smoothstep(reach * 0.68, reach, distance));
+  let strength = presence * fade * smoothstep(0.0, 0.1, min(rise, 1.0 - rise));
+  if (strength < 0.001) { return out; }
+
+  // Keep a soft footprint at low render resolutions so the smallest flecks
+  // don't wink in and out as they drift across the pixel grid.
+  let scale = length(transpose(frame.viewProj)[1].xyz);
+  let radius = mix(0.008, 0.021, origin.w) * scale;
+  let pixels = max(1.9, radius * frame.history.w / (2.0 * max(clip.w, 0.5)));
+  out.corner = vec2f(f32(vertex & 1u), f32(vertex >> 1u)) * 2.0 - 1.0;
+  out.clip = clip + vec4f(out.corner * pixels * 2.0 * clip.w / frame.history.zw, 0.0, 0.0);
+  out.center = p;
+  out.strength = strength;
+  return out;
+}
+
+@fragment
+fn fsMote(in: Mote) -> @location(0) vec4f {
+  // Scatter the same light as the surrounding air, including shadows and power cuts.
+  let ray = normalize(in.center - frame.cameraPos.xyz);
+  var light: vec3f;
+  if (frame.gi > 0.0 || frame.haze > 0.0) {
+    light = airLight(in.center, ray, 0.01, 0.02);
+  } else {
+    light = bounce(in.center.xz).rgb;
+  }
+  let scatter = light / (0.19 + luminance(light));
+  let shape = exp(-4.5 * dot(in.corner, in.corner));
+  return vec4f(scatter * (0.42 * shape * in.strength * frame.params.x), 0.0);
+}

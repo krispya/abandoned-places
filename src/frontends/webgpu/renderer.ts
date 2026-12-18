@@ -64,6 +64,8 @@ const VIEW_DEPTH_FORMAT: GPUTextureFormat = 'r16float';
 const MAX_INSTANCES = 1 + 14 * (Math.ceil((2 * MODEL_RANGE) / CELL) + 3) ** 2;
 const BLOOM_LEVELS = 5;
 const COMPOSITE = BLOOM_LEVELS * 2 - 1;
+const MOTE_GRID = 5;
+const MOTES_PER_CELL = 16;
 
 const JITTER_OFFSET = 56;
 const SHADOW_OFFSET = 60;
@@ -182,6 +184,7 @@ export type RendererContext = {
     static: GPURenderPipeline;
     dynamic: GPURenderPipeline;
     sky: GPURenderPipeline;
+    motes: GPURenderPipeline;
     viewDepth: GPURenderPipeline;
     shade: GPURenderPipeline;
     adaptExposure: GPUComputePipeline;
@@ -271,6 +274,15 @@ export async function createRenderer(
   const materialLayout = createMaterialLayout(device);
   const sceneModule = device.createShaderModule({ code: shaders.scene });
   const sceneTargets = [{ format: HDR_FORMAT }, { format: VELOCITY_FORMAT }];
+  const lightConstants = {
+    CELL,
+    GRID_SIZE,
+    DOOR_HEIGHT,
+    DOOR_WIDTH,
+    PANEL_HALF_SIZE,
+    WALL_HEIGHT,
+    WALL_THICKNESS,
+  };
   const scenePipeline = (singleSided: boolean) =>
     device.createRenderPipeline({
       layout: device.createPipelineLayout({ bindGroupLayouts: [frameLayout, materialLayout] }),
@@ -284,14 +296,8 @@ export async function createRenderer(
         module: sceneModule,
         entryPoint: 'fs',
         constants: {
-          CELL,
-          GRID_SIZE,
-          DOOR_HEIGHT,
-          DOOR_WIDTH,
-          PANEL_HALF_SIZE,
+          ...lightConstants,
           WING_SPAN: SPAN,
-          WALL_HEIGHT,
-          WALL_THICKNESS,
           PILLAR_HALF_SIZE,
           HALL_COLUMN,
           BLOCKER_TAPS: quality.blockerTaps,
@@ -407,6 +413,31 @@ export async function createRenderer(
           targets: sceneTargets,
         },
         depthStencil: { format: DEPTH_FORMAT, depthWriteEnabled: false, depthCompare: 'equal' },
+        multisample,
+      }),
+      motes: device.createRenderPipeline({
+        layout: device.createPipelineLayout({ bindGroupLayouts: [frameLayout] }),
+        vertex: {
+          module: sceneModule,
+          entryPoint: 'vsMote',
+          constants: { CELL, GRID_SIZE, WING_SPAN: SPAN, MOTE_GRID },
+        },
+        fragment: {
+          module: sceneModule,
+          entryPoint: 'fsMote',
+          constants: lightConstants,
+          // Leave the underlying surface's depth and motion intact.
+          targets: [
+            {
+              format: HDR_FORMAT,
+              blend: additive,
+              writeMask: GPUColorWrite.RED | GPUColorWrite.GREEN | GPUColorWrite.BLUE,
+            },
+            { format: VELOCITY_FORMAT, writeMask: 0 },
+          ],
+        },
+        primitive: { topology: 'triangle-strip' },
+        depthStencil: { format: DEPTH_FORMAT, depthWriteEnabled: false, depthCompare: 'less' },
         multisample,
       }),
       viewDepth: postPipeline('fsViewDepth', VIEW_DEPTH_FORMAT),
@@ -1051,6 +1082,12 @@ export function drawFrame(renderer: RendererContext, world: World) {
     drawFullscreen(pass);
   }
   renderer.contacts?.draw(pass);
+  // Only draw while the other floor is breaking through, even if we stay in the room.
+  if (!settings.debug && frame[45]! > 0.02) {
+    pass.setPipeline(pipelines.motes);
+    pass.setBindGroup(0, renderer.frameBindGroup);
+    pass.draw(4, MOTE_GRID * MOTE_GRID * MOTES_PER_CELL);
+  }
   pass.end();
 
   const screen = (
