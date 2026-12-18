@@ -1,4 +1,4 @@
-import type { MaterialName, ModelName } from './catalog.ts';
+import type { Color, MaterialName, ModelName } from './catalog.ts';
 import type { Descent } from './floors.ts';
 import { furnish } from './furnishings.ts';
 import {
@@ -65,7 +65,7 @@ export type Cell = {
   reserve?: number;
   /** The light's strength, around 1. */
   intensity: number;
-  /** 0 is the light's usual colour, and 1 to 5 are colours it should not have. */
+  /** Palette index shared by the panel, its light and the bounce off the room. */
   hue: number;
   /** Height of the ceiling, or 0 where there is none. */
   height: number;
@@ -110,7 +110,7 @@ export type Vine = {
   index: number;
 };
 
-const LIGHT_COLORS: [number, number, number][] = [
+const ROOM_COLORS: Color[] = [
   [1, 0.93, 0.76],
   [0.55, 0.95, 1],
   [0.6, 1, 0.55],
@@ -119,9 +119,32 @@ const LIGHT_COLORS: [number, number, number][] = [
   [0.78, 0.92, 0.69],
 ];
 
-/** The colour of a light, by its hue: fluorescent tubes behind a yellowed diffuser, or not. */
-export const lightColor = (hue: number): [number, number, number] =>
-  LIGHT_COLORS[hue] ?? LIGHT_COLORS[0]!;
+// Mix the tubes once. Balance the red and blue shift with green to keep
+// the same luminance as the original lamp (see luminance in common.wgsl).
+const LIGHT_COLORS = ROOM_COLORS.slice();
+const TUBE_HUES = ROOM_COLORS.map(([r, g, b], hue) => {
+  const tint = (warmth: number) => {
+    const red = r * 0.09 * warmth;
+    const blue = -b * 0.2 * warmth;
+    const green = -(0.2126 * red + 0.0722 * blue) / 0.7152;
+    return LIGHT_COLORS.push([r + red, g + green, b + blue]) - 1;
+  };
+  return [tint(-1), tint(-2 / 3), tint(-1 / 3), hue, tint(1 / 3), tint(2 / 3), tint(1)];
+});
+
+export const lightColor = (hue: number): Color => LIGHT_COLORS[hue] ?? LIGHT_COLORS[0]!;
+
+function tubeHue(layout: Layout, room: Room, x: number, z: number, hue: number) {
+  const shades = TUBE_HUES[hue]!;
+  // A warmer, dimmer tube behind the player and a cooler one by the door.
+  if (room.kind === 'office') return shades[z === 0 ? 5 : 2]!;
+
+  // Most tubes were fitted together. A replacement is at most one shade
+  // away from its room. Keep both bends of the folded tunnel identical.
+  const batch = 1 + Math.floor(5 * rand(layout, room.x, room.z, 202));
+  const tube = room.kind === 'tunnel' ? 0 : Math.round(2 * rand(layout, x, z, 203) - 1);
+  return shades[batch + tube]!;
+}
 
 export const createMaze = (seed = (Math.random() * 4294967296) >>> 0) => createLayout({ seed });
 
@@ -220,8 +243,7 @@ function lightPanel(cell: Cell, room: Room, x: number, z: number, layout: Layout
       cell.intensity = 0.66;
       break;
     default: {
-      // Whole bays share a light temperature. Tubes go dark in groups,
-      // leaving a warm patch around the next corner.
+      // Tubes go dark in groups, leaving a warm patch around the next corner.
       const quiet = room.variant % 6 === 0;
       const narrow = room.kind === 'passage';
       cell.hue = room.variant % 9 === 0 ? 5 : 4;
@@ -230,6 +252,7 @@ function lightPanel(cell: Cell, room: Room, x: number, z: number, layout: Layout
       else if (roll > 0.967) cell.light = 2;
     }
   }
+  if (cell.light > 0) cell.hue = tubeHue(layout, room, x, z, cell.hue);
 }
 
 // Keep the office and the next two rooms clean. Spend several rooms on

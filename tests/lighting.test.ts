@@ -2,7 +2,59 @@
 import { strict as assert } from 'node:assert';
 import { test } from 'node:test';
 import { createProbePlan } from '../src/frontends/webgpu/lighting.ts';
-import { CELL } from '../src/level/maze.ts';
+import type { Color } from '../src/level/catalog.ts';
+import { CELL, cellAt, createMaze, lightColor } from '../src/level/maze.ts';
+
+const luminance = ([r, g, b]: Color) => 0.2126 * r + 0.7152 * g + 0.0722 * b;
+
+await test('office tubes keep their brightness and colour through anteroom changes', () => {
+  const plan = createMaze(47);
+  const office = () =>
+    [lightColor(cellAt(plan, 0, 0).hue), lightColor(cellAt(plan, 0, -2).hue)] as const;
+  const tubes = office();
+  const [rear, door] = tubes;
+  assert.ok(rear[0] > door[0] && rear[2] < door[2]);
+  for (const tube of tubes) {
+    assert.ok(Math.abs(luminance(tube) - luminance(lightColor(0))) < 1e-12);
+  }
+  for (let i = 0; i < 4; i++) {
+    plan.cycleAnteroom();
+    assert.deepEqual(office(), tubes);
+  }
+});
+
+await test('gallery panels vary slightly around one shared light colour', () => {
+  const plan = createMaze(47);
+  const room = plan.wing(0, -3).anchor;
+  const tubes = new Set<Color>();
+  for (let z = room.z; z < room.z + room.length; z++) {
+    for (let x = room.x; x < room.x + room.width; x++) {
+      const cell = cellAt(plan, x, z);
+      if (cell.light > 0) tubes.add(lightColor(cell.hue));
+    }
+  }
+  const blues = Array.from(tubes, (color) => color[2]);
+  const range = Math.max(...blues) - Math.min(...blues);
+  assert.ok(range > 0 && range < 0.12);
+  for (const tube of tubes) {
+    assert.ok(Math.abs(luminance(tube) - luminance(lightColor(0))) < 1e-12);
+  }
+});
+
+await test('the two ends of a folded tunnel have matching fluorescent tubes', () => {
+  for (const seed of [9, 47, 137]) {
+    const plan = createMaze(seed);
+    const room = plan.wing(0, -2).anchor;
+    const x = room.x + 3;
+    const z = room.z + 4;
+    for (const dx of [-2, 0, 2]) {
+      const a = cellAt(plan, x + dx, z - 2);
+      const b = cellAt(plan, x - dx, z + 2);
+      assert.ok(a.light > 0 && b.light > 0);
+      assert.equal(a.hue, b.hue);
+    }
+  }
+});
 
 await test('the probe volume tracks whole cells on both sides of the origin', () => {
   const plan = createProbePlan();
