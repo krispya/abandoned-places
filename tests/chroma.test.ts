@@ -1,7 +1,7 @@
 /// <reference types="node" />
 import { strict as assert } from 'node:assert';
 import { test } from 'node:test';
-import { Edge, SPAN, type Room } from '../src/level/layout.ts';
+import { Edge, SPAN } from '../src/level/layout.ts';
 import { CEILING_HEIGHT, CELL, cellAt, createMaze } from '../src/level/maze.ts';
 import { Chroma, FloorPlan, Outage } from '../src/level/traits.ts';
 import { createPhysics } from '../src/physics/context.ts';
@@ -9,17 +9,24 @@ import { playerActions } from '../src/player/actions.ts';
 import { runSchedule } from '../src/schedule.ts';
 import { createWorld } from '../src/world.ts';
 
-const chromaRoom = (seed: number, sx = 0, sz = 0) =>
-  createMaze(seed)
-    .wing(sx, sz)
-    .rooms.find((room) => room.kind === 'chroma');
+await test('the office and every neighbouring wing stay free of colour changes', () => {
+  for (let seed = 0; seed < 64; seed++) {
+    const plan = createMaze(seed);
+    for (let sx = -1; sx <= 1; sx++) {
+      for (let sz = -1; sz <= 1; sz++) {
+        assert.ok(plan.wing(sx, sz).rooms.every((room) => room.kind !== 'chroma'));
+      }
+    }
+  }
+});
 
 await test('a chroma room is a large, empty, level bay behind door frames with every tube lit', () => {
   let seen = 0;
   for (let seed = 0; seed < 32; seed++) {
     const plan = createMaze(seed);
-    for (let sx = -1; sx <= 1; sx++) {
-      for (let sz = -1; sz <= 1; sz++) {
+    for (let sx = -2; sx <= 2; sx++) {
+      for (let sz = -2; sz <= 2; sz++) {
+        if (Math.max(Math.abs(sx), Math.abs(sz)) !== 2) continue;
         const { rooms } = plan.wing(sx, sz);
         const found = rooms.filter((room) => room.kind === 'chroma');
         assert.ok(found.length <= 1);
@@ -61,15 +68,16 @@ await test('a chroma room is a large, empty, level bay behind door frames with e
       }
     }
   }
-  assert.ok(seen > 16);
+  // The first eligible ring should still be sparse across these 512 wings.
+  assert.ok(seen > 16 && seen < 100);
 });
 
 await test('the lights turn in a short cut on the way in, turn again, and go back on the way out', async () => {
-  let seed = 0;
-  let room: Room | undefined;
-  while (!(room = chromaRoom(seed))) seed++;
-  const world = createWorld(await createPhysics(), seed);
+  const world = createWorld(await createPhysics(), 0);
   try {
+    const plan = world.get(FloorPlan)!;
+    const room = plan.wing(2, 0).rooms.find((r) => r.kind === 'chroma');
+    assert.ok(room);
     const player = playerActions(world);
     let frame = 0;
     // Any change of colour has to fall in a frame with the lights out.
@@ -113,7 +121,6 @@ await test('the lights turn in a short cut on the way in, turn again, and go bac
     assert.equal(world.get(Outage)!.power, 1);
 
     // Leave, and the room is as it was before the next room can take the circuit.
-    const plan = world.get(FloorPlan)!;
     stand(0, 0, 1);
     assert.equal(world.get(Outage)!.circuit, room.circuit);
     // One dip to black and one rise: nothing shows of the change between them.

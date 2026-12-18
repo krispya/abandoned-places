@@ -351,11 +351,12 @@ function buildWing(maze: Maze, sx: number, sz: number, anteroom: Anteroom) {
       if (room.cartWall !== undefined) break;
     }
   }
-  // Most wings with a bay big enough hide a room whose lights turn colour around whoever
-  // walks in. Take the largest bay clear of the wing's edge and empty it: its own roll and
-  // the late choice leave the rest of the plan as it was. Door frames keep the colour inside,
-  // so the wall behind the carts cannot be one of its own.
-  if (rand(maze, sx, sz, 811) < 0.95) {
+  // A side exit can reach a neighbouring wing almost immediately. Keep the
+  // whole opening free of colour, then ease it in one ring further out.
+  const chromaChance = radius < 2 ? 0 : radius === 2 ? 0.2 : 0.95;
+  if (rand(maze, sx, sz, 811) < chromaChance) {
+    // Door frames keep the colour inside, so avoid the wing's edge and
+    // any wall shared with the carts.
     const [chroma] = queue
       .filter(
         (r) =>
