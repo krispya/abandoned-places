@@ -176,7 +176,8 @@ export function furnish(cell: Cell, room: Room, col: number, z: number, layout: 
       // Reserve the whole room for clocks, boxes and inverted seats, even if
       // their cells are in a chunk we haven't loaded yet.
       if (room.variant % 5 === 0 || (room.stage === 0 && room.crossings === 4)) break;
-      if (rand(layout, room.x, room.z, 480) >= 0.24) break;
+      // The chosen spot still needs a clear floor and space to walk past.
+      if (rand(layout, room.x, room.z, 480) >= 0.4) break;
       if (
         furnitureRoll(layout, room.x, room.z) < boxChance ||
         furnitureRoll(layout, room.x + room.width - 1, room.z) < boxChance

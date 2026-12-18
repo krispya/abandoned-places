@@ -355,7 +355,7 @@ function buildWing(maze: Maze, sx: number, sz: number, anteroom: Anteroom) {
   // walks in. Take the largest bay clear of the wing's edge and empty it: its own roll and
   // the late choice leave the rest of the plan as it was. Door frames keep the colour inside,
   // so the wall behind the carts cannot be one of its own.
-  if (rand(maze, sx, sz, 811) < 0.8) {
+  if (rand(maze, sx, sz, 811) < 0.95) {
     const [chroma] = queue
       .filter(
         (r) =>
