@@ -150,7 +150,7 @@ function tubeHue(layout: Layout, room: Room, x: number, z: number, hue: number) 
 
 export const createMaze = (seed = (Math.random() * 4294967296) >>> 0) => createLayout({ seed });
 
-function ceiling(site: Site, x: number, z: number, layout: Layout) {
+export function ceiling(site: Site, x: number, z: number, layout: Layout) {
   const { room } = site;
   if (site.roof) return site.roof;
   switch (room.kind) {

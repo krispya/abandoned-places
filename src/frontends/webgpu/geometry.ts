@@ -1,6 +1,7 @@
 import { vec3 } from 'math';
 import { materialId, type MaterialName, type Vector } from '../../level/catalog.ts';
 import { floorFaces, floorIndices, MAX_DROP } from '../../level/floors.ts';
+import type { Layout } from '../../level/layout.ts';
 import {
   CELL,
   CHUNK_CELLS,
@@ -13,9 +14,10 @@ import {
   PILLAR_HALF_SIZE,
   WALL_HEIGHT,
   WALL_THICKNESS,
+  ceiling,
 } from '../../level/maze.ts';
 import type { ChunkPlan } from '../../level/traits.ts';
-import { CASING, doorFrame, Sides, upright } from './bevels.ts';
+import { CASING, doorFrame, type Joins, Sides, upright } from './bevels.ts';
 import { VERTEX_FLOATS } from './gpu.ts';
 import type { Wall } from './visibility.ts';
 
@@ -33,13 +35,13 @@ export function buildChunkMesh(
   cx: number,
   cz: number,
   plan: ChunkPlan,
-  tileOf: (material: number) => number
+  tileOf: (material: number) => number,
+  layout?: Layout
 ) {
   const vertices: number[] = [];
   const walls: Wall[] = [];
   const groups = new Map<number, number[]>();
   let folded: [number, number] | undefined;
-  let drop = 0;
   function surface(name: MaterialName) {
     const id = materialId(name);
     const group = groups.get(id) ?? [];
@@ -124,11 +126,13 @@ export function buildChunkMesh(
     w: number,
     d: number,
     sides: number,
-    height: number
+    height: number,
+    drop: number,
+    joins?: Joins
   ) {
     // The visibility test already insets the occluder by a centimetre.
     walls.push({ x, z, halfX: w, halfZ: d });
-    upright(surface(paper), x, z, w, d, TRIM_HEIGHT, height, sides, WALL_RADIUS);
+    upright(surface(paper), x, z, w, d, TRIM_HEIGHT, height, sides, WALL_RADIUS, false, joins);
     upright(
       surface('trim'),
       x,
@@ -139,16 +143,65 @@ export function buildChunkMesh(
       TRIM_HEIGHT,
       sides,
       TRIM_RADIUS,
-      true
+      true,
+      joins
     );
     if (drop) {
-      upright(surface('panelling'), x, z, w, d, -drop, 0, sides, WALL_RADIUS);
+      upright(surface('panelling'), x, z, w, d, -drop, 0, sides, WALL_RADIUS, false, joins);
       face('trim', [x, 0, z], 1, -1, w + TRIM_DEPTH, d + TRIM_DEPTH);
     }
   }
 
   const half = CELL / 2,
     t = WALL_THICKNESS / 2;
+  // Read across the chunk border even when the neighbouring mesh isn't loaded.
+  // Both chunks must make the same cuts regardless of their streaming order.
+  function at(x: number, z: number) {
+    if (x >= 0 && z >= 0 && x < CHUNK_CELLS && z < CHUNK_CELLS)
+      return plan.cells[z * CHUNK_CELLS + x];
+    if (!layout) return;
+    const col = cx * CHUNK_CELLS + x;
+    const row = cz * CHUNK_CELLS + z;
+    const site = layout.at(col, row);
+    return {
+      east: site.east,
+      north: site.north,
+      height: ceiling(site, col, row, layout),
+      descent: site.descent,
+    };
+  }
+
+  // The +X,+Z corner of a cell. A doorway still has a solid wall at either end.
+  function junction(x: number, z: number, arm: number) {
+    const sw = at(x, z),
+      se = at(x + 1, z),
+      nw = at(x, z + 1),
+      ne = at(x + 1, z + 1);
+    const mask =
+      (sw?.north ? Sides.west : 0) |
+      (sw?.east ? Sides.south : 0) |
+      (se?.north ? Sides.east : 0) |
+      (nw?.east ? Sides.north : 0);
+    // The outside of a turn reaches into the diagonally opposite cell. Both
+    // arms must cover its full height, even where the ceiling or floor steps.
+    return {
+      others: mask & ~arm,
+      height: Math.max(
+        WALL_HEIGHT,
+        sw?.height ?? 0,
+        se?.height ?? 0,
+        nw?.height ?? 0,
+        ne?.height ?? 0
+      ),
+      drop: Math.max(
+        sw?.descent?.depth ?? 0,
+        se?.descent?.depth ?? 0,
+        nw?.descent?.depth ?? 0,
+        ne?.descent?.depth ?? 0
+      ),
+    };
+  }
+
   function wall(
     x: number,
     z: number,
@@ -156,7 +209,6 @@ export function buildChunkMesh(
     edge: Edge,
     door: boolean,
     paper: MaterialName,
-    height: number,
     index: number
   ) {
     if (edge === Edge.open) return;
@@ -173,25 +225,23 @@ export function buildChunkMesh(
       else block(name, x + inset, y, z + offset, d, h, w);
     };
     const opening = DOOR_WIDTH / 2;
-    const step = alongX ? 1 : CHUNK_CELLS;
-    const column = alongX ? index % CHUNK_CELLS : Math.floor(index / CHUNK_CELLS);
-    const continues = (i: number) => {
-      const next = plan.cells[i];
-      if (!next || drop || height > WALL_HEIGHT) return false;
-      return (alongX ? next.north : next.east) !== Edge.open;
-    };
-    // At a chunk boundary either neighbour may unload, so keep both ends.
-    const lower = column === 0 || !continues(index - step);
-    const upper = column === CHUNK_CELLS - 1 || !continues(index + step);
+    const col = index % CHUNK_CELLS;
+    const row = Math.floor(index / CHUNK_CELLS);
+    const lower = alongX ? junction(col - 1, row, Sides.east) : junction(col, row - 1, Sides.north);
+    const upper = junction(col, row, alongX ? Sides.west : Sides.south);
+    const height = Math.max(lower.height, upper.height);
+    const drop = Math.max(lower.drop, upper.drop);
     const side = (offset: number, width: number) => {
-      const left = offset <= 0 && lower;
-      const right = offset >= 0 && upper;
+      const left = offset <= 0 && !lower.others;
+      const right = offset >= 0 && !upper.others;
+      const lo = offset <= 0 ? lower.others : 0;
+      const hi = offset >= 0 ? upper.others : 0;
       if (alongX) {
         const sides = Sides.north | Sides.south | (left ? Sides.west : 0) | (right ? Sides.east : 0);
-        wallSection(paper, x + offset, z, width, t, sides, height);
+        wallSection(paper, x + offset, z, width, t, sides, height, drop, [hi, 0, lo, 0]);
       } else {
         const sides = Sides.east | Sides.west | (left ? Sides.south : 0) | (right ? Sides.north : 0);
-        wallSection(paper, x, z + offset, t, width, sides, height);
+        wallSection(paper, x, z + offset, t, width, sides, height, drop, [0, lo, 0, hi]);
       }
     };
     if (edge === Edge.wall) side(0, half + t);
@@ -241,7 +291,6 @@ export function buildChunkMesh(
     const x = (cx * CHUNK_CELLS + (i % CHUNK_CELLS) + 0.5) * CELL;
     const z = (cz * CHUNK_CELLS + Math.floor(i / CHUNK_CELLS) + 0.5) * CELL;
     folded = cell.fold;
-    drop = cell.descent?.depth ?? 0;
     const floor = cell.floor;
     if (floor && cell.descent) {
       floorFaces(x, z, CELL, cell.descent, (surface, points) => {
@@ -266,10 +315,8 @@ export function buildChunkMesh(
     if (cell.north === Edge.open) step(x, z + half, 2, cell.height, cell.northHeight);
     if (cell.light > 0)
       face('panel', [x, cell.height - 0.008, z], 1, -1, PANEL_HALF_SIZE, PANEL_HALF_SIZE);
-    const east = Math.max(WALL_HEIGHT, cell.height, cell.eastHeight);
-    const north = Math.max(WALL_HEIGHT, cell.height, cell.northHeight);
-    wall(x + half, z, false, cell.east, false, cell.wall, east, i);
-    wall(x, z + half, true, cell.north, cell.door, cell.wall, north, i);
+    wall(x + half, z, false, cell.east, false, cell.wall, i);
+    wall(x, z + half, true, cell.north, cell.door, cell.wall, i);
     if (cell.outlook) {
       const sill = cell.outlook === 'gallery' ? 0.76 : 0.14;
       const top = cell.outlook === 'gallery' ? 3.06 : WALL_HEIGHT;
@@ -348,7 +395,6 @@ export function buildChunkMesh(
     if (cell.pillar) {
       const w = cell.height === HALL_HEIGHT ? HALL_COLUMN : PILLAR_HALF_SIZE;
       // A post straddles four floor and ceiling sections.
-      drop = MAX_DROP;
       wallSection(
         'wallpaper',
         x + half,
@@ -356,7 +402,8 @@ export function buildChunkMesh(
         w,
         w,
         Sides.all,
-        Math.max(WALL_HEIGHT, cell.pillarTop ?? cell.height)
+        Math.max(WALL_HEIGHT, cell.pillarTop ?? cell.height),
+        MAX_DROP
       );
       if (cell.height === HALL_HEIGHT) {
         block('frame', x + half, HALL_HEIGHT - 0.19, z + half, w + 0.16, 0.19, w + 0.16);

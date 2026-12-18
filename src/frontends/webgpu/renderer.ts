@@ -10,7 +10,7 @@ import {
   type MaterialDescription,
   type ModelDescription,
 } from '../../level/catalog.ts';
-import { SPAN } from '../../level/layout.ts';
+import { type Layout, SPAN } from '../../level/layout.ts';
 import { MAX_DROP } from '../../level/floors.ts';
 import {
   CELL,
@@ -27,7 +27,15 @@ import {
   WALL_THICKNESS,
   lightColor,
 } from '../../level/maze.ts';
-import { Chroma, Chunk, ChunkCells, type ChunkPlan, DoorCycle, Outage } from '../../level/traits.ts';
+import {
+  Chroma,
+  Chunk,
+  ChunkCells,
+  type ChunkPlan,
+  DoorCycle,
+  FloorPlan,
+  Outage,
+} from '../../level/traits.ts';
 import { Time } from '../../time/traits.ts';
 import { createContacts } from './contact.ts';
 import { CHUNK_OVERHANG, buildChunkMesh, type Batch } from './geometry.ts';
@@ -626,9 +634,15 @@ function writeLights(
   }
 }
 
-function loadChunk(renderer: RendererContext, plan: ChunkPlan, x: number, z: number): ChunkMesh {
+function loadChunk(
+  renderer: RendererContext,
+  plan: ChunkPlan,
+  x: number,
+  z: number,
+  layout: Layout
+): ChunkMesh {
   const { device } = renderer.gpu;
-  const mesh = buildChunkMesh(x, z, plan, (id) => renderer.materials[id]!.tile);
+  const mesh = buildChunkMesh(x, z, plan, (id) => renderer.materials[id]!.tile, layout);
   function upload(data: Float32Array | Uint32Array, usage: number) {
     const buffer = device.createBuffer({
       size: data.byteLength,
@@ -660,7 +674,7 @@ function syncChunks(renderer: RendererContext, world: World, activeCircuit: numb
       renderer.lighting.invalidate();
       writeLights(renderer, plan, chunk.x, chunk.z, circuit);
       if (!mesh) {
-        mesh = loadChunk(renderer, plan, chunk.x, chunk.z);
+        mesh = loadChunk(renderer, plan, chunk.x, chunk.z, world.get(FloorPlan)!);
         renderer.lightLists.load(chunk.x, chunk.z);
         renderer.chunks.set(plan, mesh);
         built.push(mesh);
