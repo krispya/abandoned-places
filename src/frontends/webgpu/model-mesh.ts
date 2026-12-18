@@ -22,8 +22,25 @@ const REDUCTIONS = [
 ] as const;
 export const DETAIL_LEVELS = REDUCTIONS.length + 1;
 
+// The clock's dial and case share 96 spokes around Z. Keep every second, third
+// or fourth spoke on both edges so the dial can't show through the rim.
+function clockRimLocks(vertices: Float32Array, step: number) {
+  const locks = new Uint8Array(vertices.length / VERTEX_FLOATS);
+  for (let i = 0; i < locks.length; i++) {
+    const x = vertices[i * VERTEX_FLOATS]!;
+    const y = vertices[i * VERTEX_FLOATS + 1]!;
+    const radius = Math.hypot(x, y);
+    const dial = radius > 0.135 && radius < 0.145;
+    const casing = radius > 0.157;
+    if (!dial && !casing) continue;
+    const spoke = Math.round((Math.atan2(y, x) * 96) / (2 * Math.PI));
+    if (spoke % step === 0) locks[i] = 1;
+  }
+  return locks;
+}
+
 /** Each level reuses the full mesh's vertices. The ranges share one index buffer. */
-export async function createModelMesh(device: GPUDevice, { vertices, indices }: GltfPrimitive) {
+export async function buildModelIndices({ vertices, indices, material }: GltfPrimitive) {
   const levels = [{ first: 0, count: indices.length, error: 0 }];
   const blocks = [indices];
   let count = indices.length;
@@ -40,7 +57,7 @@ export async function createModelMesh(device: GPUDevice, { vertices, indices }: 
         vertices,
         VERTEX_FLOATS,
         [0, 0, 0, 0.025, 0.025, 0.025, 0.04, 0.04],
-        null,
+        material.name === 'wall_clock' ? clockRimLocks(vertices, levels.length + 1) : null,
         3 * Math.floor((indices.length / 3) * fraction),
         limit,
         ['RegularizeLight', 'Prune']
@@ -60,7 +77,12 @@ export async function createModelMesh(device: GPUDevice, { vertices, indices }: 
     }
   }
   while (levels.length < DETAIL_LEVELS) levels.push(levels[0]!);
+  return { levels, blocks, count };
+}
 
+export async function createModelMesh(device: GPUDevice, primitive: GltfPrimitive) {
+  const { vertices } = primitive;
+  const { levels, blocks, count } = await buildModelIndices(primitive);
   const vertexBuffer = device.createBuffer({
     size: vertices.byteLength,
     usage: GPUBufferUsage.VERTEX | GPUBufferUsage.COPY_DST,
