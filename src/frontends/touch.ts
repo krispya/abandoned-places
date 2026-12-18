@@ -19,19 +19,13 @@ function axis(distance: number) {
   return distance - Math.sign(distance) * DEAD_ZONE;
 }
 
-/** The stick steers until a second thumb takes the camera. */
-export function getStickInput(dx: number, dy: number, mode: 'steer' | 'strafe', sprint = false) {
-  const x = axis(dx);
+/** Ease into turns and leave a narrow band across the middle to turn in place. */
+export function getStickInput(dx: number, dy: number, sprint = false) {
+  const turn = Math.max(-1, Math.min(1, axis(dx) / TRAVEL));
   const y = axis(-dy);
   const speed = Math.min(1, axis(Math.hypot(dx, dy)) / TRAVEL);
-  if (mode === 'steer') {
-    // Ease into turns and leave a narrow band across the middle to turn in place.
-    const turn = Math.max(-1, Math.min(1, x / TRAVEL));
-    const forward = Math.sign(y) * Math.min(speed, (4 * Math.abs(y)) / TRAVEL);
-    return { x: 0, y: sprint ? 1 : forward, turnRate: turn * Math.abs(turn) * MAX_TURN_RATE };
-  }
-  const length = Math.hypot(x, y) || 1;
-  return { x: (x / length) * speed, y: sprint ? 1 : (y / length) * speed, turnRate: 0 };
+  const forward = Math.sign(y) * Math.min(speed, (4 * Math.abs(y)) / TRAVEL);
+  return { forward: sprint ? 1 : forward, turnRate: turn * Math.abs(turn) * MAX_TURN_RATE };
 }
 
 /** Keep the runner above the rim, swinging it inwards when a thumb lands near the top. */
@@ -83,7 +77,7 @@ export function createSprintLock(onLock: () => void) {
   };
 }
 
-/** Keep the stick under the first thumb while the other thumb comes and goes. */
+/** The first thumb walks and steers. The second adds swipe travel to the held turn. */
 export function attachTouch(
   world: World,
   target: HTMLElement,
@@ -107,45 +101,18 @@ export function attachTouch(
     world.set(MoveInput, { y: 1, sprint: true });
   });
   let origin:
-    | {
-        id: number;
-        x: number;
-        y: number;
-        dx: number;
-        dy: number;
-        runner: ReturnType<typeof getSprintTarget>;
-      }
-    | undefined;
+    { id: number; x: number; y: number; runner: ReturnType<typeof getSprintTarget> } | undefined;
   let look: { id: number; x: number; y: number } | undefined;
-
-  // Reinterpret the held stick immediately, even if that thumb hasn't moved.
-  function applyStick() {
-    if (!origin) return;
-    const { dx, dy } = origin;
-    const proximity = origin.runner.proximity(dx, dy);
-    pad.classList.toggle('near-sprint', proximity !== 'far');
-    const aiming = proximity === 'inside';
-    const sprint = lock.update(aiming);
-    // A slightly off-centre hold on the runner should still go straight.
-    const { x, y, turnRate } = aiming
-      ? { x: 0, y: 1, turnRate: 0 }
-      : getStickInput(dx, dy, look ? 'strafe' : 'steer', sprint);
-    world.set(MoveInput, { x, y, sprint });
-    world.set(LookInput, { turnRate });
-  }
 
   function land(event: PointerEvent) {
     if (event.pointerType !== 'touch') return;
     event.preventDefault();
     const { pointerId: id, clientX: x, clientY: y } = event;
     if (origin) {
-      if (!look) {
-        look = { id, x, y };
-        applyStick();
-      }
+      if (!look) look = { id, x, y };
       return;
     }
-    origin = { id, x, y, dx: 0, dy: 0, runner: getSprintTarget(x, y, window.innerWidth) };
+    origin = { id, x, y, runner: getSprintTarget(x, y, window.innerWidth) };
     pad.className = 'touch-pad';
     pad.style.translate = `${origin.x}px ${origin.y}px`;
     runner.style.translate = `${origin.runner.dx}px ${origin.runner.dy}px`;
@@ -165,10 +132,19 @@ export function attachTouch(
       return;
     }
     if (origin?.id !== event.pointerId) return;
-    origin.dx = event.clientX - origin.x;
-    origin.dy = event.clientY - origin.y;
-    applyStick();
-    const { dx, dy } = origin;
+    const dx = event.clientX - origin.x;
+    const dy = event.clientY - origin.y;
+    const proximity = origin.runner.proximity(dx, dy);
+    pad.classList.toggle('near-sprint', proximity !== 'far');
+    const aiming = proximity === 'inside';
+    const sprint = lock.update(aiming);
+    // A slightly off-centre hold on the runner should still go straight.
+    const { forward, turnRate } = aiming
+      ? { forward: 1, turnRate: 0 }
+      : getStickInput(dx, dy, sprint);
+    world.set(MoveInput, { x: 0, y: forward, sprint });
+    world.set(LookInput, { turnRate });
+
     const scale = STICK_RADIUS / Math.max(STICK_RADIUS, Math.hypot(dx, dy));
     thumb.style.transform = `translate(${dx * scale}px, ${dy * scale}px)`;
   }
@@ -190,10 +166,8 @@ export function attachTouch(
 
   function lift(event: PointerEvent) {
     if (origin?.id === event.pointerId) stopMoving();
-    else if (look?.id === event.pointerId) {
-      look = undefined;
-      applyStick();
-    } else return;
+    else if (look?.id === event.pointerId) look = undefined;
+    else return;
     // Browsers accept the end of a touch as a gesture for starting audio.
     if (event.type === 'pointerup') onEngage?.();
   }

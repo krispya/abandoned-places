@@ -4,7 +4,7 @@
 
 Click to enter the office. Move with WASD or the arrow keys, look with the mouse, and hold Shift to sprint. Press Escape to release the mouse.
 
-On a phone, hold it upright and tap the scene once for sound. Touch anywhere to show the stick. Drag up to walk, down to back up, or sideways to turn. Reach the rim for full speed. While a second thumb is down, swipe with it to look around and move the stick sideways to strafe. Lift the second thumb to steer with the stick again.
+On a phone, hold it upright and tap the scene once for sound. Touch anywhere to show the stick. Drag up to walk, down to back up, or sideways to turn. Reach the rim for full speed. Swipe with a second thumb to look around while the first keeps steering. Swipe with the turn to speed it up or against it to turn back.
 
 To sprint, slide your movement thumb toward the dot above the stick. It expands into a runner. Hold there until it turns gold, then keep running until you lift that thumb.
 

@@ -16,39 +16,25 @@ import { Transform } from '../src/spatial/traits.ts';
 import { Time } from '../src/time/traits.ts';
 
 await test('thumb jitter leaves the player still and a longer drag walks faster', () => {
-  for (const mode of ['steer', 'strafe'] as const) {
-    assert.deepEqual(getStickInput(-3, 3, mode), { x: 0, y: 0, turnRate: 0 });
-    const slow = getStickInput(0, -12, mode);
-    const fast = getStickInput(0, -40, mode);
-    assert.ok(0 < slow.y && slow.y < fast.y && fast.y < 1);
-    assert.deepEqual(getStickInput(4, -56, mode), { x: 0, y: 1, turnRate: 0 });
-    assert.deepEqual(getStickInput(0, 100, mode), { x: 0, y: -1, turnRate: 0 });
-  }
+  assert.deepEqual(getStickInput(-3, 3), { forward: 0, turnRate: 0 });
+  const slow = getStickInput(0, -12);
+  const fast = getStickInput(0, -40);
+  assert.ok(0 < slow.forward && slow.forward < fast.forward && fast.forward < 1);
+  assert.deepEqual(getStickInput(4, -56), { forward: 1, turnRate: 0 });
+  assert.deepEqual(getStickInput(0, 100), { forward: -1, turnRate: 0 });
 });
 
 await test('one thumb turns in place or steers at full walking speed around the rim', () => {
-  const right = getStickInput(60, 4, 'steer');
-  assert.deepEqual(right, { x: 0, y: 0, turnRate: Math.PI * 0.6 });
-  assert.equal(getStickInput(-60, 0, 'steer').turnRate, -right.turnRate);
-  const slight = getStickInput(56, -9, 'steer');
-  assert.ok(slight.y > 0 && slight.y < 1);
+  const right = getStickInput(60, 4);
+  assert.deepEqual(right, { forward: 0, turnRate: Math.PI * 0.6 });
+  assert.equal(getStickInput(-60, 0).turnRate, -right.turnRate);
+  const slight = getStickInput(56, -9);
+  assert.ok(slight.forward > 0 && slight.forward < 1);
   for (const dx of [-52, -40, 40, 52]) {
     const dy = Math.sqrt(56 ** 2 - dx ** 2);
-    const { x, y, turnRate } = getStickInput(dx, -dy, 'steer');
-    assert.ok(x === 0 && y === 1 && turnRate * dx > 0);
-    assert.deepEqual(getStickInput(dx, dy, 'steer'), { x, y: -1, turnRate });
-  }
-});
-
-await test('with a second thumb down the stick strafes at full speed around the rim', () => {
-  assert.deepEqual(getStickInput(60, 4, 'strafe'), { x: 1, y: 0, turnRate: 0 });
-  assert.deepEqual(getStickInput(-60, 0, 'strafe'), { x: -1, y: 0, turnRate: 0 });
-  for (const dx of [-52, -40, 40, 52]) {
-    const dy = Math.sqrt(56 ** 2 - dx ** 2);
-    const { x, y } = getStickInput(dx, -dy, 'strafe');
-    assert.ok(Math.abs(Math.hypot(x, y) - 1) < 1e-9);
-    assert.ok(x * dx > 0 && y > 0);
-    assert.deepEqual(getStickInput(dx, dy, 'strafe'), { x, y: -y, turnRate: 0 });
+    const { forward, turnRate } = getStickInput(dx, -dy);
+    assert.ok(forward === 1 && turnRate * dx > 0);
+    assert.deepEqual(getStickInput(dx, dy), { forward: -1, turnRate });
   }
 });
 
@@ -89,10 +75,10 @@ await test('a short hold on the runner locks forward sprint until release', (t) 
   assert.equal(lock.update(true), false);
   t.mock.timers.tick(60);
   assert.equal(onLock.mock.callCount(), 1);
-  assert.equal(getStickInput(0, 0, 'steer', lock.update(false)).y, 1);
-  const running = getStickInput(-20, 30, 'strafe', lock.update(false));
-  assert.equal(running.y, 1);
-  assert.ok(running.x < 0 && running.x > -1);
+  assert.equal(getStickInput(0, 0, lock.update(false)).forward, 1);
+  const running = getStickInput(-20, 30, lock.update(false));
+  assert.equal(running.forward, 1);
+  assert.ok(running.turnRate < 0 && running.turnRate > getStickInput(-56, 0).turnRate);
   assert.equal(lock.update(true), true);
   lock.reset();
   assert.equal(lock.update(false), false);
@@ -148,25 +134,36 @@ function touchScene(t: TestContext) {
   return { world, player, touch, page };
 }
 
-await test('a second thumb switches a held turn to strafe and releasing it resumes steering', (t) => {
+await test('a second thumb can add to or counter a held turn without changing the walk', (t) => {
   const { world, player, touch } = touchScene(t);
   touch('pointerdown', 1, 300, 600);
-  touch('pointermove', 1, 244, 600);
+  touch('pointermove', 1, 340, 560);
   const rate = world.get(LookInput)!.turnRate;
-  assert.ok(rate < 0);
-  assert.deepEqual(world.get(MoveInput), { x: 0, y: 0, sprint: false });
-  world.set(Time, { delta: 0.02 });
-  updateLook(world);
-  updateLook(world);
-  assert.equal(player.get(Look)!.yaw, -rate * 0.04);
+  assert.ok(rate > 0);
+  const delta = 0.02;
+  world.set(Time, { delta });
   touch('pointerdown', 2, 100, 400);
-  assert.deepEqual(world.get(MoveInput), { x: -1, y: 0, sprint: false });
-  assert.deepEqual(world.get(LookInput), { dx: 0, dy: 0, turnRate: 0 });
+  assert.deepEqual(world.get(MoveInput), { x: 0, y: 1, sprint: false });
+  assert.deepEqual(world.get(LookInput), { dx: 0, dy: 0, turnRate: rate });
   updateLook(world);
-  assert.equal(player.get(Look)!.yaw, -rate * 0.04);
+  assert.equal(player.get(Look)!.yaw, -rate * delta);
+
+  for (const x of [130, 80]) {
+    const before = player.get(Look)!.yaw;
+    touch('pointermove', 2, x, 400);
+    const { dx } = world.get(LookInput)!;
+    touch('pointermove', 1, 340, 555);
+    updateLook(world);
+    const change = player.get(Look)!.yaw - before;
+    assert.ok(Math.abs(change + dx * LOOK_SENSITIVITY + rate * delta) < 1e-9);
+    assert.ok(x === 130 ? change < -rate * delta : change > 0);
+    assert.deepEqual(world.get(MoveInput), { x: 0, y: 1, sprint: false });
+    assert.deepEqual(world.get(LookInput), { dx: 0, dy: 0, turnRate: rate });
+  }
+  const before = player.get(Look)!.yaw;
   touch('pointerup', 2);
-  assert.equal(world.get(LookInput)!.turnRate, rate);
-  assert.equal(world.get(MoveInput)!.x, 0);
+  updateLook(world);
+  assert.equal(player.get(Look)!.yaw, before - rate * delta);
   touch('pointerdown', 3, 100, 400);
   touch('pointercancel', 3);
   assert.equal(world.get(LookInput)!.turnRate, rate);
@@ -195,16 +192,19 @@ await test('the first thumb keeps sprint through repeated swipes and steering ch
   t.mock.timers.tick(60);
   assert.deepEqual(world.get(MoveInput), { x: 0, y: 1, sprint: true });
   touch('pointermove', 1, 356, 600);
-  assert.deepEqual(world.get(MoveInput), { x: 1, y: 1, sprint: true });
+  const rate = world.get(LookInput)!.turnRate;
+  assert.ok(rate > 0);
+  assert.deepEqual(world.get(MoveInput), { x: 0, y: 1, sprint: true });
   touch('pointerup', 2);
   assert.deepEqual(world.get(MoveInput), { x: 0, y: 1, sprint: true });
-  assert.ok(world.get(LookInput)!.turnRate > 0);
+  assert.equal(world.get(LookInput)!.turnRate, rate);
   touch('pointerdown', 3, 250, 450);
-  assert.deepEqual(world.get(MoveInput), { x: 1, y: 1, sprint: true });
-  assert.deepEqual(world.get(LookInput), { dx: 0, dy: 0, turnRate: 0 });
+  assert.deepEqual(world.get(MoveInput), { x: 0, y: 1, sprint: true });
+  assert.deepEqual(world.get(LookInput), { dx: 0, dy: 0, turnRate: rate });
   touch('pointerup', 1);
   touch('pointermove', 3, 230, 450);
   assert.deepEqual(world.get(MoveInput), { x: 0, y: 0, sprint: false });
+  assert.equal(world.get(LookInput)!.turnRate, 0);
   assert.ok(world.get(LookInput)!.dx < 0);
   touch('pointerdown', 4, 80, 600);
   touch('pointermove', 4, 80, 544);
