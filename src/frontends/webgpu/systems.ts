@@ -48,8 +48,9 @@ export function renderWorld(world: World) {
   const submitted = performance.now();
   void renderer.gpu.device.queue.onSubmittedWorkDone().then(() => {
     const done = performance.now();
-    // A frame queued behind the one before it only started once that one finished.
-    governor.work(done - Math.max(submitted, finished));
+    // A frame queued behind the one before it only started once that one finished. How long
+    // it waited in that queue is the half of the frame rate that the frame times do not show.
+    governor.work(done - Math.max(submitted, finished), done - submitted);
     finished = done;
   });
 }

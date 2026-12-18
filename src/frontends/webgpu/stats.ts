@@ -40,8 +40,10 @@ export function createStats(world: World) {
       `cpu ${(spent / frames).toFixed(1)} ms`,
     ];
     if (governor) {
-      const { gpu, late } = governor.report;
+      const { gpu, late, behind } = governor.report;
       parts.push(`gpu ${gpu ? gpu.toFixed(1) : '?'} ms`, `late ${Math.round(100 * late)}%`);
+      // How long after a frame is sent the GPU is done with it. Past fifty it trails the hand.
+      parts.push(`behind ${Math.round(behind)} ms`);
       parts.push(`step ${step} (${changes - 1} changes)`);
     }
     if (targets) {

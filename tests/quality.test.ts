@@ -122,3 +122,79 @@ await test('a finer step the GPU times do not vouch for is tried after a longer 
   assert.equal(run(governor, clock, SMOOTH, 14, 10), 1);
   assert.equal(run(governor, clock, SMOOTH, 1, 10), 0);
 });
+
+/**
+ * A phone as Safari shows it: frames arrive on time whatever the GPU is doing, and work that
+ * takes longer than a refresh queues up behind the frame before it. `load` gives the GPU
+ * milliseconds of step zero at each frame. Returns what the walk was like.
+ */
+function walk(
+  governor: ReturnType<typeof createGovernor>,
+  costs: number[],
+  frames: number,
+  load: (frame: number) => number
+) {
+  let now = 0;
+  let free = 0;
+  let worst = 0;
+  let trailing = 0;
+  let changes = 0;
+  let finest = governor.step;
+  for (let frame = 0; frame < frames; frame++) {
+    now += SMOOTH;
+    const step = governor.frame(now);
+    if (step !== finest && step < finest) finest = step;
+    const work = (load(frame) * costs[step]!) / costs[0]!;
+    const started = Math.max(now, free);
+    const done = started + work;
+    // A light frame still reads as most of a refresh, as it does on the phone.
+    governor.work(Math.max(done - started, 12), Math.max(done - now, 12));
+    if (governor.step !== step) changes++;
+    free = done;
+    worst = Math.max(worst, done - now);
+    if (done - now > 60) trailing++;
+  }
+  return { worst, trailing, changes, finest };
+}
+
+const LADDER = MOBILE.steps.map(getStepCost);
+
+await test('a GPU that falls behind while frames still arrive on time costs a step within a second', () => {
+  const governor = createGovernor(LADDER, 0);
+  governor.frame(0);
+  // Eighteen milliseconds of work a frame: every frame is on time and each waits longer.
+  const { worst } = walk(governor, LADDER, 120, () => 18);
+  assert.equal(governor.step, 1);
+  assert.ok(worst < 90, `the GPU got ${worst.toFixed(0)} ms behind`);
+});
+
+await test('a step that keeps failing is tried less and less often', () => {
+  const governor = createGovernor(LADDER, 3);
+  governor.frame(0);
+  // Ten minutes on a phone that holds the second step and not the first.
+  const tenth = walk(governor, LADDER, 36000, () => 17.5);
+  assert.ok(governor.step >= 1);
+  assert.equal(tenth.finest, 0);
+  assert.ok(tenth.changes <= 16, `${tenth.changes} changes of step in ten minutes`);
+  assert.ok(tenth.trailing < 360, `${tenth.trailing} frames trailed the hand`);
+  assert.ok(tenth.worst < 90, `the GPU got ${tenth.worst.toFixed(0)} ms behind`);
+});
+
+await test('a few frames queued behind a loading chunk do not cost a step', () => {
+  const governor = createGovernor(LADDER, 1);
+  governor.frame(0);
+  // Seven heavy frames every four seconds, as when a row of chunks loads.
+  const { changes } = walk(governor, LADDER, 3600, (frame) => (frame % 240 < 7 ? 26 : 13));
+  assert.equal(changes <= 1, true);
+  assert.ok(governor.step <= 1);
+});
+
+await test('a step that fails where the view is heavy is found again where it is light', () => {
+  const governor = createGovernor(LADDER, 2);
+  governor.frame(0);
+  // A minute of heavy ground, then five of light.
+  walk(governor, LADDER, 3600, () => 30);
+  assert.ok(governor.step >= 2);
+  walk(governor, LADDER, 18000, () => 12);
+  assert.equal(governor.step, 0);
+});
