@@ -63,6 +63,7 @@ const VIEW_DEPTH_FORMAT: GPUTextureFormat = 'r16float';
 // Instance zero belongs to the building.
 const MAX_INSTANCES = 1 + 14 * (Math.ceil((2 * MODEL_RANGE) / CELL) + 3) ** 2;
 const BLOOM_LEVELS = 5;
+const COMPOSITE = BLOOM_LEVELS * 2 - 1;
 
 const JITTER_OFFSET = 56;
 const SHADOW_OFFSET = 60;
@@ -110,6 +111,7 @@ type Targets = {
     composite: GPUBindGroup;
   };
   shadeGroup: GPUBindGroup;
+  exposureGroup: GPUBindGroup;
   resolvedVelocity: GPUTextureView;
   /** The longest motion in each block of pixels, then in each tile of blocks. */
   motionQuads: GPUTextureView;
@@ -182,6 +184,7 @@ export type RendererContext = {
     sky: GPURenderPipeline;
     viewDepth: GPURenderPipeline;
     shade: GPURenderPipeline;
+    adaptExposure: GPUComputePipeline;
     motionQuads: GPURenderPipeline;
     motionTiles: GPURenderPipeline;
     threshold: GPURenderPipeline;
@@ -318,8 +321,11 @@ export async function createRenderer(
     alpha: { srcFactor: 'one', dstFactor: 'one' },
   };
 
-  const uniform = (size: number) =>
-    device.createBuffer({ size, usage: GPUBufferUsage.UNIFORM | GPUBufferUsage.COPY_DST });
+  const uniform = (size: number, extraUsage = 0) =>
+    device.createBuffer({
+      size,
+      usage: GPUBufferUsage.UNIFORM | GPUBufferUsage.COPY_DST | extraUsage,
+    });
 
   const instances = device.createBuffer({
     size: MAX_INSTANCES * INSTANCE_FLOATS * 4,
@@ -407,6 +413,10 @@ export async function createRenderer(
       shade: postPipeline('fsShade', HDR_FORMAT, undefined, {
         CONTACT_TAPS: quality.contactTaps,
       }),
+      adaptExposure: device.createComputePipeline({
+        layout: 'auto',
+        compute: { module: postModule, entryPoint: 'adaptExposure' },
+      }),
       motionQuads: postPipeline('fsMotionQuads', VELOCITY_FORMAT),
       motionTiles: postPipeline('fsMotionTiles', VELOCITY_FORMAT),
       threshold: postPipeline('fsThreshold', HDR_FORMAT),
@@ -419,7 +429,9 @@ export async function createRenderer(
       cells,
       instances,
       // Threshold, each downsample, each upsample, then the composite
-      post: Array.from({ length: BLOOM_LEVELS * 2 }, () => uniform(POST_FLOATS * 4)),
+      post: Array.from({ length: COMPOSITE + 1 }, (_, i) =>
+        uniform(POST_FLOATS * 4, i === COMPOSITE ? GPUBufferUsage.STORAGE : 0)
+      ),
     },
     samplers: {
       linear: device.createSampler({
@@ -432,7 +444,8 @@ export async function createRenderer(
     frameData: new Float32Array(FRAME_FLOATS),
     previousView: new Float32Array(16),
     motion,
-    postData: new Float32Array(POST_FLOATS),
+    // The GPU keeps the last two floats (meter and adaptation) across frames and resizes.
+    postData: new Float32Array(POST_FLOATS - 2),
   };
 }
 
@@ -671,7 +684,7 @@ export function createTargets(renderer: RendererContext, width: number, height: 
   const fog = renderer.lighting.createFog(renderWidth, renderHeight);
   const shadedTexture = resolved(HDR_FORMAT);
   const shaded = shadedTexture.createView();
-  const postBuffer = buffers.post[BLOOM_LEVELS * 2 - 1]!;
+  const postBuffer = buffers.post[COMPOSITE]!;
   const viewDepth = resolved(VIEW_DEPTH_FORMAT).createView();
   const viewDepthGroup = device.createBindGroup({
     layout: pipelines.viewDepth.getBindGroupLayout(0),
@@ -685,6 +698,14 @@ export function createTargets(renderer: RendererContext, width: number, height: 
       { binding: 2, resource: samplers.linear },
       { binding: 6, resource: fog.view },
       { binding: 7, resource: viewDepth },
+    ],
+  });
+  const exposureGroup = device.createBindGroup({
+    layout: pipelines.adaptExposure.getBindGroupLayout(0),
+    entries: [
+      { binding: 1, resource: shaded },
+      { binding: 2, resource: samplers.linear },
+      { binding: 8, resource: { buffer: postBuffer } },
     ],
   });
   const velocityTexture = resolved(VELOCITY_FORMAT);
@@ -818,6 +839,7 @@ export function createTargets(renderer: RendererContext, width: number, height: 
     depth: depthTexture.createView(),
     shaded,
     shadeGroup,
+    exposureGroup,
     upscaled,
     resolvedVelocity,
     motionQuads,
@@ -947,7 +969,9 @@ export function drawFrame(renderer: RendererContext, world: World) {
     8
   );
   post[12] = shutter;
-  device.queue.writeBuffer(buffers.post[BLOOM_LEVELS * 2 - 1]!, 0, post);
+  // Hold the current exposure through the door flash and brief circuit outages.
+  post[13] = cycle.power === 1 && outage.power === 1 ? Math.max(0, time.delta) : 0;
+  device.queue.writeBuffer(buffers.post[COMPOSITE]!, 0, post);
 
   const encoder = device.createCommandEncoder();
   frame.set(
@@ -1046,6 +1070,13 @@ export function drawFrame(renderer: RendererContext, world: World) {
 
   screen(targets.viewDepth, pipelines.viewDepth, targets.viewDepthGroup);
   screen(targets.shaded, pipelines.shade, targets.shadeGroup);
+  if (!settings.debug) {
+    const adapt = encoder.beginComputePass({ label: 'Eye adaptation' });
+    adapt.setPipeline(pipelines.adaptExposure);
+    adapt.setBindGroup(0, targets.exposureGroup);
+    adapt.dispatchWorkgroups(1);
+    adapt.end();
+  }
   if (shutter > 0) {
     screen(targets.motionQuads, pipelines.motionQuads, targets.quadGroup);
     screen(targets.motionTiles, pipelines.motionTiles, targets.tileGroup);

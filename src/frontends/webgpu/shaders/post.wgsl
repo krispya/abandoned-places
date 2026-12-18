@@ -7,8 +7,11 @@ struct Post {
   params: vec4f,
   // barrel distortion, motion tile width in pixels, light falloff, grain
   lens: vec4f,
-  // shutter fraction
-  motion: vec4f,
+  shutter: f32,
+  delta: f32,
+  // Persistent exposure history in stops, initially zero.
+  meter: f32,
+  adaptation: f32,
 };
 
 @group(0) @binding(0) var<uniform> post: Post;
@@ -20,6 +23,8 @@ struct Post {
 @group(0) @binding(6) var air: texture_3d<f32>;
 // Linear view depth on its own, copied out of the scene's alpha.
 @group(0) @binding(7) var viewDepth: texture_2d<f32>;
+// The compute pass updates the same buffer the composite reads as a uniform.
+@group(0) @binding(8) var<storage, read_write> eye: Post;
 
 // Depth pairs read around each pixel for contact shading.
 override CONTACT_TAPS: i32 = 9;
@@ -43,6 +48,43 @@ fn vs(@builtin(vertex_index) vertex: u32) -> ScreenOut {
 @fragment
 fn fsViewDepth(in: ScreenOut) -> @location(0) f32 {
   return textureLoad(source, vec2i(in.clip.xy), 0).a;
+}
+
+// One workgroup meters the shaded scene before bloom and the wake-up fade.
+var<workgroup> readings: array<vec3f, 256>;
+
+@compute @workgroup_size(16, 16)
+fn adaptExposure(@builtin(local_invocation_id) id: vec3u, @builtin(local_invocation_index) i: u32) {
+  let uv = (vec2f(id.xy) + 0.5) / 16.0;
+  let offset = 2.0 * uv - 1.0;
+  let weight = 1.0 - 0.5 * dot(offset, offset);
+  // A centre-weighted geometric mean limits the influence of individual tubes.
+  let color = textureSampleLevel(source, linearSampler, uv, 0.0).rgb;
+  let light = luminanceOf(color);
+  // Count bright sources separately so a dark ceiling cannot hide a lamp in direct view.
+  let highlights = smoothstep(1.0, 4.0, light) * weight * weight;
+  readings[i] = vec3f(log2(clamp(light, 0.004, 0.5)), 1.0, highlights) * weight;
+  for (var stride = 128u; stride > 0u; stride /= 2u) {
+    workgroupBarrier();
+    if (i < stride) {
+      readings[i] += readings[i + stride];
+    }
+  }
+  if (i == 0u) {
+    // Leave normal office light alone and preserve the contrast between rooms.
+    let ev = log2(0.115) - readings[0].x / readings[0].y;
+    let correction = sign(ev) * max(0.0, abs(ev) - 0.22) * 0.6;
+    let directLight = smoothstep(0.03, 0.18, readings[0].z / readings[0].y);
+    let desired = mix(clamp(correction, -0.48, 0.75), -0.48, directLight);
+    // Soften passing glances, then open slowly in the dark and recover faster in light.
+    eye.meter = mix(eye.meter, desired, 1.0 - exp(-5.0 * eye.delta));
+    let rate = select(0.68, 1.75, eye.meter < eye.adaptation);
+    eye.adaptation = mix(eye.adaptation, eye.meter, 1.0 - exp(-rate * eye.delta));
+    eye.params.x *= exp2(eye.adaptation);
+    // Bright sources flare while the eye is still adjusted to a darker view.
+    let glare = smoothstep(0.08, 0.65, eye.adaptation - eye.meter);
+    eye.params.y *= 1.0 + 1.6 * glare;
+  }
 }
 
 // Keeps only what is bright enough to bloom
@@ -206,7 +248,7 @@ fn fsMotionTiles(in: ScreenOut) -> @location(0) vec2f {
 
 // Pixels per frame to the pixels swept while the shutter is open.
 fn exposed(motion: vec2f) -> vec2f {
-  return clamp(motion * post.motion.x, vec2f(-128.0), vec2f(128.0));
+  return clamp(motion * post.shutter, vec2f(-128.0), vec2f(128.0));
 }
 
 // How much of a pixel at offset d is covered by the shutter path [-v, v]?
