@@ -87,7 +87,23 @@ fn turned(v: vec2f) -> vec2f {
   return vec2f(v.x*tapTurn.x - v.y*tapTurn.y, v.x*tapTurn.y + v.y*tapTurn.x);
 }
 
-fn propVisibility(p: vec3f, light: ShadowView) -> f32 {
+// How fast the depth of a flat surface changes across its light's tile, in metres for
+// each width of the tile. The side of a case under a panel is all but edge on to the map:
+// one texel can span a hand's height of it.
+fn depthSlope(p: vec3f, n: vec3f, source: vec4f, q: vec4f, uv: vec2f) -> vec2f {
+  let across = normalize(cross(n, select(vec3f(0.0,1.0,0.0), vec3f(1.0,0.0,0.0), abs(n.y) > 0.7)));
+  let along = cross(n, across);
+  let a = projectShadow(p + 0.02*across, source);
+  let b = projectShadow(p + 0.02*along, source);
+  let ua = 0.5 + a.xy * (0.5 / max(a.w,0.001)) - uv;
+  let ub = 0.5 + b.xy * (0.5 / max(b.w,0.001)) - uv;
+  let za = a.z - q.z;
+  let zb = b.z - q.z;
+  let area = ua.x*ub.y - ua.y*ub.x;
+  return vec2f(za*ub.y - zb*ua.y, zb*ua.x - za*ub.x) / select(max(area,1e-9), min(area,-1e-9), area < 0.0);
+}
+
+fn propVisibility(p: vec3f, n: vec3f, light: ShadowView) -> f32 {
   let tile = light.tile;
   if (tile.z == 0.0) { return 1.0; }
   let q = projectShadow(p,light.source);
@@ -109,13 +125,19 @@ fn propVisibility(p: vec3f, light: ShadowView) -> f32 {
   let rise = min(1.1,q.z*0.45);
   let search = max(tile.w, min(0.035, slope * select(rise, rise / (q.z - rise), panel)));
   let centre = tile.xy + uv * tile.z;
-  let depth = q.z - 0.018;
+  let flat = q.z - 0.018;
   // Most surfaces have nothing between them and the light. One lookup says so. The sun's
   // search is wider than the cover map allows for.
   if (light.source.w >= 1.0) {
     let cover = textureLoad(propCover, vec2i(centre * vec2f(textureDimensions(propCover))), 0);
-    if (depth <= cover * DEPTH_SPAN) { return 1.0; }
+    if (flat <= cover * DEPTH_SPAN) { return 1.0; }
   }
+  // A tap aside from the surface point is compared with the surface's own plane under that
+  // tap, where the plane climbs towards the light, so a flat face cannot shade itself. Where
+  // it falls away the surface point's own depth stands: nothing below it is in its light.
+  // A texel's depth is taken at its middle, up to a texel from where it is read.
+  let grade = depthSlope(p,n,light.source,q,uv);
+  let depth = flat - min(4.0, (abs(grade.x)+abs(grade.y)) * tile.w);
   let size = vec2f(textureDimensions(propDepth));
   var total = 0.0;
   var count = 0.0;
@@ -124,9 +146,9 @@ fn propVisibility(p: vec3f, light: ShadowView) -> f32 {
     // large search disk. The remaining taps find more distant silhouettes.
     let near = i < 4;
     let reach = select(search*1.2*inverseSqrt(f32(BLOCKER_TAPS-4)), 2.5*tile.w*0.5, near);
-    let offset = select(turned(SPIRAL[max(i-4,0)]), SPIRAL[i], near) * (reach * tile.z);
-    let sampleDepth = textureLoad(propDepth,vec2i((centre+offset)*size),0) * DEPTH_SPAN;
-    if (sampleDepth < depth) {
+    let aside = select(turned(SPIRAL[max(i-4,0)]), SPIRAL[i], near) * reach;
+    let sampleDepth = textureLoad(propDepth,vec2i((centre+aside*tile.z)*size),0) * DEPTH_SPAN;
+    if (sampleDepth < depth + min(0.0,dot(grade,aside))) {
       total += sampleDepth;
       count += 1.0;
     }
@@ -140,9 +162,11 @@ fn propVisibility(p: vec3f, light: ShadowView) -> f32 {
   let widening = select(1.0, 1.0 / max(blocker,0.1), panel);
   let width = clamp(slope * (q.z-blocker) * widening, tile.w, 0.055);
   var lit = 0.0;
-  let step = width * tile.z * inverseSqrt(f32(FILTER_TAPS));
+  let step = width * inverseSqrt(f32(FILTER_TAPS));
   for (var i=0; i<FILTER_TAPS; i++) {
-    lit += textureSampleCompareLevel(propDepth,shadowSampler,centre+turned(SPIRAL[i])*step,depth/DEPTH_SPAN);
+    let aside = turned(SPIRAL[i]) * step;
+    lit += textureSampleCompareLevel(propDepth,shadowSampler,centre+aside*tile.z,
+      (depth + min(0.0,dot(grade,aside)))/DEPTH_SPAN);
   }
   return mix(1.0, lit/f32(FILTER_TAPS), smoothstep(0.06,0.14,border));
 }

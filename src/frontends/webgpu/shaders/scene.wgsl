@@ -462,7 +462,7 @@ fn fs(in: VertexOut, @builtin(front_facing) front: bool) -> SceneOutput {
     let skyVisible = transmission(p,top,true);
     if (skyVisible > 0.0) {
       unblocked += luminance(sun) * skyVisible;
-      diffuse += sun * skyVisible * propVisibility(p, frame.lights[0]);
+      diffuse += sun * skyVisible * propVisibility(p, geometric, frame.lights[0]);
     }
   }
   // Oblique light through the slats of the west window in the office.
@@ -470,7 +470,7 @@ fn fs(in: VertexOut, @builtin(front_facing) front: bool) -> SceneOutput {
     let sun = windowLight(p,0.0) * max(0.0,dot(n,windowDirection()));
     if (sun.r > 0.0) {
       unblocked += luminance(sun);
-      diffuse += sun * propVisibility(p,frame.lights[1]);
+      diffuse += sun * propVisibility(p,geometric,frame.lights[1]);
     }
   }
   let nearest = vec2i(round((p.xz / CELL - 0.5) * 0.5)) * 2;
@@ -515,7 +515,7 @@ fn fs(in: VertexOut, @builtin(front_facing) front: bool) -> SceneOutput {
       let shadow = frame.lights[2 + (tile.y + 2) * 5 + tile.x + 2];
       let offset = abs(q.xz-frame.cameraPos.xz);
       let fade = smoothstep(4.0*CELL,5.0*CELL,max(offset.x,offset.y));
-      strength *= mix(propVisibility(p,shadow),1.0,fade);
+      strength *= mix(propVisibility(p,geometric,shadow),1.0,fade);
     }
     let visible = incident * strength;
     diffuse += visible * ff;
