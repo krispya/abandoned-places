@@ -306,7 +306,11 @@ fn fs(in: VertexOut, @builtin(front_facing) front: bool) -> SceneOutput {
   if (paper) {
     // The mirrored halves of a fold differ by a multiple of 40 cells.
     // Repeating every eight planes keeps their weathering in register.
-    let plane = round(dot(in.worldPos / CELL - 0.5, in.normal));
+    // A roll follows its wall onto the rounded edge. Keep the plane
+    // fixed until the mitre where the other wall's UVs begin.
+    let side = select(vec3f(0,0,1),vec3f(1,0,0),abs(in.normal.x) > abs(in.normal.z));
+    let axis = select(side,vec3f(0,1,0),abs(in.normal.y) > 0.5);
+    let plane = round(dot(in.worldPos / CELL - 0.5, axis * sign(in.normal)));
     batch = plane - 8.0 * floor(plane / 8.0);
     roll = paperOffset(metres, batch);
   }

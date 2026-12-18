@@ -15,9 +15,12 @@ import {
   WALL_THICKNESS,
 } from '../../level/maze.ts';
 import type { ChunkPlan } from '../../level/traits.ts';
+import { CASING, doorFrame, Sides, upright } from './bevels.ts';
 import { VERTEX_FLOATS } from './gpu.ts';
 import type { Wall } from './visibility.ts';
 
+const WALL_RADIUS = 0.008;
+const TRIM_RADIUS = 0.004;
 const TRIM_HEIGHT = 0.09;
 const TRIM_DEPTH = 0.012;
 // A corner pillar with its trim extends furthest beyond the chunk boundary.
@@ -37,12 +40,15 @@ export function buildChunkMesh(
   const groups = new Map<number, number[]>();
   let folded: [number, number] | undefined;
   let drop = 0;
-  function floorFace(name: MaterialName, points: Vector[]) {
+  function surface(name: MaterialName) {
     const id = materialId(name);
     const group = groups.get(id) ?? [];
     groups.set(id, group);
+    return { vertices, group, tile: tileOf(id), folded };
+  }
+  function floorFace(name: MaterialName, points: Vector[]) {
+    const { group, tile } = surface(name);
     const idx = vertices.length / VERTEX_FLOATS;
-    const tile = tileOf(id);
     const down = vec3.subtract(vec3.create(), points[1]!, points[0]!);
     const across = vec3.subtract(vec3.create(), points.at(-1)!, points[0]!);
     const normal = vec3.cross(vec3.create(), down, across);
@@ -63,11 +69,8 @@ export function buildChunkMesh(
     width: number,
     height: number
   ) {
-    const id = materialId(name);
-    const group = groups.get(id) ?? [];
-    groups.set(id, group);
+    const { group, tile } = surface(name);
     const idx = vertices.length / VERTEX_FLOATS;
-    const tile = tileOf(id);
     const normal = [0, 0, 0];
     normal[axis] = sign;
     for (const [du, dv] of [
@@ -114,16 +117,36 @@ export function buildChunkMesh(
     }
   }
   // Wrap the baseboard around exposed ends as well as the long sides.
-  // Starting the paper above it keeps both materials off each other's faces.
-  function wallSection(paper: MaterialName, x: number, z: number, w: number, d: number) {
-    // Only solid, full-height pieces occlude. Leave the doorway and its frame clear.
+  function wallSection(
+    paper: MaterialName,
+    x: number,
+    z: number,
+    w: number,
+    d: number,
+    sides: number,
+    height: number
+  ) {
+    // The visibility test already insets the occluder by a centimetre.
     walls.push({ x, z, halfX: w, halfZ: d });
-    const h = (WALL_HEIGHT - TRIM_HEIGHT) / 2;
-    block(paper, x, TRIM_HEIGHT + h, z, w, h, d);
-    block('trim', x, TRIM_HEIGHT / 2, z, w + TRIM_DEPTH, TRIM_HEIGHT / 2, d + TRIM_DEPTH);
-    // The old skirting line stays level above the new wood panelling.
-    if (drop) block('panelling', x, -drop / 2, z, w, drop / 2, d);
+    upright(surface(paper), x, z, w, d, TRIM_HEIGHT, height, sides, WALL_RADIUS);
+    upright(
+      surface('trim'),
+      x,
+      z,
+      w + TRIM_DEPTH,
+      d + TRIM_DEPTH,
+      0,
+      TRIM_HEIGHT,
+      sides,
+      TRIM_RADIUS,
+      true
+    );
+    if (drop) {
+      upright(surface('panelling'), x, z, w, d, -drop, 0, sides, WALL_RADIUS);
+      face('trim', [x, 0, z], 1, -1, w + TRIM_DEPTH, d + TRIM_DEPTH);
+    }
   }
+
   const half = CELL / 2,
     t = WALL_THICKNESS / 2;
   function wall(
@@ -132,7 +155,9 @@ export function buildChunkMesh(
     alongX: boolean,
     edge: Edge,
     door: boolean,
-    paper: MaterialName
+    paper: MaterialName,
+    height: number,
+    index: number
   ) {
     if (edge === Edge.open) return;
     const part = (
@@ -148,39 +173,51 @@ export function buildChunkMesh(
       else block(name, x + inset, y, z + offset, d, h, w);
     };
     const opening = DOOR_WIDTH / 2;
-    const casing = 0.066;
+    const step = alongX ? 1 : CHUNK_CELLS;
+    const column = alongX ? index % CHUNK_CELLS : Math.floor(index / CHUNK_CELLS);
+    const continues = (i: number) => {
+      const next = plan.cells[i];
+      if (!next || drop || height > WALL_HEIGHT) return false;
+      return (alongX ? next.north : next.east) !== Edge.open;
+    };
+    // At a chunk boundary either neighbour may unload, so keep both ends.
+    const lower = column === 0 || !continues(index - step);
+    const upper = column === CHUNK_CELLS - 1 || !continues(index + step);
     const side = (offset: number, width: number) => {
-      if (alongX) wallSection(paper, x + offset, z, width, t);
-      else wallSection(paper, x, z + offset, t, width);
+      const left = offset <= 0 && lower;
+      const right = offset >= 0 && upper;
+      if (alongX) {
+        const sides = Sides.north | Sides.south | (left ? Sides.west : 0) | (right ? Sides.east : 0);
+        wallSection(paper, x + offset, z, width, t, sides, height);
+      } else {
+        const sides = Sides.east | Sides.west | (left ? Sides.south : 0) | (right ? Sides.north : 0);
+        wallSection(paper, x, z + offset, t, width, sides, height);
+      }
     };
     if (edge === Edge.wall) side(0, half + t);
     else {
       // The casing hides the end of the trim. Only the frame has faces
       // on the inside of the jambs and lintel.
-      const cutout = opening + casing;
-      const top = DOOR_HEIGHT + casing;
+      const cutout = opening + CASING;
+      const top = DOOR_HEIGHT + CASING;
       const w = (half + t - cutout) / 2;
       for (const sign of [-1, 1]) side(sign * (w + cutout), w);
-      part(paper, 0, (WALL_HEIGHT + top) / 2, 0, cutout, (WALL_HEIGHT - top) / 2, t);
+      // The lintel and the two sides close the space above the door.
+      for (const sign of [-1, 1]) {
+        const pos: Vector = alongX
+          ? [x, (height + top) / 2, z + sign * t]
+          : [x + sign * t, (height + top) / 2, z];
+        face(paper, pos, alongX ? 2 : 0, sign, cutout, (height - top) / 2);
+      }
     }
     if (edge === Edge.doorway || door) {
       // A false door has a solid wall behind it and casing on just one side.
       const inset = door ? -t : 0;
       const depth = door ? 0.032 : t + 0.024;
-      for (const sign of [-1, 1])
-        part(
-          'frame',
-          sign * (opening + casing / 2),
-          DOOR_HEIGHT / 2,
-          inset,
-          casing / 2,
-          DOOR_HEIGHT / 2,
-          depth
-        );
-      part('frame', 0, DOOR_HEIGHT + casing / 2, inset, opening + casing, casing / 2, depth);
+      doorFrame(surface('frame'), x, z, alongX, inset, depth);
     }
     if (edge === Edge.doorway && alongX) {
-      part('metal', 0, 0.006, 0, opening, 0.006, t + 0.05);
+      upright(surface('metal'), x, z, opening, t + 0.05, 0, 0.012, Sides.all, 0.0025, true);
     }
     if (door) {
       part('door', 0, DOOR_HEIGHT / 2, -t - 0.012, opening, DOOR_HEIGHT / 2, 0.012);
@@ -229,14 +266,10 @@ export function buildChunkMesh(
     if (cell.north === Edge.open) step(x, z + half, 2, cell.height, cell.northHeight);
     if (cell.light > 0)
       face('panel', [x, cell.height - 0.008, z], 1, -1, PANEL_HALF_SIZE, PANEL_HALF_SIZE);
-    wall(x + half, z, false, cell.east, false, cell.wall);
-    wall(x, z + half, true, cell.north, cell.door, cell.wall);
-    // Only the part up to WALL_HEIGHT occludes, even under a higher ceiling.
-    const east = (Math.max(cell.height, cell.eastHeight) - WALL_HEIGHT) / 2;
-    const north = (Math.max(cell.height, cell.northHeight) - WALL_HEIGHT) / 2;
-    if (cell.east && east > 0) block(cell.wall, x + half, WALL_HEIGHT + east, z, t, east, half + t);
-    if (cell.north && north > 0)
-      block(cell.wall, x, WALL_HEIGHT + north, z + half, half + t, north, t);
+    const east = Math.max(WALL_HEIGHT, cell.height, cell.eastHeight);
+    const north = Math.max(WALL_HEIGHT, cell.height, cell.northHeight);
+    wall(x + half, z, false, cell.east, false, cell.wall, east, i);
+    wall(x, z + half, true, cell.north, cell.door, cell.wall, north, i);
     if (cell.outlook) {
       const sill = cell.outlook === 'gallery' ? 0.76 : 0.14;
       const top = cell.outlook === 'gallery' ? 3.06 : WALL_HEIGHT;
@@ -257,7 +290,19 @@ export function buildChunkMesh(
         block('frame', left + 0.108, 1.65 + 0.08 * i, z, 0.037, 0.013, 0.966);
       for (const side of [-1, 1])
         block('trim', left + 0.148, 1.65, z + side * 0.69, 0.005, 0.69, 0.006);
-      block('frame', left + 0.115, 0.925, z, 0.115, 0.028, 1.02);
+      upright(
+        surface('frame'),
+        left + 0.115,
+        z,
+        0.115,
+        1.02,
+        0.897,
+        0.953,
+        Sides.all,
+        TRIM_RADIUS,
+        true
+      );
+      face('frame', [left + 0.115, 0.897, z], 1, -1, 0.115, 1.02);
     }
     if (cell.detail === 'workstation') {
       const back = z - half + t;
@@ -304,12 +349,29 @@ export function buildChunkMesh(
       const w = cell.height === HALL_HEIGHT ? HALL_COLUMN : PILLAR_HALF_SIZE;
       // A post straddles four floor and ceiling sections.
       drop = MAX_DROP;
-      wallSection('wallpaper', x + half, z + half, w, w);
-      const rise = ((cell.pillarTop ?? cell.height) - WALL_HEIGHT) / 2;
-      if (rise > 0) block('wallpaper', x + half, WALL_HEIGHT + rise, z + half, w, rise, w);
+      wallSection(
+        'wallpaper',
+        x + half,
+        z + half,
+        w,
+        w,
+        Sides.all,
+        Math.max(WALL_HEIGHT, cell.pillarTop ?? cell.height)
+      );
       if (cell.height === HALL_HEIGHT) {
         block('frame', x + half, HALL_HEIGHT - 0.19, z + half, w + 0.16, 0.19, w + 0.16);
-        block('trim', x + half, 0.21, z + half, w + 0.027, 0.21, w + 0.027);
+        upright(
+          surface('trim'),
+          x + half,
+          z + half,
+          w + 0.027,
+          w + 0.027,
+          0,
+          0.42,
+          Sides.all,
+          TRIM_RADIUS,
+          true
+        );
       }
     }
   });
