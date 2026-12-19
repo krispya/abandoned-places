@@ -21,6 +21,7 @@ import {
   WALL_THICKNESS,
   createMaze,
   createSampler,
+  isFailing,
   lightColor,
   type Cell,
 } from './maze.ts';
@@ -125,7 +126,7 @@ export function bounceLight(
       if (!source.floor) continue;
       const [r, g, b] = lightColor(source.hue);
       const area = source.light < 0 ? ((2 * PANEL_HALF_SIZE) / CELL) ** 2 : 1;
-      const strength = sky ? area : source.intensity * (source.light === 2 ? 0.45 : 1);
+      const strength = sky ? area : source.intensity * (isFailing(source.light) ? 0.45 : 1);
       let circuit = source.circuit ? circuits?.get(source.circuit) : undefined;
 
       _reached.fill(0);
@@ -352,13 +353,13 @@ export const levelActions = createActions((world) => {
             halfSize: [PANEL_HALF_SIZE, PANEL_HALF_SIZE],
             color: lightColor(here.hue),
             intensity: here.intensity * PANEL_RADIANCE,
-            switched: here.light === 3,
+            switched: here.light >= 3,
             circuit: here.circuit ?? 0,
             reserve: here.reserve ?? 0,
           }),
           InChunk(chunk)
         );
-        if (here.light === 2) light.add(Flicker({ seed: lightSeed(x, z) }));
+        if (isFailing(here.light)) light.add(Flicker({ seed: lightSeed(x, z) }));
       }
       for (const prop of here.props) {
         const rotation = prop.rotation ?? yawOf(prop.yaw ?? 0);

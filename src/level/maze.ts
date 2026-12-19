@@ -68,8 +68,11 @@ export type Cell = {
   pillarTop?: number;
   /** A door that leads nowhere hangs on the north wall. */
   door: boolean;
-  /** -1 is open to the sky, 0 unlit, 1 steady, 2 failing, 3 on the doorway circuit. */
-  light: -1 | 0 | 1 | 2 | 3;
+  /**
+   * -1 is open to the sky, 0 unlit, 1 steady, 2 failing, 3 on the doorway circuit, 4 failing
+   * on the doorway circuit.
+   */
+  light: -1 | 0 | 1 | 2 | 3 | 4;
   /** A faint draught that stirs the leaves. */
   breeze?: boolean;
   /** A panel on an intermittent room circuit. */
@@ -146,6 +149,9 @@ const TUBE_HUES = ROOM_COLORS.map(([r, g, b], hue) => {
 });
 
 export const lightColor = (hue: number): Color => LIGHT_COLORS[hue] ?? LIGHT_COLORS[0]!;
+
+/** Whether a light of this kind stutters, with half its tubes dead. */
+export const isFailing = (light: Cell['light']) => light === 2 || light === 4;
 
 function tubeHue(layout: Layout, room: Room, x: number, z: number, hue: number) {
   const shades = TUBE_HUES[hue]!;
@@ -228,6 +234,12 @@ function lightPanel(cell: Cell, room: Room, x: number, z: number, layout: Layout
       } else if (layout.anteroom === 'hall') {
         cell.hue = 5;
         cell.intensity = 1.35;
+        // The last panel before the window wall is on its way out. It leaves the far end of
+        // the hall to the glow of the window and to what reaches it from the door.
+        if (z === ((room.z + 2) & ~1)) {
+          cell.light = 4;
+          cell.intensity = 0.4;
+        }
       } else if (layout.anteroom === 'waiting') {
         cell.hue = 1;
         cell.intensity = 0.76;

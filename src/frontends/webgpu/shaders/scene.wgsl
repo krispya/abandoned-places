@@ -113,7 +113,7 @@ fn supply(cell: Cell) -> f32 {
 }
 
 fn panelPower(cell: Cell, roomPower: f32, officePower: f32) -> f32 {
-  let cut = select(roomPower, frame.anteroom.x, cell.panel.w == 3.0);
+  let cut = select(roomPower, frame.anteroom.x, cell.panel.w >= 3.0);
   return supply(cell) * select(cut, officePower, cell.reserve.w == 1.0);
 }
 
@@ -123,10 +123,15 @@ fn recoloured(light: vec3f, share: f32) -> vec3f {
   return mix(light, luminance(light) * frame.chroma.rgb, frame.chroma.a * share);
 }
 
+// Kinds 2 and 4 are on their way out. 4 is also on the doorway circuit, as 3 is.
+fn failing(cell: Cell) -> bool {
+  return cell.panel.w == 2.0 || cell.panel.w == 4.0;
+}
+
 // Keep the light and its ballast in step with level/flicker.ts.
 fn radiance(index: vec2i, cell: Cell) -> vec3f {
   let panel = vec4f(recoloured(cell.panel.rgb, cell.circuit.w), cell.panel.w);
-  if (panel.w != 2.0) { return panel.rgb; }
+  if (!failing(cell)) { return panel.rgb; }
   let seed = pcg(pcg(bitcast<u32>(index.x)) + bitcast<u32>(index.y));
   let time = frame.cameraPos.w;
   let spell = u32(floor(time * 0.45 + f32(seed & 255u) / 256.0));
@@ -464,7 +469,7 @@ fn fs(in: VertexOut, @builtin(front_facing) front: bool) -> SceneOutput {
   if (material.emissive.w > 0.5) {
     let index = vec2i(floor(in.worldPos.xz / CELL));
     let cell = cellAt(index);
-    let glow = diffuser(in.uv, radiance(index, cell), cell.panel.w == 2.0) * panelPower(cell, roomPower, officePower);
+    let glow = diffuser(in.uv, radiance(index, cell), failing(cell)) * panelPower(cell, roomPower, officePower);
     return sceneOutput(in, mix(HALL_FOG * roomPower, glow, haze) * lightScale);
   }
 

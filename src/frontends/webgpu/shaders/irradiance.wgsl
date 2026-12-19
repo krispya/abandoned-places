@@ -149,7 +149,7 @@ fn reflectedLight(hit: SurfaceHit) -> vec3f {
     if (cosines <= 0.0 || v.y <= 0.0 || d2 > 100.0) { continue; }
     let area = 4.0 * PANEL_HALF_SIZE * PANEL_HALF_SIZE;
     let form = (cosines / d2) * area / (PI*d2 + area);
-    let steady = select(1.0,0.45,cell.panel.w == 2.0);
+    let steady = select(1.0,0.45,failing(cell));
     energy += recoloured(cell.panel.rgb, cell.circuit.w) * (form * transmission(p,q,false) * supply(cell) * steady);
   }
   if (inOffice(p)) {

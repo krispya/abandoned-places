@@ -400,7 +400,10 @@ await test('every anteroom keeps the only office exit and the routes around the 
       let sideLights = 0;
       for (let row = -4; row >= room.z; row -= 2) {
         const panel = cellAt(plan, 0, row);
-        assert.equal(panel.light, 3);
+        // The hall's last panel before the window wall is failing, on the same circuit.
+        const failing = variant === 'hall' && row === ((room.z + 2) & ~1);
+        assert.equal(panel.light, failing ? 4 : 3);
+        if (variant === 'hall') assert.equal(panel.intensity, failing ? 0.4 : 1.35);
         assert.equal(!!panel.reserve, row === -6, 'one reserve panel beyond the partition');
         for (const x of [-2, 2]) {
           const side = cellAt(plan, x, row);

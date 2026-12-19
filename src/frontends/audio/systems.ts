@@ -70,9 +70,9 @@ export function updateHums(world: World) {
     const mains = locked ? power + (1 - power) * light.reserve : light.switched ? power : 1;
     const supply = light.circuit === outage.circuit ? mains * outage.power : mains;
     const level = supply * (seed === undefined ? 1 : flickerAt(seed, elapsed));
-    if (light.switched && hum.level === 0 && level > 0 && Math.floor(p.$2 / CELL) === -4)
-      playStrike(rig, hum);
-    if (hum.failing && level - hum.level > 0.35) playStrike(rig, hum);
+    // One strike a frame, even where the panel by the door is also the failing one.
+    const restored = light.switched && hum.level === 0 && level > 0 && Math.floor(p.$2 / CELL) === -4;
+    if (restored || (hum.failing && level - hum.level > 0.35)) playStrike(rig, hum);
     hum.level = level;
     hum.gain.gain.setTargetAtTime(
       Math.min(1, (8 - distance) / 2) * (hum.failing ? 0.25 * supply + level * 1.1 : level),

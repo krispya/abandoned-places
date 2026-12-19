@@ -11,6 +11,7 @@ import {
   cellAt,
   createMaze,
   createSampler,
+  isFailing,
   lightColor,
   type Cell,
 } from '../src/level/maze.ts';
@@ -38,7 +39,7 @@ function plainBounce(cell: (x: number, z: number) => Cell, originX: number, orig
       if ((source.light === 0 && !sky) || !source.floor) continue;
       const [r, g, b] = lightColor(source.hue);
       const area = source.light < 0 ? ((2 * PANEL_HALF_SIZE) / CELL) ** 2 : 1;
-      const strength = sky ? area : source.intensity * (source.light === 2 ? 0.45 : 1);
+      const strength = sky ? area : source.intensity * (isFailing(source.light) ? 0.45 : 1);
       const reached = new Set([`${lx},${lz}`]);
       const queue: [number, number, number][] = [[lx, lz, 0]];
       for (const [x, z, steps] of queue) {
