@@ -18,8 +18,8 @@ importers:
         specifier: 0.16.0
         version: 0.16.0
       koota:
-        specifier: 0.7.0-canary.66e7f9e
-        version: 0.7.0-canary.66e7f9e(vite@8.4.3(@types/node@26.6.12))
+        specifier: 0.7.0-canary.b6d5d2c
+        version: 0.7.0-canary.b6d5d2c(vite@8.4.3(@types/node@26.6.12))
       math:
         specifier: 0.0.0-canary-20261216-4fdbb02a
         version: 0.0.0-canary-20261216-4fdbb02a
@@ -493,8 +493,8 @@ packages:
       three:
         optional: true
 
-  koota@0.7.0-canary.66e7f9e:
-    resolution: {integrity: sha512-77WEduEt3Lbxu/v1JMwn+Vf4hEclJdFfF9egHachkg/LbdSqWIt8De51UTgKl1YsQqJJSA9vtG3xT8dSktiVBw==}
+  koota@0.7.0-canary.b6d5d2c:
+    resolution: {integrity: sha512-ZNWZ5RbqCWfrUCn5r0DH4RnyvuJNGF0fibhXMTxrHmbt3yp8Z14MyeQ3OxjpR0Q1tOmFoO3c8YiaLMn1qIwGEg==}
     peerDependencies:
       '@types/react': '>=18.0.0'
       react: '>=18.0.0'
@@ -918,7 +918,7 @@ snapshots:
 
   gputex@0.16.0: {}
 
-  koota@0.7.0-canary.66e7f9e(vite@8.4.3(@types/node@26.6.12)):
+  koota@0.7.0-canary.b6d5d2c(vite@8.4.3(@types/node@26.6.12)):
     optionalDependencies:
       vite: 8.4.3(@types/node@26.6.12)
 
