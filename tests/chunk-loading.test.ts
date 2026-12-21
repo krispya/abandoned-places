@@ -1,7 +1,8 @@
 /// <reference types="node" />
 import { strict as assert } from 'node:assert';
 import { test } from 'node:test';
-import { bounceLight, levelActions } from '../src/level/actions.ts';
+import { levelActions } from '../src/level/actions.ts';
+import { bounceLight } from '../src/level/bounce.ts';
 import { Edge } from '../src/level/layout.ts';
 import {
   CELL,
@@ -15,7 +16,7 @@ import {
   lightColor,
   type Cell,
 } from '../src/level/maze.ts';
-import { LOAD_RADIUS } from '../src/level/systems.ts';
+import { LOAD_RADIUS } from '../src/level/config.ts';
 import { Chunk, ChunkCells, FloorPlan } from '../src/level/traits.ts';
 import { createPhysics } from '../src/physics/context.ts';
 import { playerActions } from '../src/player/actions.ts';

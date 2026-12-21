@@ -7,6 +7,7 @@ import { IsPlayer, Look, Velocity } from '../player/traits.ts';
 import { Transform } from '../spatial/traits.ts';
 import { Time } from '../time/traits.ts';
 import { levelActions } from './actions.ts';
+import { LOAD_RADIUS } from './config.ts';
 import { CELL, CHUNK_SIZE } from './maze.ts';
 import { centre, rand, type Layout, type Room } from './layout.ts';
 import {
@@ -21,8 +22,6 @@ import {
   FloorPlan,
 } from './traits.ts';
 
-/** Chunks this near a loader are loaded, in chunks. One further out and they are let go. */
-export const LOAD_RADIUS = 3;
 /** Chunks loaded in one frame at most, so that walking into new ground never stalls a frame. */
 const LOADS_PER_FRAME = 1;
 /**
