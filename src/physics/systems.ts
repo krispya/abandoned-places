@@ -41,14 +41,14 @@ const rotation: Quat = [0, 0, 0, 1];
 
 /** Character contact wakes a body. Stop stepping once everything has come to rest. */
 export const updateDynamics = system((world) => {
-  const physics = world.get(Physics)!.world;
-  const delta = world.get(Time)!.delta;
-  if (delta <= 0 || !getNumActiveBodies(physics)) return;
-  const steps = Math.max(1, Math.round(delta * 120));
-  for (let i = 0; i < steps; i++) updateWorld(physics, undefined, delta / steps);
-  world.query(Transform, R(RigidBody), DynamicCollider).each((transform, body) => {
-    rigidBody.getTransform(position, rotation, physics, body.id);
-    transform.position.write(position);
-    transform.rotation.write(rotation);
+  world.query(R(Global(Physics, Time))).each(({ world: physics }, { delta }) => {
+    if (delta <= 0 || !getNumActiveBodies(physics)) return;
+    const steps = Math.max(1, Math.round(delta * 120));
+    for (let i = 0; i < steps; i++) updateWorld(physics, undefined, delta / steps);
+    world.query(Transform, R(RigidBody), DynamicCollider).each((transform, body) => {
+      rigidBody.getTransform(position, rotation, physics, body.id);
+      transform.position.write(position);
+      transform.rotation.write(rotation);
+    });
   });
 });

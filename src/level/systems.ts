@@ -291,8 +291,7 @@ export const updatePassage = system((world) => {
 });
 
 export const driftFurniture = system((world) => {
-  const { elapsed } = world.get(Time)!;
-  world.query(Transform, R(Drift)).each((transform, drift) => {
+  world.query(Transform, R(Drift, Global(Time))).each((transform, drift, { elapsed }) => {
     transform.position.$1 = drift.height + drift.amplitude * Math.sin(elapsed * 0.53 + drift.phase);
   });
 });
