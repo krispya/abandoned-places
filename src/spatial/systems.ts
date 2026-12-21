@@ -1,4 +1,4 @@
-import { R, type World } from 'koota';
+import { R, system } from 'koota';
 import { mat4, view, type Mat4, type MutableArrayLike, type Quat, type Vec3 } from 'math/view';
 import { Transform, WorldMatrix } from './traits.ts';
 
@@ -9,7 +9,7 @@ const _rotation = view<Quat>([]);
 const _scale = view<Vec3>([]);
 
 /** Composes every WorldMatrix from its Transform, in place in the columns. */
-export function updateWorldMatrices(world: World) {
+export const updateWorldMatrices = system((world) => {
   for (const [matrix, transform, { count }] of world.query(WorldMatrix, R(Transform)).tables()) {
     _matrix.array = matrix.value;
     // The math only reads these
@@ -24,4 +24,4 @@ export function updateWorldMatrices(world: World) {
       mat4.fromRotationTranslationScale(_matrix, _rotation, _position, _scale);
     }
   }
-}
+});

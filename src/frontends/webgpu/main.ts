@@ -12,7 +12,7 @@ import { createGovernor } from './governor.ts';
 import { keepPlaying } from './hot.ts';
 import { getStepCost } from './quality.ts';
 import { createRenderer, loadCatalog } from './renderer.ts';
-import { schedule } from './schedule.ts';
+import { renderFrame } from './schedule.ts';
 import { createStats } from './stats.ts';
 import { FramePacer, ResolutionGovernor, WebGPURenderer } from './traits.ts';
 
@@ -52,8 +52,9 @@ async function start() {
   const game = {
     world,
     renderer,
-    schedule,
     engage,
+    /** Set when a frame throws during development, until the next save. */
+    halted: false,
     detachControls: attachControls(world, canvas, engage),
   };
 
@@ -63,12 +64,12 @@ async function start() {
   function frame(now: number) {
     const began = performance.now();
     try {
-      for (const system of game.schedule) system(world, now);
+      if (!game.halted) renderFrame(world, now);
     } catch (error) {
       if (!import.meta.hot) throw error;
       // A broken system should report once and resume on the next save.
       console.error(error);
-      game.schedule = [];
+      game.halted = true;
     }
     stats?.(now, performance.now() - began);
     frameId = requestAnimationFrame(frame);

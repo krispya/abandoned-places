@@ -1,4 +1,4 @@
-import { Global, R, type World } from 'koota';
+import { Global, R, system } from 'koota';
 import { Passage } from '../level/traits.ts';
 import { IsPlayer } from '../player/traits.ts';
 import { Time } from '../time/traits.ts';
@@ -8,7 +8,7 @@ import { Dream } from './traits.ts';
 const WAKE_TIME = 5;
 
 /** Lets the place breathe, brings the player to, and follows the current room. */
-export function updateDream(world: World) {
+export const updateDream = system((world) => {
   world
     .query(Global(Dream), R(Global(Passage), Global(Time)), IsPlayer)
     .each((dream, passage, time) => {
@@ -23,4 +23,4 @@ export function updateDream(world: World) {
       dream.forgetting += (passage.forgetting - dream.forgetting) * (1 - Math.exp(-time.delta * 1.7));
       dream.trace += (passage.forgetting - dream.trace) * (1 - Math.exp(-time.delta * 0.53));
     });
-}
+});

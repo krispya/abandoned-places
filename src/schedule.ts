@@ -1,4 +1,4 @@
-import type { World } from 'koota';
+import { system } from 'koota';
 import {
   followTargets,
   projectViews,
@@ -19,7 +19,7 @@ import { updateGait, updateHead, updateLook, updateMovement } from './player/sys
 import { updateWorldMatrices } from './spatial/systems.ts';
 import { updateTime } from './time/systems.ts';
 
-export const schedule = [
+const steps = [
   updateTime,
   streamChunks,
   createColliders,
@@ -42,6 +42,6 @@ export const schedule = [
 ];
 
 // Takes the current time in milliseconds from any clock that only moves forward.
-export function runSchedule(world: World, now: number) {
-  for (const system of schedule) system(world, now);
-}
+export const runSchedule = system((world, now: number) => {
+  for (const step of steps) step(world, now);
+});

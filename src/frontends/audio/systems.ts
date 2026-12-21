@@ -1,4 +1,4 @@
-import { Global, R, Self, type World } from 'koota';
+import { Global, R, Self, system } from 'koota';
 import { vec3 } from 'math';
 import { IsActive, View } from '../../camera/traits.ts';
 import { Dream } from '../../dream/traits.ts';
@@ -18,7 +18,7 @@ const _forward = vec3.create();
 const _up = vec3.create();
 
 /** Puts the ears where the camera is, and brings the sound up as the player wakes. */
-export function updateListener(world: World) {
+export const updateListener = system((world) => {
   const rig = world.get(Audio);
   if (rig?.context.state !== 'running') return;
   const view = world.queryFirst(View, IsActive)!.get(View)!;
@@ -41,10 +41,10 @@ export function updateListener(world: World) {
   // first. The bass of the footfall stays to give the player their bearings.
   const cutoff = Math.min(rig.context.sampleRate / 2, 22000 * 2 ** (-5.5 * forgetting));
   rig.lowpass.frequency.setTargetAtTime(cutoff, currentTime, 0.08);
-}
+});
 
 /** Reuse a small pool of voices for nearby lights as chunks stream in and out. */
-export function updateHums(world: World) {
+export const updateHums = system((world) => {
   const rig = world.get(Audio);
   if (rig?.context.state !== 'running') return;
   const { elapsed } = world.get(Time)!;
@@ -82,10 +82,10 @@ export function updateHums(world: World) {
   });
   for (; count < hums.length; count++)
     hums[count]!.gain.gain.setTargetAtTime(0, rig.context.currentTime, 0.012);
-}
+});
 
 /** Plays every footfall the walk cycle has counted since the last frame. */
-export function playFootsteps(world: World) {
+export const playFootsteps = system((world) => {
   world.query(R(Gait), Global(Audio), IsPlayer).each((gait, rig) => {
     if (rig.steps === undefined || rig.context.state !== 'running' || gait.steps - rig.steps > 2) {
       // Nothing to catch up on after a pause
@@ -97,10 +97,10 @@ export function playFootsteps(world: World) {
       playStep(rig, gait.amount, rig.steps % 2 === 0);
     }
   });
-}
+});
 
 /** Use the floor under the player, even when the camera lags behind on a stair or threshold. */
-export function updateRoom(world: World) {
+export const updateRoom = system((world) => {
   const rig = world.get(Audio);
   if (rig?.context.state !== 'running') return;
   const plan = world.get(FloorPlan)!;
@@ -134,4 +134,4 @@ export function updateRoom(world: World) {
     rig.wind.gain.setTargetAtTime(wind, now, 0.65);
     rig.draft.gain.setTargetAtTime(0.075 + (breath - 1) * 0.38, now, 0.45);
   });
-}
+});

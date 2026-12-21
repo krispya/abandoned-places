@@ -1,14 +1,5 @@
-import { View } from '../../camera/traits.ts';
-import { Dream } from '../../dream/traits.ts';
-import { MoveInput } from '../../input/traits.ts';
 import { levelActions } from '../../level/actions.ts';
 import { materialList, modelList } from '../../level/catalog.ts';
-import { FloorPlan } from '../../level/traits.ts';
-import { Physics } from '../../physics/traits.ts';
-import { IsPlayer } from '../../player/traits.ts';
-import { Transform } from '../../spatial/traits.ts';
-import { Time } from '../../time/traits.ts';
-import { Audio } from '../audio/traits.ts';
 import { attachControls } from '../controls.ts';
 import { exposeDebug } from './debug.ts';
 import { loadGltf } from './gltf.ts';
@@ -23,27 +14,14 @@ import {
   loadCatalog,
   type RendererContext,
 } from './renderer.ts';
-import { schedule } from './schedule.ts';
 import { createTextureLoader } from './textures.ts';
-import { WebGPURenderer } from './traits.ts';
 
 type ViteHotContext = NonNullable<ImportMeta['hot']>;
 
-// Vite re-evaluates the importers of an edit. Compare the actual exports so a
-// change to movement or audio doesn't rebuild a single mesh or GPU pipeline.
+// Koota's Vite plugin swaps systems, actions and traits in place. The rest reaches the entry
+// module, where Vite re-evaluates the importers of an edit. Compare the actual exports so a
+// change to the controls doesn't rebuild a single mesh or GPU pipeline.
 const code = {
-  traits: [
-    View,
-    Dream,
-    MoveInput,
-    FloorPlan,
-    Physics,
-    IsPlayer,
-    Transform,
-    Time,
-    Audio,
-    WebGPURenderer,
-  ],
   assets: [
     materialList,
     modelList,
@@ -54,7 +32,6 @@ const code = {
     createTextureLoader,
   ],
   createRenderer,
-  levelActions,
   attachControls,
 };
 
@@ -123,24 +100,17 @@ async function replaceRenderer(live: Live) {
   Object.assign(current, next);
 }
 
-async function update(live: Live, hot: ViteHotContext) {
+async function update(live: Live) {
   const { game, code: previous } = live;
-  // Trait factories are the keys into Koota's stores. A new schema cannot
-  // query records belonging to the old one.
-  if (code.traits.some((trait, i) => trait !== previous.traits[i])) {
-    hot.invalidate('The world trait definitions changed.');
-    return live;
-  }
   try {
     if (createRenderer !== previous.createRenderer) await replaceRenderer(live);
-    if (levelActions !== previous.levelActions) levelActions(game.world).rebuildRooms();
     if (attachControls !== previous.attachControls) {
       game.detachControls(true);
       game.detachControls = attachControls(game.world, game.renderer.gpu.canvas, game.engage);
     }
-    game.schedule = schedule;
     exposeDebug(game.world, game.renderer);
     live.code = code;
+    game.halted = false;
   } catch (error) {
     console.error('Could not apply game update. Fix the edit and save again.', error);
   }
@@ -151,12 +121,21 @@ async function update(live: Live, hot: ViteHotContext) {
 export async function keepPlaying(hot: ViteHotContext, start: () => Promise<Game>) {
   const data = hot.data as { running?: Promise<Live> };
   const running = data.running
-    ? data.running.then((live) => update(live, hot))
+    ? data.running.then(update)
     : start().then((game) => {
         exposeDebug(game.world, game.renderer);
         return { game, code, defaults: { ...game.renderer.settings } };
       });
   data.running = running;
+  // A save the plugin applies never evaluates this module again. Let a halted loop try the new
+  // code, and lay the loaded rooms out again when the code that builds them was the edit.
+  hot.on('vite:afterUpdate', ({ updates }) => {
+    void running.then(({ game }) => {
+      game.halted = false;
+      if (updates.some((update) => update.path.endsWith('/level/actions.ts')))
+        levelActions(game.world).rebuildRooms();
+    });
+  });
   try {
     await running;
   } catch (error) {

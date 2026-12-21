@@ -1,3 +1,4 @@
+import { system } from 'koota';
 import { playFootsteps, updateRoom, updateHums, updateListener } from '../audio/systems.ts';
 import {
   governResolution,
@@ -7,7 +8,7 @@ import {
   updateTelevision,
 } from './systems.ts';
 
-export const schedule = [
+const steps = [
   // The step decides the size of the drawing buffer, so it is chosen before the resize.
   // It is chosen from the browser's own frame times. The app is run on evened ones.
   governResolution,
@@ -20,3 +21,8 @@ export const schedule = [
   updateTelevision,
   renderWorld,
 ];
+
+/** One frame on screen. Takes the time the browser gives the frame. */
+export const renderFrame = system((world, now: number) => {
+  for (const step of steps) step(world, now);
+});

@@ -1,4 +1,4 @@
-import { Global, Not, R, Self, type World } from 'koota';
+import { Global, Not, R, Self, system } from 'koota';
 import { getNumActiveBodies, rigidBody, updateWorld, type Quat, type Vec3 } from 'tumble.js';
 import { Transform } from '../spatial/traits.ts';
 import { Time } from '../time/traits.ts';
@@ -6,7 +6,7 @@ import { createDynamicBody, createStaticBox, createStaticMesh } from './context.
 import { BoxCollider, DynamicCollider, MeshCollider, Physics, RigidBody } from './traits.ts';
 
 /** Gives every collider that has none yet a body in the physics world. */
-export function createColliders(world: World) {
+export const createColliders = system((world) => {
   world
     .query(R(Transform, BoxCollider, Global(Physics)), Not(RigidBody), Self)
     .each((transform, collider, physics, entity) => {
@@ -34,13 +34,13 @@ export function createColliders(world: World) {
       );
       entity.add(RigidBody({ id }));
     });
-}
+});
 
 const position: Vec3 = [0, 0, 0];
 const rotation: Quat = [0, 0, 0, 1];
 
 /** Character contact wakes a body. Stop stepping once everything has come to rest. */
-export function updateDynamics(world: World) {
+export const updateDynamics = system((world) => {
   const physics = world.get(Physics)!.world;
   const delta = world.get(Time)!.delta;
   if (delta <= 0 || !getNumActiveBodies(physics)) return;
@@ -51,4 +51,4 @@ export function updateDynamics(world: World) {
     transform.position.write(position);
     transform.rotation.write(rotation);
   });
-}
+});

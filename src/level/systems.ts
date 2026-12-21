@@ -1,4 +1,4 @@
-import { Global, R, Self, type ExtractSchema, type TraitRecord, type World } from 'koota';
+import { Global, R, Self, system, type ExtractSchema, type TraitRecord, type World } from 'koota';
 import { quat } from 'math';
 import { cameraActions } from '../camera/actions.ts';
 import { placeCharacter } from '../physics/context.ts';
@@ -36,7 +36,7 @@ const _loaded = new Set<number>();
 const key = (x: number, z: number) => (x + 32768) * 65536 + (z + 32768);
 
 /** Keeps the maze loaded around whoever wanders it: nearest ground first, and gone once it is far behind. */
-export function streamChunks(world: World) {
+export const streamChunks = system((world) => {
   world.query(R(Transform), IsChunkLoader).each((transform) => {
     const centerX = Math.floor(transform.position.$0 / CHUNK_SIZE);
     const centerZ = Math.floor(transform.position.$2 / CHUNK_SIZE);
@@ -63,11 +63,11 @@ export function streamChunks(world: World) {
       }
     }
   });
-}
+});
 
 // Both bends have the same finishes and light pattern. Cross between them
 // halfway along the passage, when neither threshold is visible.
-export function crossFold(world: World) {
+export const crossFold = system((world) => {
   world
     .query(
       Transform,
@@ -102,7 +102,7 @@ export function crossFold(world: World) {
       // for a few frames while they catch up with the head.
       cameraActions(world).halfTurn(entity, mirrorX / 2, mirrorZ / 2);
     });
-}
+});
 
 const HOLD = { empty: 3.8, records: 3.2, hall: 4.6, waiting: 3.5 };
 const FLASH_POWER = 3.4;
@@ -205,7 +205,7 @@ function updateOutage(world: World, plan: Layout, room: Room) {
 }
 
 /** Check the player's feet after movement, before committing a change in the dark. */
-export function updateDoorCycle(world: World) {
+export const updateDoorCycle = system((world) => {
   const cycle = world.get(DoorCycle)!;
   const position = world.queryFirst(IsPlayer)?.get(Transform)?.position;
   if (!position) return;
@@ -252,7 +252,7 @@ export function updateDoorCycle(world: World) {
   }
   world.set(DoorCycle, cycle);
   updateOutage(world, plan, room);
-}
+});
 
 // The first turn gives a glimpse of the other floor. Between thresholds
 // progressively more of it lingers, even in the office wing.
@@ -276,7 +276,7 @@ function forgetting(room: Room) {
 }
 
 /** A change of scenery is tied to a place. Loops and backtracking never advance a timer. */
-export function updatePassage(world: World) {
+export const updatePassage = system((world) => {
   world
     .query(Global(Passage), R(Transform, Global(FloorPlan)), IsPlayer)
     .each((passage, transform, layout) => {
@@ -288,11 +288,11 @@ export function updatePassage(world: World) {
       passage.depth = STAGES[room.stage]!.depth;
       passage.forgetting = forgetting(room);
     });
-}
+});
 
-export function driftFurniture(world: World) {
+export const driftFurniture = system((world) => {
   const { elapsed } = world.get(Time)!;
   world.query(Transform, R(Drift)).each((transform, drift) => {
     transform.position.$1 = drift.height + drift.amplitude * Math.sin(elapsed * 0.53 + drift.phase);
   });
-}
+});

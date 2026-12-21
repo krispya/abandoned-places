@@ -1,4 +1,4 @@
-import { Global, R, type World } from 'koota';
+import { Global, R, system } from 'koota';
 import { quat, vec3 } from 'math';
 import { LookInput, MoveInput } from '../input/traits.ts';
 import { moveCharacter } from '../physics/context.ts';
@@ -25,7 +25,7 @@ const _reach = vec3.create();
 const UP = [0, 1, 0] as const;
 
 /** Consume mouse and swipe travel once, and integrate held steering over time. */
-export function updateLook(world: World) {
+export const updateLook = system((world) => {
   world
     .query(Look, Transform, Global(LookInput), R(Global(Time)), IsPlayer)
     .each((look, transform, input, time) => {
@@ -40,10 +40,10 @@ export function updateLook(world: World) {
       input.dx = 0;
       input.dy = 0;
     });
-}
+});
 
 /** Walks the player where the input points, as fast as a body can change its mind. */
-export function updateMovement(world: World) {
+export const updateMovement = system((world) => {
   world
     .query(
       Transform,
@@ -76,10 +76,10 @@ export function updateMovement(world: World) {
       // What the body really did, so a wall takes the speed that ran into it
       velocity.value.write([(px - _before[0]) / time.delta, fall, (pz - _before[2]) / time.delta]);
     });
-}
+});
 
 /** Advances the walk cycle by the ground the body covers. */
-export function updateGait(world: World) {
+export const updateGait = system((world) => {
   world.query(Gait, R(Velocity, Global(Time)), IsPlayer).each((gait, velocity, time) => {
     const speed = Math.hypot(velocity.value.$0, velocity.value.$2);
     const target = Math.min(speed / WALK_SPEED, 2.2);
@@ -90,10 +90,10 @@ export function updateGait(world: World) {
     gait.phase += (speed * time.delta) / stride;
     gait.steps = Math.floor(gait.phase);
   });
-}
+});
 
 /** Places the eyes: on a neck that pivots, carried by a body that bobs, sways and breathes. */
-export function updateHead(world: World) {
+export const updateHead = system((world) => {
   world
     .query(Head, R(Transform, Look, Gait, Global(Time)), IsPlayer)
     .each((head, transform, look, gait, time) => {
@@ -124,4 +124,4 @@ export function updateHead(world: World) {
       ]);
       head.rotation.write(_rotation);
     });
-}
+});
