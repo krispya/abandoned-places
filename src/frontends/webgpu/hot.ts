@@ -129,13 +129,14 @@ export async function keepPlaying(hot: ViteHotContext, start: () => Promise<Game
   data.running = running;
   // A save the plugin applies never evaluates this module again. Let a halted loop try the new
   // code, and lay the loaded rooms out again when the code that builds them was the edit.
-  hot.on('vite:afterUpdate', ({ updates }) => {
+  const refresh = ({ detail }: WindowEventMap['koota:afterUpdate']) => {
     void running.then(({ game }) => {
       game.halted = false;
-      if (updates.some((update) => update.path.endsWith('/level/actions.ts')))
-        levelActions(game.world).rebuildRooms();
+      if (detail.definitions.includes(levelActions)) levelActions(game.world).rebuildRooms();
     });
-  });
+  };
+  window.addEventListener('koota:afterUpdate', refresh);
+  hot.dispose(() => window.removeEventListener('koota:afterUpdate', refresh));
   try {
     await running;
   } catch (error) {
