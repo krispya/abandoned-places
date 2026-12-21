@@ -1,8 +1,8 @@
 {
   "skills": {
     "koota": {
-      "commit": "6b213634f59bd145b1963258a1625be9e23105f2",
-      "computedHash": "7f24794585bbaa1e8e53e888c424371fe084444f9f67fb231dbbefcdfb6b0774",
+      "commit": "f044e54489ce3324a4c8aa8d9f65220ca2d38626",
+      "computedHash": "0aeea71a2a7778ee9ec3c77de7ff60e21d1a3950ecbaa6060dc1546e97accf42",
       "ref": "canary",
       "skillPath": "skills/koota/SKILL.md",
       "source": "pmndrs/koota",
