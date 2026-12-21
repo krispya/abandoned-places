@@ -1,4 +1,4 @@
-import { Global, R, Self, system, type ExtractSchema, type TraitRecord, type World } from 'koota';
+import { Global, R, Self, system, type TraitRecord, type World } from 'koota';
 import { quat } from 'math';
 import { cameraActions } from '../camera/actions.ts';
 import { placeCharacter } from '../physics/context.ts';
@@ -131,13 +131,12 @@ const TURN = { enter: 0.45, leave: 0.8, fall: 0.06, dark: 0.2, rise: 0.1 };
  * in a short cut on the room's circuit. Returns whether the circuit is taken up with this.
  */
 function turnLights(
-  world: World,
   plan: Layout,
   room: Room,
-  outage: TraitRecord<ExtractSchema<typeof Outage>>,
+  outage: TraitRecord<typeof Outage>,
+  chroma: TraitRecord<typeof Chroma>,
   elapsed: number
 ) {
-  const chroma = world.get(Chroma)!;
   const inside = room.kind === 'chroma' && room.circuit === outage.circuit;
   const coloured = chroma.strength > 0;
   // A cut that has put the colour back still has to bring the lights up again.
@@ -162,7 +161,6 @@ function turnLights(
       chroma.turn += 1 + skip;
       [chroma.red, chroma.green, chroma.blue] = COLOURS[chroma.turn % COLOURS.length]!;
     }
-    world.set(Chroma, chroma);
   }
   if (outage.power === 1 && age >= TURN.dark) {
     outage.next = inside
@@ -174,11 +172,15 @@ function turnLights(
 
 // Only arm a room after the previous circuit has come back. Doubling back
 // or weaving through several doorways cannot trigger a rapid run of cuts.
-function updateOutage(world: World, plan: Layout, room: Room) {
-  const outage = world.get(Outage)!;
-  const { elapsed } = world.get(Time)!;
-  if (world.get(DoorCycle)!.power < 1) outage.cooldown = elapsed + 7;
-  if (turnLights(world, plan, room, outage, elapsed)) {
+function updateOutage(
+  world: World,
+  plan: Layout,
+  room: Room,
+  outage: TraitRecord<typeof Outage>,
+  chroma: TraitRecord<typeof Chroma>,
+  elapsed: number
+) {
+  if (turnLights(plan, room, outage, chroma, elapsed)) {
     // The circuit stays with the room until its lights are their own colour again.
   } else if (outage.power === 1 && room.circuit !== outage.circuit) {
     outage.circuit = room.circuit;
@@ -201,57 +203,55 @@ function updateOutage(world: World, plan: Layout, room: Room) {
       outage.next = elapsed + quietInterval(plan, room, elapsed);
     }
   }
-  world.set(Outage, outage);
 }
 
 /** Check the player's feet after movement, before committing a change in the dark. */
 export const updateDoorCycle = system((world) => {
-  const cycle = world.get(DoorCycle)!;
-  const position = world.queryFirst(IsPlayer)?.get(Transform)?.position;
-  if (!position) return;
-  const plan = world.get(FloorPlan)!;
-  const { room } = plan.at(Math.floor(position[0] / CELL), Math.floor(position[2] / CELL));
-  const { delta: dt, elapsed } = world.get(Time)!;
-  const inside = room.kind === 'anteroom';
-  if (inside) cycle.locked = true;
-  cycle.spill = Math.min(1, cycle.spill + dt / 0.11);
-  if (inside || (!cycle.locked && room.kind === 'office')) {
-    cycle.remaining -= dt;
-    if (inside) {
-      // Finish the beat we walked into, then leave longer stretches of quiet.
-      cycle.power =
-        cycle.remaining < 0.88
-          ? Math.max(DIM_POWER, Math.min(1, cycle.power) - dt / 0.28)
-          : Math.min(1, cycle.power + dt / 0.58);
-    } else {
-      // Flash the outgoing tubes once, with a 60 ms peak even at low frame rates.
-      const untilDark = cycle.remaining - BLACKOUT;
-      if (untilDark < 0.16) {
-        const rise = Math.min(1, (0.16 - untilDark) / 0.045);
-        const cut = Math.max(0, Math.min(1, untilDark / 0.055));
-        cycle.power = (1 + (FLASH_POWER - 1) * rise) * cut;
+  world
+    .query(R(Transform, Global(FloorPlan, Time)), Global(DoorCycle, Outage, Chroma), IsPlayer)
+    .each(({ position }, plan, { delta: dt, elapsed }, cycle, outage, chroma) => {
+      const { room } = plan.at(Math.floor(position.$0 / CELL), Math.floor(position.$2 / CELL));
+      const inside = room.kind === 'anteroom';
+      if (inside) cycle.locked = true;
+      cycle.spill = Math.min(1, cycle.spill + dt / 0.11);
+      if (inside || (!cycle.locked && room.kind === 'office')) {
+        cycle.remaining -= dt;
+        if (inside) {
+          // Finish the beat we walked into, then leave longer stretches of quiet.
+          cycle.power =
+            cycle.remaining < 0.88
+              ? Math.max(DIM_POWER, Math.min(1, cycle.power) - dt / 0.28)
+              : Math.min(1, cycle.power + dt / 0.58);
+        } else {
+          // Flash the outgoing tubes once, with a 60 ms peak even at low frame rates.
+          const untilDark = cycle.remaining - BLACKOUT;
+          if (untilDark < 0.16) {
+            const rise = Math.min(1, (0.16 - untilDark) / 0.045);
+            const cut = Math.max(0, Math.min(1, untilDark / 0.055));
+            cycle.power = (1 + (FLASH_POWER - 1) * rise) * cut;
+          } else {
+            cycle.power = Math.min(1, cycle.power + dt / 0.11);
+          }
+          // Let the office light lie in the dark room for most of the cut, then hide the swap
+          // completely: the last 60 ms are black, which is a whole frame even at 20 a second.
+          if (cycle.remaining < 0.14) cycle.spill = Math.max(0, (cycle.remaining - 0.06) / 0.08);
+        }
+        if (cycle.remaining <= 0) {
+          if (inside) {
+            cycle.remaining += quietInterval(plan, room, elapsed);
+          } else {
+            levelActions(world).cycleAnteroom();
+            cycle.remaining += HOLD[plan.anteroom];
+          }
+        }
       } else {
-        cycle.power = Math.min(1, cycle.power + dt / 0.11);
+        // Leave the room lit when walking away, including through the side exits.
+        cycle.power = Math.min(1, cycle.power + dt / 0.58);
+        cycle.remaining = Math.max(cycle.remaining, 1);
       }
-      // Let the office light lie in the dark room for most of the cut, then hide the swap
-      // completely: the last 60 ms are black, which is a whole frame even at 20 a second.
-      if (cycle.remaining < 0.14) cycle.spill = Math.max(0, (cycle.remaining - 0.06) / 0.08);
-    }
-    if (cycle.remaining <= 0) {
-      if (inside) {
-        cycle.remaining += quietInterval(plan, room, elapsed);
-      } else {
-        levelActions(world).cycleAnteroom();
-        cycle.remaining += HOLD[plan.anteroom];
-      }
-    }
-  } else {
-    // Leave the room lit when walking away, including through the side exits.
-    cycle.power = Math.min(1, cycle.power + dt / 0.58);
-    cycle.remaining = Math.max(cycle.remaining, 1);
-  }
-  world.set(DoorCycle, cycle);
-  updateOutage(world, plan, room);
+      if (cycle.power < 1) outage.cooldown = elapsed + 7;
+      updateOutage(world, plan, room, outage, chroma, elapsed);
+    });
 });
 
 // The first turn gives a glimpse of the other floor. Between thresholds
