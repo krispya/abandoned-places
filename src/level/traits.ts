@@ -30,8 +30,8 @@ export const Passage = trait({
   attempt: -1,
 });
 
-/** How long ago the chair in the last room was reached and the lights went out over it, in seconds. */
-export const Revelation = trait({ since: Infinity });
+/** Elapsed blackout and recovery, or Infinity at rest. The waterfall uses just the last beat. */
+export const Revelation = trait({ since: Infinity, leaving: false });
 
 /** Where somebody stood a frame ago, on the plan, for telling when they go through a door. */
 export const Stepped = trait({ x: NaN, z: NaN });

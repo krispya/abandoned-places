@@ -1,3 +1,4 @@
+import { hearWater } from './water.ts';
 import { Global, R, Self, system } from 'koota';
 import { vec3 } from 'math';
 import { IsActive, View } from '../../camera/traits.ts';
@@ -51,12 +52,12 @@ export const updateHums = system((world) => {
   const { elapsed } = world.get(Time)!;
   const { power, locked } = world.get(DoorCycle)!;
   const outage = world.get(Outage)!;
-  const [x, , z] = world.queryFirst(View, IsActive)!.get(View)!.position;
+  const [x, y, z] = world.queryFirst(View, IsActive)!.get(View)!.position;
   const hums = (rig.hums ??= []);
   let count = 0;
   world.query(R(Transform, RectLight), Self).each((transform, light, entity) => {
     const p = transform.position;
-    const distance = Math.hypot(p.$0 - x, p.$2 - z);
+    const distance = Math.hypot(p.$0 - x, Math.min(0, y), p.$2 - z);
     if (distance >= 8) return;
     const seed = entity.get(Flicker)?.seed;
     const hum = (hums[count++] ??= createHum(rig, p.read(), seed !== undefined));
@@ -135,6 +136,12 @@ export const updateRoom = system((world) => {
     }
     const { room } = site;
     let wind = 0;
+    if (plan.sealed) {
+      wind = hearWater(rig, x, position.$1, z);
+    } else if (rig.water) {
+      rig.water.flow.gain.setTargetAtTime(0, now, 0.35);
+      rig.water.fall.gain.setTargetAtTime(0, now, 0.45);
+    }
     if (room.kind === 'garden') {
       const dx = x - (centre(room.x, room.width) + 0.5) * CELL;
       const dz = z - (centre(room.z, room.length) + 0.5) * CELL;

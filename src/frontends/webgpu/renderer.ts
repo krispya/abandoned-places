@@ -2,6 +2,7 @@ import type { UpscalerCore } from '../../../vendor/upscaler/index.ts';
 import { R, Self, type Entity, type World } from 'koota';
 import { vec3, type Mat4, type Vec3 } from 'math';
 import { IsActive, View } from '../../camera/traits.ts';
+import { DARK } from '../../level/config.ts';
 import { Dream } from '../../dream/traits.ts';
 import {
   MODELS,
@@ -38,6 +39,7 @@ import {
   FloorLamp,
   Model,
   FloorPlan,
+  Revelation,
   Outage,
 } from '../../level/traits.ts';
 import { WorldMatrix } from '../../spatial/traits.ts';
@@ -1128,8 +1130,9 @@ export function drawFrame(renderer: RendererContext, world: World) {
   visibility.begin(view.position, vp, view.near);
   const half = CHUNK_SIZE / 2 + CHUNK_OVERHANG;
   const halfHeight = (HALL_HEIGHT + CHUNK_OVERHANG + MAX_DROP) / 2;
+  const sealed = world.get(FloorPlan)!.sealed;
   const visibleChunk = (mesh: ChunkMesh) =>
-    visibility.visible(mesh.x, halfHeight - MAX_DROP, mesh.z, half, halfHeight, half);
+    !!sealed || visibility.visible(mesh.x, halfHeight - MAX_DROP, mesh.z, half, halfHeight, half);
   const nearby: ChunkMesh[] = [];
   for (const mesh of renderer.chunks.values()) {
     const dx = mesh.x - _cameraPosition[0];
@@ -1152,7 +1155,8 @@ export function drawFrame(renderer: RendererContext, world: World) {
     ],
     0
   );
-  const fade = dream.wake * dream.wake * (3 - 2 * dream.wake);
+  const lights = Math.min(1, Math.max(0, (world.get(Revelation)!.since - DARK) / 0.55));
+  const fade = lights * dream.wake * dream.wake * (3 - 2 * dream.wake);
   post.set([settings.exposure, settings.bloom, time.elapsed, fade], 4);
   post.set(
     [settings.distortion, shutter > 0 ? MOTION_TILE : 0, settings.vignette, settings.grain],

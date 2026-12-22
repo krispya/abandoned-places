@@ -25,9 +25,10 @@ export type MaterialDescription = {
    * Surface detail. 1 is striped paper, 2 is carpet wear, 3 is suspended ceiling tile. Then
    * what is past the way out: 4 is standing water, 5 is falling water, 6 is ground, 7 is a
    * leaf and 8 is rock. 9 is the view into the infinite office. 10 is a lampshade with the
-   * light on inside it and 11 is the bulb.
+   * light on inside it and 11 is the bulb. 12–17 are the masonry, current, waterfall,
+   * broken concrete, exposed steel and arch stones in the aqueducts.
    */
-  pattern?: 0 | 1 | 2 | 3 | 4 | 5 | 6 | 7 | 8 | 9 | 10 | 11;
+  pattern?: 0 | 1 | 2 | 3 | 4 | 5 | 6 | 7 | 8 | 9 | 10 | 11 | 12 | 13 | 14 | 15 | 16 | 17;
   /** Drawn only where the colour map is opaque, as leaves are. */
   cutout?: boolean;
 };
@@ -89,6 +90,12 @@ const plain = Object.fromEntries(
 ) as Record<`plain${Pigment}`, MaterialDescription>;
 
 export const MATERIALS = {
+  masonry: { pattern: 12 },
+  keystone: { pattern: 17 },
+  current: { pattern: 13 },
+  cascade: { pattern: 14 },
+  fracture: { pattern: 15 },
+  rebar: { pattern: 16 },
   carpet,
   wallpaper,
   // The same paper with its colour not quite remembered. The two only show side by side.
@@ -420,6 +427,12 @@ const materialNames: MaterialName[] = [
   'linoleum',
   'wallpaperFaint',
   'wallpaperFainter',
+  'keystone',
+  'masonry',
+  'current',
+  'cascade',
+  'fracture',
+  'rebar',
   ...(Object.keys(plain) as (keyof typeof plain)[]),
 ];
 const modelNames: ModelName[] = [

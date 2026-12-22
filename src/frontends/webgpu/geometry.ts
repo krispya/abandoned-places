@@ -19,6 +19,7 @@ import {
 } from '../../level/maze.ts';
 import type { ChunkPlan } from '../../level/traits.ts';
 import { CASING, doorFrame, type Joins, Sides, upright } from './bevels.ts';
+import { aqueducts } from './aqueducts.ts';
 import { VERTEX_FLOATS } from './gpu.ts';
 import type { Wall } from './visibility.ts';
 
@@ -293,7 +294,9 @@ export function buildChunkMesh(
     const z = (cz * CHUNK_CELLS + Math.floor(i / CHUNK_CELLS) + 0.5) * CELL;
     folded = cell.fold;
     const floor = cell.floor;
-    if (floor && cell.descent) {
+    if (cell.broken) {
+      if (cell.broken === 'opening') aqueducts(x, z, floorFace);
+    } else if (floor && cell.descent) {
       floorFaces(x, z, CELL, cell.descent, (surface, points) => {
         const material = surface === 'edge' ? 'trim' : surface === 'riser' ? 'panelling' : floor;
         floorFace(material, points);
@@ -350,6 +353,7 @@ export function buildChunkMesh(
           upright(surface('ink'), px, pz, 0.037, 0.026, 0, 0.082, Sides.all, 0.014, true);
         }
     }
+    const detailStart = vertices.length;
     if (cell.detail === 'window') {
       const left = x - half + t;
       block('trim', left + 0.024, 1.65, z, 0.024, 0.74, 1.01);
@@ -411,6 +415,15 @@ export function buildChunkMesh(
           0.005,
           0.12
         );
+      }
+    }
+    // Turn the fittings about the centre of their cell, including the face normals.
+    if (cell.turnDetail) {
+      for (let j = detailStart; j < vertices.length; j += VERTEX_FLOATS) {
+        vertices[j] = 2 * x - vertices[j]!;
+        vertices[j + 2] = 2 * z - vertices[j + 2]!;
+        vertices[j + 3] = -vertices[j + 3]!;
+        vertices[j + 5] = -vertices[j + 5]!;
       }
     }
     if (cell.pillar) {

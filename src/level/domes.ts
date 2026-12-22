@@ -2,14 +2,14 @@
 // under it and what was over it. The first is where the last attempt to remember the office was.
 
 import { fromDome, type Place } from '../dome/plan.ts';
-import { CELL, FIRST_ATTEMPT, LAST, REPEAT, SPAN } from './config.ts';
+import { attemptRow, CELL, LAST, SPAN } from './config.ts';
 import { keeps } from './forgotten.ts';
 import { rand, sector, type Layout, type Maze } from './layout.ts';
 
-/** The first row past the last attempt. Rooms are three cells long and stand four apart. */
-const END = FIRST_ATTEMPT + REPEAT * LAST + 3;
+/** The first row past the last attempt. */
+const END = attemptRow(LAST + 1) - 1;
 /** The door that was come in by, which goes on standing: the row it is on the far side of. */
-export const LAST_DOOR = END - 5;
+export const LAST_DOOR = attemptRow(LAST) - 2;
 /** It opens towards the door, and its lamp hangs about where the middle of the room was. */
 export const FIRST_DOME: Place = { x: CELL / 2, z: END * CELL + 4, facing: Math.PI };
 

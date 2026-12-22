@@ -8,7 +8,7 @@ On a phone, hold it upright and tap the scene once for sound. Touch anywhere to 
 
 To sprint, slide your movement thumb toward the dot above the stick. It expands into a runner. Hold there until it turns gold, then keep running until you lift that thumb.
 
-Each visit generates a new layout. Share a route by adding a seed to the URL, like [this office](https://krispya.github.io/abandoned-places/?seed=47).
+Each visit generates a new layout. Share a route by adding a seed to the URL, like [this office](https://krispya.github.io/abandoned-places/?seed=47). Add `&memory=1` to start at the first copy of the office or `&memory=14` to start where only the chair and clock remain.
 
 ## Idle walks
 
@@ -16,7 +16,7 @@ Leave the controls alone for 2 seconds after the loading screen clears and the c
 
 Click, touch the screen, move or look to take over where they are. After you've used the controls, the character waits for 7 seconds of inactivity and resumes exploring at their usual pace.
 
-The director responds to the rooms and the lights. Tension slows the walk and sharpens turns. Interest draws the character closer to objects and holds their gaze. Mystery encourages detours and longer looks into adjoining spaces.
+The director responds to the rooms and the lights. Tension slows the walk and sharpens turns. Interest draws the character closer to objects and holds their gaze. Mystery encourages detours and longer looks into adjoining spaces. Fear interrupts an inspection. If it persists, the actor can break into a run on clear ground, slow for corners and catch their breath. The repeating bare rooms build fear on their own.
 
 During development, try a cue in the browser console while the character is exploring. Each value runs from 0 to 1. This cue raises tension and mystery for 12 seconds while interest follows the scene.
 
@@ -24,7 +24,7 @@ During development, try a cue in the browser console while the character is expl
 game.direct({ tension: 0.9, mystery: 0.8 }, 12)
 ```
 
-Use `game.direction()` to read the current values. Each cue replaces the last. Omit the duration to hold a cue or call `game.direct()` to release it. In a headless world the same commands are available through `directorActions(world).direct` and `world.get(Direction)`.
+Try `game.direct({ fear: 1 }, 8)` for a sustained scare. Use `game.direction()` to read the current values. Each cue replaces the last. Omit the duration to hold a cue or call `game.direct()` to release it. In a headless world the same commands are available through `directorActions(world).direct` and `world.get(Direction)`.
 
 ## Sound
 

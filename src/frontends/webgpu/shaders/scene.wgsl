@@ -445,6 +445,10 @@ fn fs(in: VertexOut, @builtin(front_facing) front: bool) -> SceneOutput {
   let roughSample = textureSampleGrad(roughTexture, surfaceSampler, uv, dx, dy);
   let aoSample = textureSampleGrad(aoTexture, surfaceSampler, uv, dx, dy);
 
+  if (material.detail.x >= 12.0) {
+    let colour = waterworks(in.worldPos, in.normal, material.detail.x);
+    return sceneOutput(in, colour * frame.params.x * frame.anteroom.y);
+  }
   let colorMap = mix(material.average.rgb, colorSample.rgb, material.detail.y);
   let roughMap = clamp(dot(roughSample, material.roughMask) * material.params.x, 0.045, 1.0);
   var finish = SurfaceFinish(colorMap, 1.0, roughMap);

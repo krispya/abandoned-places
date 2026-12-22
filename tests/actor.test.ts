@@ -215,3 +215,35 @@ await test('tension changes the pace of the actor and leaves manual walking alon
   const tense = await pace(1);
   assert.ok(tense > 0 && tense < 0.75 * calm);
 });
+
+await test('a brief scare interrupts a look, sustained fear can lead to a run, and input takes over', async (t) => {
+  const { world, player, step } = await scene(t, 8);
+  const { direct } = directorActions(world);
+  world.set(Activity, { changed: true });
+  step(0);
+  for (let i = 0; i < IDLE_DELAY / 50; i++) step();
+  assert.ok(world.get(Idle)!.walk?.focus);
+  direct({ fear: 1 }, 0.35);
+  for (let i = 0; i < 6; i++) step();
+  assert.equal(world.get(Idle)!.walk?.focus, undefined);
+  for (let i = 0; i < 60; i++) {
+    step();
+    assert.equal(world.get(Guidance)!.run, 0);
+  }
+  direct({ fear: 1 }, 12);
+  let sprinted = false;
+  for (let i = 0; i < 240; i++) {
+    const [x, , z] = player.get(Transform)!.position;
+    step();
+    const [px, , pz] = player.get(Transform)!.position;
+    if (Math.hypot(px - x, pz - z) / 0.05 > 1.5 * WALK_SPEED) {
+      sprinted = true;
+      break;
+    }
+  }
+  assert.ok(sprinted);
+  world.set(LookInput, { dx: 1 });
+  step();
+  assert.ok(!world.has(Guidance));
+  assert.equal(world.get(Idle)!.walk, undefined);
+});

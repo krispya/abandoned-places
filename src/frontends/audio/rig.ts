@@ -1,3 +1,4 @@
+import type { Water } from './water.ts';
 import type { Site } from '../../level/layout.ts';
 import { createAnnouncements, type Announcements } from './announcements.ts';
 import { createRoomSound } from './acoustics.ts';
@@ -25,6 +26,7 @@ export type AudioRig = {
   /** Footfalls already played. */
   steps?: number;
   wind: GainNode;
+  water?: Water;
   duct: BiquadFilterNode;
   draft: GainNode;
 };

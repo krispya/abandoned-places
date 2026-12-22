@@ -1,4 +1,4 @@
-import { CELL, FIRST_ATTEMPT, REPEAT, SPAN } from './config.ts';
+import { attemptRow, CELL, FIRST_ATTEMPT, REPEAT, SPAN } from './config.ts';
 import { forget } from './forgotten.ts';
 import type { Place } from '../dome/plan.ts';
 import { shapeRoom, type Descent } from './floors.ts';
@@ -115,8 +115,7 @@ function buildMemories(maze: Maze, sx: number, sz: number) {
   const rooms: Room[] = [];
   const sites: Site[] = [];
   const at = (x: number, z: number) => sites[(z - back) * SPAN + x - left]!;
-  const fill = (x: number, z: number, width: number, length: number, kind: Kind) => {
-    const attempt = Math.floor((z - FIRST_ATTEMPT) / REPEAT);
+  const fill = (x: number, z: number, width: number, length: number, kind: Kind, attempt: number) => {
     const room: Room = {
       x,
       z,
@@ -127,7 +126,7 @@ function buildMemories(maze: Maze, sx: number, sz: number) {
       circuit: 0,
       variant: hash(maze, x, z, 900) % 65536,
       crossings: 1,
-      attempt,
+      attempt: Math.max(0, attempt),
     };
     rooms.push(room);
     for (let dz = 0; dz < length; dz++)
@@ -141,13 +140,15 @@ function buildMemories(maze: Maze, sx: number, sz: number) {
         };
     return room;
   };
-  for (let x = left; x < left + SPAN; x += REPEAT) {
-    for (let z = back; z < back + SPAN; z += REPEAT) {
-      fill(x, z, 1, REPEAT, 'passage');
-      fill(x + 1, z, REPEAT - 1, REPEAT - 1, 'memory');
-      fill(x + 1, z + REPEAT - 1, REPEAT - 1, 1, 'passage');
+  const first = (back - FIRST_ATTEMPT) / REPEAT;
+  for (let attempt = first; attempt < first + SPAN / REPEAT; attempt++) {
+    const z = attemptRow(attempt);
+    const cross = attemptRow(attempt + 1) - 1;
+    for (let x = left; x < left + SPAN; x += REPEAT) {
+      fill(x, z, 1, cross - z + 1, 'passage', attempt);
+      fill(x + 1, z, REPEAT - 1, cross - z, 'memory', attempt);
+      fill(x + 1, cross, REPEAT - 1, 1, 'passage', attempt);
       const middle = x + REPEAT / 2;
-      const cross = z + REPEAT - 1;
       at(x, cross).north = Edge.open;
       at(x, cross).east = at(x + REPEAT - 1, cross).east = Edge.open;
       at(middle, cross - 1).north = at(middle, cross).north = Edge.doorway;
@@ -155,7 +156,8 @@ function buildMemories(maze: Maze, sx: number, sz: number) {
   }
   const middle = SPAN / 2 / REPEAT - 0.5;
   const anchor = rooms.find(
-    (r) => r.kind === 'memory' && r.x === left + middle * REPEAT + 1 && r.z === back + middle * REPEAT
+    (r) =>
+      r.kind === 'memory' && r.x === left + middle * REPEAT + 1 && r.z === attemptRow(first + middle)
   )!;
   anchor.crossings = 0;
   return { at, rooms, anchor };
@@ -531,7 +533,9 @@ function buildWing(maze: Maze, sx: number, sz: number, anteroom: Anteroom, place
 export function createLayout(maze: Maze) {
   const cache = new Map<string, ReturnType<typeof buildWing>>();
   let anteroom: Anteroom = 'empty';
-  /** The last room, once the chair in it has gone and something else stands there. */
+  // Once inside, even the way in looks like an unbroken line of doors.
+  const behind = new Map<number, ReturnType<typeof buildMemories>>();
+  let entered = false;
   let revealed: Room | undefined;
   let forgets = false;
   const forgotten = new Map<number, { from: Site; site: Site }>();
@@ -589,9 +593,35 @@ export function createLayout(maze: Maze) {
     wing,
     /** As it was before anything was forgotten. */
     remembered,
+    get entered() {
+      return entered;
+    },
+    enter() {
+      entered = true;
+    },
+    leaveMemories() {
+      entered = false;
+      revealed = undefined;
+    },
+    get sealed() {
+      return revealed && !forgets ? revealed : undefined;
+    },
     /** As it is now, with whatever has been forgotten gone. */
     at(x: number, z: number): Site {
+      if (entered && !revealed && sector(z) === 1 && Math.abs(sector(x)) <= 1) {
+        const sx = sector(x);
+        let extension = behind.get(sx);
+        if (!extension) behind.set(sx, (extension = buildMemories(maze, sx, 1)));
+        return extension.at(x, z);
+      }
       const site = remembered(x, z);
+      if (
+        revealed &&
+        !forgets &&
+        x === revealed.x + 1 &&
+        (z === revealed.z - 1 || z === revealed.z + revealed.length - 1)
+      )
+        return { ...site, north: Edge.wall };
       if (!forgets) return site;
       // Whoever compares two answers about a place has to be given the same one.
       const key = cellKey(x, z);

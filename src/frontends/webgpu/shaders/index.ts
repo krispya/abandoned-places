@@ -1,3 +1,5 @@
+import { BREACH } from '../../../level/breach.ts';
+import aqueducts from './aqueducts.wgsl?raw';
 import common from './common.wgsl?raw';
 import domeCommon from './dome/common.wgsl?raw';
 import domeFigure from './dome/figure.wgsl?raw';
@@ -28,6 +30,8 @@ import volume from './volume.wgsl?raw';
 export const scene = [
   common,
   surfaces,
+  `const BREACH_ORIGIN = vec3f(${BREACH.x}, 0, ${BREACH.z});`,
+  aqueducts,
   forgetting,
   forward,
   shadows,

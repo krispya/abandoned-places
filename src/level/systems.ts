@@ -1,6 +1,8 @@
 import { Global, R, Self, system, type TraitRecord, type World } from 'koota';
 import { quat } from 'math';
 import { cameraActions } from '../camera/actions.ts';
+import { playerActions } from '../player/actions.ts';
+import { BREACH, CHANNEL, LANDING } from './breach.ts';
 import { placeCharacter } from '../physics/context.ts';
 import { Character, Physics } from '../physics/traits.ts';
 import { IsPlayer, Look, Velocity } from '../player/traits.ts';
@@ -10,8 +12,7 @@ import { levelActions } from './actions.ts';
 import { DARK, LOAD_RADIUS } from './config.ts';
 import { chairsOf } from './lamps.ts';
 import { leadsTo } from './loops.ts';
-import { CELL, cellAt, chairIn, CHUNK_SIZE } from './maze.ts';
-import { LAST } from './remembering.ts';
+import { CELL, cellAt, outlet, CHUNK_SIZE } from './maze.ts';
 import { centre, rand, type Layout, type Room } from './layout.ts';
 import { forgottenAt } from './forgotten.ts';
 import {
@@ -45,6 +46,7 @@ const key = (x: number, z: number) => (x + 32768) * 65536 + (z + 32768);
 
 /** Keeps the maze loaded around whoever wanders it: nearest ground first, and gone once it is far behind. */
 export const streamChunks = system((world) => {
+  if (world.get(FloorPlan)?.sealed) return;
   world.query(R(Transform), IsChunkLoader).each((transform) => {
     const centerX = Math.floor(transform.position.$0 / CHUNK_SIZE);
     const centerZ = Math.floor(transform.position.$2 / CHUNK_SIZE);
@@ -262,35 +264,40 @@ export const updateDoorCycle = system((world) => {
     });
 });
 
-/** How near the chair is near enough, in metres. */
-const REACHED = 1.3;
-
-/**
- * In the last room behind the office there is only the chair. When somebody comes up to it the
- * power fails. What comes back is the room, or its paper and its doors, round something that was
- * there before it, and the place has begun to forget.
- */
+/** The cut hides the substitution of a single closed room for the whole wing.
+ * Under the last waterfall a much shorter cut carries us back onto the plan. */
 export const updateRevelation = system((world) => {
-  world
-    .query(R(Transform, Global(FloorPlan, Time)), Global(Revelation, DoorCycle), IsPlayer)
-    .each(({ position }, plan, { delta }, revelation, cycle) => {
-      const x = position.$0;
-      const z = position.$2;
-      revelation.since += delta;
-      if (revelation.since < DARK) {
-        cycle.locked = true;
-        cycle.power = DIM_POWER;
-        // A few frames of darkness first, then nobody sees it change.
-        if (revelation.since >= 0.1 && !plan.forgets)
-          levelActions(world).forget(plan.at(Math.floor(x / CELL), Math.floor(z / CELL)).room);
-        return;
-      }
-      if (plan.forgets) return;
-      const { room } = plan.at(Math.floor(x / CELL), Math.floor(z / CELL));
-      if (room.kind !== 'memory' || room.attempt !== LAST) return;
-      const chair = chairIn(plan, room);
-      if (chair && Math.hypot(chair[0] - x, chair[1] - z) < REACHED) revelation.since = 0;
-    });
+  const player = world.queryFirst(IsPlayer);
+  if (!player) return;
+  const [x, y, z] = player.get(Transform)!.position;
+  const plan = world.get(FloorPlan)!;
+  const level = levelActions(world);
+  const { leaving, since } = world.get(Revelation)!;
+  if (since >= DARK) {
+    if (plan.sealed && y < LANDING + 0.25 && z >= BREACH.z + CHANNEL.exit) {
+      world.set(Revelation, { since: DARK - 0.55, leaving: true });
+      return;
+    } else if (
+      !plan.entered &&
+      !plan.revealed &&
+      plan.at(Math.floor(x / CELL), Math.floor(z / CELL)).room.kind === 'memory'
+    ) {
+      level.enterMemories();
+    }
+  }
+  if (!Number.isFinite(since)) return;
+  const age = since + world.get(Time)!.delta;
+  world.set(Revelation, age >= DARK + 0.6 ? { since: Infinity, leaving: false } : { since: age });
+  if (since >= DARK) return;
+  world.set(DoorCycle, { locked: true, power: DIM_POWER });
+  if (age < (leaving ? DARK - 0.4 : 0.55) || !!plan.sealed !== leaving) return;
+  if (leaving) level.leaveMemories();
+  else level.sealRoom();
+  const [px, pz] = leaving ? outlet(plan) : [BREACH.x, BREACH.z - 3.04];
+  if (leaving) level.loadAround(px, pz, 1);
+  cameraActions(world).carry(player, px - x, pz - z, -y);
+  playerActions(world).teleport([px, 0, pz], Math.PI, leaving ? -0.04 : -0.22);
+  world.set(Stepped, { x: px, z: pz });
 });
 
 /** Anything longer than this in a frame was not walked. */
@@ -311,10 +318,22 @@ export const crossDoors = system((world) => {
       const { x: wasX, z: wasZ } = stepped;
       stepped.x = x;
       stepped.z = z;
-      if (!layout.forgets || !(Math.hypot(x - wasX, z - wasZ) < STRIDE)) return;
+      if (!(Math.hypot(x - wasX, z - wasZ) < STRIDE)) return;
       const [col, row] = [Math.floor(x / CELL), Math.floor(z / CELL)];
       const [wasCol, wasRow] = [Math.floor(wasX / CELL), Math.floor(wasZ / CELL)];
       if ((col === wasCol) === (row === wasRow)) return;
+      if (!layout.forgets) {
+        if (
+          layout.entered &&
+          !layout.revealed &&
+          wasRow === row + 1 &&
+          layout.at(wasCol, wasRow).room.kind === 'passage' &&
+          layout.at(col, row).room.kind === 'memory' &&
+          Math.cos(entity.get(Look)!.yaw) > 0
+        )
+          world.set(Revelation, { since: 0, leaving: false });
+        return;
+      }
       const way =
         row === wasRow
           ? leadsTo(layout, Math.min(col, wasCol), row, 0, col - wasCol)

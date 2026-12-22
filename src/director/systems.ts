@@ -1,4 +1,5 @@
 import { Global, R, system } from 'koota';
+import { LAST } from '../level/config.ts';
 import { CELL, cellKey } from '../level/layout.ts';
 import { DoorCycle, FloorPlan, Outage, Passage } from '../level/traits.ts';
 import { IsPlayer } from '../player/traits.ts';
@@ -35,14 +36,20 @@ export const updateDirection = system((world) => {
         room.kind === 'television' ||
         room.kind === 'chroma' ||
         room.cartWall !== undefined;
-      const tension = 0.08 + passage.depth * 0.28 + cut * 0.92;
-      const interest = 0.38 + newness * 0.35 + (unusual ? 0.27 : 0);
+      const desperation = plan.revealed ? 0 : Math.min(1, ((room.attempt ?? 0) / (LAST + 3)) ** 1.6);
+      // An abrupt cut can startle. Staying in the same stripped room is worse.
+      const repeats = plan.revealed ? 0 : Math.max(0, (room.attempt ?? 0) - LAST + 1);
+      const fear = Math.max(cut * 0.62, repeats * 0.36);
+      const tension = desperation * 0.88 + 0.08 + passage.depth * 0.28 + cut * 0.92;
+      const interest = desperation * 0.18 + 0.38 + newness * 0.35 + (unusual ? 0.27 : 0);
       const mystery =
+        desperation * 0.4 +
         0.24 +
         passage.depth * 0.45 +
         passage.forgetting +
         (room.attempt !== undefined || unusual ? 0.3 : 0);
       direction.tension = follow(direction.tension, cue?.tension ?? tension, delta, 0.12, 3.5);
+      direction.fear = follow(direction.fear, cue?.fear ?? fear, delta, 0.24, 1.15);
       direction.interest = follow(direction.interest, cue?.interest ?? interest, delta, 0.55, 2);
       direction.mystery = follow(direction.mystery, cue?.mystery ?? mystery, delta, 1.4, 3);
     });

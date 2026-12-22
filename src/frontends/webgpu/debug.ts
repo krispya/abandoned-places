@@ -10,7 +10,8 @@ import { domeIn, LAST_DOOR } from '../../level/domes.ts';
 import { pieceIn } from '../../level/stands.ts';
 import { lampsOf } from '../../level/lamps.ts';
 import { CELL, cellAt } from '../../level/maze.ts';
-import { centre, FIRST_ATTEMPT, REPEAT } from '../../level/layout.ts';
+import { attemptRow } from '../../level/config.ts';
+import { centre } from '../../level/layout.ts';
 import { levelActions } from '../../level/actions.ts';
 import { playerActions } from '../../player/actions.ts';
 import type { RendererContext } from './renderer.ts';
@@ -69,7 +70,7 @@ export function exposeDebug(world: World, renderer: RendererContext) {
       figure: () => world.get(Figure),
       /** Stands in the door of an attempt to remember the office, facing in. */
       attempt: (number: number) => {
-        const row = FIRST_ATTEMPT + REPEAT * number;
+        const row = attemptRow(number);
         const px = CELL / 2;
         const pz = row * CELL + 0.3;
         levelActions(world).loadAround(px, pz, 1);

@@ -9,6 +9,7 @@ import {
 } from '../dome/plan.ts';
 import { IsShut } from '../dome/traits.ts';
 import { FIRST_DOME } from './domes.ts';
+import { BREACH, channelSolids, slab } from './breach.ts';
 import { createActions, Self, type Entity } from 'koota';
 import { quat, vec3, type Quat } from 'math';
 import { Stand } from '../figure/traits.ts';
@@ -107,7 +108,7 @@ export const levelActions = createActions((world) => {
   let loads = 0;
   function sampler() {
     const plan = world.get(FloorPlan)!;
-    const state = `${plan.anteroom} ${!!plan.revealed} ${plan.forgets}`;
+    const state = `${plan.anteroom} ${plan.entered} ${!!plan.revealed} ${plan.forgets}`;
     if (kept?.plan !== plan || kept.state !== state || loads >= SAMPLER_LOADS) {
       kept = { plan, state, sample: createSampler(plan) };
       loads = 0;
@@ -198,7 +199,7 @@ export const levelActions = createActions((world) => {
 
     // Flat chunks keep the single slab. In a split-level chunk the controller
     // walks the same treads and planes as the visible floor.
-    const uneven = cells.some((cell) => cell.descent);
+    const uneven = cells.some((cell) => cell.descent || cell.broken);
     if (!uneven) {
       world.spawn(
         Transform({ position: [(chunkX + 0.5) * CHUNK_SIZE, -0.5, (chunkZ + 0.5) * CHUNK_SIZE] }),
@@ -240,7 +241,22 @@ export const levelActions = createActions((world) => {
 
       if (here.dome) spawnDome(here.dome, chunk);
 
-      if (uneven) {
+      if (here.broken === 'opening') {
+        const { rim, outside } = slab;
+        for (let i = 0; i < rim.length; i++) {
+          const j = (i + 1) % rim.length;
+          floorIndices(indices, positions.length / 3, 4);
+          for (const [px, py, pz] of [rim[i]!, rim[j]!, outside[j]!, outside[i]!])
+            positions.push(middleX + px, py, middleZ + pz);
+        }
+        const solid = (x: number, z: number, top: number, w: number, d: number, h: number) =>
+          world.spawn(
+            Transform({ position: [middleX + x, top - h / 2, middleZ + z] }),
+            BoxCollider({ halfExtents: [w / 2, h / 2, d / 2] }),
+            InChunk(chunk)
+          );
+        channelSolids(solid);
+      } else if (uneven && !here.broken) {
         floorFaces(middleX, middleZ, CELL, here.descent, (_, points) => {
           floorIndices(indices, positions.length / 3, points.length);
           for (const point of points) positions.push(...point);
@@ -327,6 +343,7 @@ export const levelActions = createActions((world) => {
     rebuildRooms() {
       const previous = world.get(FloorPlan)!;
       const plan = createMaze(previous.seed);
+      if (previous.entered) plan.enter();
       for (let i = 0; i < anterooms.indexOf(previous.anteroom); i++) plan.cycleAnteroom();
       if (previous.revealed) plan.reveal(previous.revealed);
       if (previous.forgets) plan.forget();
@@ -340,11 +357,23 @@ export const levelActions = createActions((world) => {
         loadChunk(x, z, sample);
       }
     },
-    /**
-     * The chair is gone and the place begins to forget, everywhere at once. None of it can be
-     * seen from the last room, which has no way out now and is not the size it was. Do it in
-     * the dark.
-     */
+    enterMemories() {
+      const plan = world.get(FloorPlan)!;
+      if (plan.entered) return;
+      plan.enter();
+      refreshRooms();
+    },
+    sealRoom() {
+      const plan = world.get(FloorPlan)!;
+      plan.reveal(plan.at(BREACH.col, BREACH.row).room);
+      for (const chunk of Array.from(world.query(Chunk))) chunk.destroy();
+      loadChunk(Math.floor(BREACH.x / CHUNK_SIZE), Math.floor(BREACH.z / CHUNK_SIZE));
+    },
+    leaveMemories() {
+      world.get(FloorPlan)!.leaveMemories();
+      for (const chunk of Array.from(world.query(Chunk))) chunk.destroy();
+    },
+    /** Start the dome sequence directly, for inspecting the world beyond the office. */
     forget(room: Room) {
       const plan = world.get(FloorPlan)!;
       plan.reveal(room);

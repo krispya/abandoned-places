@@ -1,3 +1,4 @@
+import { BREACH } from './breach.ts';
 import type { Quat } from 'math';
 import type { Color, MaterialName, ModelName } from './catalog.ts';
 import type { Descent } from './floors.ts';
@@ -6,9 +7,10 @@ import { lampsOf } from './lamps.ts';
 import { HALL, lightLeft } from './forgotten.ts';
 import { pieceNear } from './stands.ts';
 import { furnish } from './furnishings.ts';
-import { heightOf, LAST, propsOf, surfacesOf, isConstant, WRONG } from './remembering.ts';
+import { heightOf, LAST, propsOf, surfacesOf, isKeptChair, WRONG } from './remembering.ts';
 import {
   CELL,
+  SPAN,
   Edge,
   cellKey,
   centre,
@@ -103,6 +105,8 @@ export type Cell = {
   eastHeight: number;
   northHeight: number;
   detail?: 'window' | 'workstation' | 'television';
+  /** The office fittings face the opposite door in a remembered room. */
+  turnDetail?: boolean;
   /** Twice the centre of a folded tunnel, in metres, for matching surfaces. */
   fold?: [number, number];
   outlook?: 'gallery' | 'horizon';
@@ -110,6 +114,7 @@ export type Cell = {
   /** What the floor, the cell's two walls and the ceiling are made of. With no floor, it is open ground. */
   floor: MaterialName | null;
   descent?: Descent;
+  broken?: 'opening' | 'slab';
   /** Permanent wear on the finishes, from pristine to stripped bare. */
   wear: number;
   wall: MaterialName;
@@ -176,6 +181,7 @@ function tubeHue(layout: Layout, room: Room, x: number, z: number, hue: number) 
   const shades = TUBE_HUES[hue]!;
   // A warmer, dimmer tube behind the player and a cooler one by the door.
   if (room.kind === 'office') return shades[z === 0 ? 5 : 2]!;
+  if (room.kind === 'memory') return shades[z === room.z ? 5 : 2]!;
 
   // Most tubes were fitted together. A replacement is at most one shade
   // away from its room. Keep both bends of the folded tunnel identical.
@@ -211,7 +217,7 @@ export function ceiling(site: Site, x: number, z: number, layout: Layout) {
     case 'planter':
       return 3.35;
     case 'memory':
-      return heightOf(layout, room);
+      return heightOf(room);
     case 'gallery':
       return HALL_HEIGHT;
     case 'tunnel':
@@ -273,7 +279,8 @@ function lightPanel(cell: Cell, room: Room, x: number, z: number, layout: Layout
       cell.intensity = z === 0 ? 0.61 : 1;
       break;
     case 'memory':
-      // The last one is lit where the chair is.
+      // The same warm tube at your back. Give the high rooms a longer throw.
+      cell.intensity = (z === room.z ? 0.61 : 1) * Math.max(1, cell.height / CEILING_HEIGHT) ** 1.35;
       if (room.attempt! >= LAST && z === room.z) cell.light = 0;
       break;
     case 'planter':
@@ -375,7 +382,7 @@ function mapOpening(layout: Layout) {
   return wear;
 }
 
-/** What stands in the office, from the middle of the room. */
+/** Face the waking view into the wing. We enter from the opposite end of the room. */
 const offices = new WeakMap<Layout, (Prop & { y: number })[]>();
 function officeOf(layout: Layout) {
   let kept = offices.get(layout);
@@ -384,7 +391,13 @@ function officeOf(layout: Layout) {
     for (let row = -1; row <= 1; row++)
       for (let col = -1; col <= 1; col++)
         for (const prop of buildCell(layout, col, row - 1).props)
-          kept.push({ ...prop, x: prop.x + col * CELL, y: prop.y ?? 0, z: prop.z + row * CELL });
+          kept.push({
+            ...prop,
+            x: -(prop.x + col * CELL),
+            y: prop.y ?? 0,
+            z: -(prop.z + row * CELL),
+            yaw: (prop.yaw ?? 0) + Math.PI,
+          });
     offices.set(layout, kept);
   }
   return kept;
@@ -392,9 +405,9 @@ function officeOf(layout: Layout) {
 
 /** Where the chair stands in an attempt at the office, in metres, until it is gone. */
 export function chairIn(layout: Layout, room: Room): readonly [x: number, z: number] | undefined {
-  if (layout.revealed) return undefined;
-  const chair = officeOf(layout).find(isConstant)!;
-  return [(room.x + 1.5) * CELL + chair.x, (room.z + 1.5) * CELL + chair.z];
+  if (layout.forgets) return undefined;
+  const chair = officeOf(layout).find(isKeptChair)!;
+  return [(room.x + room.width / 2) * CELL + chair.x, (room.z + room.length / 2) * CELL + chair.z];
 }
 
 function buildCell(layout: Layout, x: number, z: number): Cell {
@@ -471,10 +484,17 @@ function buildCell(layout: Layout, x: number, z: number): Cell {
     if (room.kind === 'passage' && north !== Edge.open && after !== undefined)
       cell.wall = surfacesOf(layout, after).wall;
     if (cell.light && attempt >= WRONG) cell.hue = WHITE_LIGHT;
+    if (cell.light > 0 && attempt > LAST) {
+      cell.intensity *= 0.58 + 0.54 * rand(layout, x, z, 171);
+      if (rand(layout, x, z, 172) < 0.28) cell.light = 2;
+    }
     if (room.kind === 'memory') {
-      if (x === room.x) {
-        if (z === room.z && attempt < 2) cell.detail = 'workstation';
-        if (z === room.z + 1 && attempt < 6) cell.detail = 'window';
+      if (layout.sealed && room.x === layout.sealed.x && room.z === layout.sealed.z)
+        cell.broken = x === BREACH.col && z === BREACH.row ? 'opening' : 'slab';
+      if (x === room.x + room.width - 1) {
+        if (z === room.z + room.length - 1 && attempt < 4) cell.detail = 'workstation';
+        if (z === room.z + 1 && attempt < 5) cell.detail = 'window';
+        if (cell.detail) cell.turnDetail = true;
       }
       cell.props = propsOf(layout, room, x, z, officeOf(layout));
     }
@@ -527,6 +547,31 @@ function buildCell(layout: Layout, x: number, z: number): Cell {
 
 export function cellAt(maze: Maze | Layout, x: number, z: number) {
   return buildCell('at' in maze ? maze : createLayout(maze), x, z);
+}
+
+// Come out at a clear threshold in a distant wing on the ordinary floor plan.
+// Wing boundaries always have openings. Prefer a long unobstructed sightline.
+export function outlet(plan: Layout) {
+  let best = -1;
+  let at: readonly [number, number] = [0, 0];
+  for (let row = -SPAN / 2; row > -1.5 * SPAN; row--) {
+    for (let col = 2.5 * SPAN; col < 3.5 * SPAN; col++) {
+      if (plan.at(col, row - 1).north === Edge.wall) continue;
+      let length = 0;
+      for (let z = row; z < row + 6; z++) {
+        const site = plan.at(col, z);
+        if (site.void || site.descent || site.pillar || cellAt(plan, col, z).props.length) break;
+        length++;
+        if (site.north === Edge.wall) break;
+      }
+      if (length > best) {
+        best = length;
+        at = [(col + 0.5) * CELL, row * CELL + 0.14];
+      }
+    }
+    if (best > 0) break;
+  }
+  return at;
 }
 
 /** Cells are kept in squares this many to a side. */

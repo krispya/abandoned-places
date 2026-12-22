@@ -8,7 +8,8 @@ import { MoveInput } from '../src/input/traits.ts';
 import { levelActions } from '../src/level/actions.ts';
 import { domeIn, FIRST_DOME, LAST_DOOR } from '../src/level/domes.ts';
 import { emptyAt, forgottenAt } from '../src/level/forgotten.ts';
-import { Edge, FIRST_ATTEMPT, REPEAT } from '../src/level/layout.ts';
+import { attemptRow } from '../src/level/config.ts';
+import { Edge } from '../src/level/layout.ts';
 import { leadsTo } from '../src/level/loops.ts';
 import { CELL, chairIn, createMaze } from '../src/level/maze.ts';
 import { LAST } from '../src/level/remembering.ts';
@@ -20,8 +21,6 @@ import { IsPlayer } from '../src/player/traits.ts';
 import { runSchedule } from '../src/schedule.ts';
 import { Transform } from '../src/spatial/traits.ts';
 import { createWorld } from '../src/world.ts';
-
-const rowOf = (attempt: number) => FIRST_ATTEMPT + REPEAT * attempt;
 
 void test('forgetting spreads from both ends and never reaches the office', () => {
   assert.equal(forgottenAt(0, 0), 0);
@@ -41,7 +40,7 @@ void test('the figure is whole for a while, then becomes the next thing, and sto
   assert.equal(formAfter(100), 2);
 });
 
-void test('reaching the chair shuts the room, and walking round what is there opens the place', async () => {
+void test('the chair leaves the doors open, and the dome can still be visited directly', async () => {
   const world = createWorld(await createPhysics(), 7);
   try {
     let now = 0;
@@ -50,7 +49,7 @@ void test('reaching the chair shuts the room, and walking round what is there op
     };
     run(0.1);
     const plan = world.get(FloorPlan)!;
-    const { room } = plan.at(0, rowOf(LAST));
+    const { room } = plan.at(0, attemptRow(LAST));
     const teleport = (x: number, z: number, tx: number, tz: number) => {
       levelActions(world).loadAround(x, z, 1);
       playerActions(world).teleport([x, 0, z], Math.atan2(x - tx, z - tz));
@@ -62,7 +61,9 @@ void test('reaching the chair shuts the room, and walking round what is there op
     assert.ok(!plan.forgets);
     teleport(chair[0] - 0.9, chair[1] - 0.75, ...chair);
     run(0.5);
-    assert.ok(world.get(DoorCycle)!.power < 0.1);
+    assert.ok(world.get(DoorCycle)!.power > 0.9);
+    assert.equal(plan.revealed, undefined);
+    levelActions(world).forget(room);
     assert.ok(plan.revealed && plan.forgets);
     assert.equal(chairIn(plan, room), undefined);
     run(3);
@@ -121,7 +122,7 @@ void test('reaching the chair shuts the room, and walking round what is there op
 void test('the woman is only ever under a dome, and nothing she is not under stands in the middle of a room', () => {
   for (let seed = 0; seed < 12; seed++) {
     const plan = createMaze(seed);
-    plan.reveal(plan.at(0, rowOf(LAST)).room);
+    plan.reveal(plan.at(0, attemptRow(LAST)).room);
     plan.forget();
     let domes = 0;
     let pieces = 0;
@@ -144,7 +145,7 @@ void test('the woman is only ever under a dome, and nothing she is not under sta
 void test('the wing that forgets is still a maze, with branches, loops and ends, and all of it joined', () => {
   for (let seed = 0; seed < 10; seed++) {
     const plan = createMaze(seed);
-    plan.reveal(plan.at(0, rowOf(LAST)).room);
+    plan.reveal(plan.at(0, attemptRow(LAST)).room);
     plan.forget();
     const [x0, x1, z0, z1] = [-30, 29, -110, 0];
     const id = (x: number, z: number) => (z - z0) * (x1 - x0 + 1) + x - x0;
@@ -206,7 +207,7 @@ void test('the wing that forgets is still a maze, with branches, loops and ends,
 
 void test('a door that stands alone leads to another like it, and not back', () => {
   const plan = createMaze(7);
-  plan.reveal(plan.at(0, rowOf(LAST)).room);
+  plan.reveal(plan.at(0, attemptRow(LAST)).room);
   assert.equal(leadsTo(plan, 0, LAST_DOOR, 1, -1), undefined);
   plan.forget();
   let doors = 0;

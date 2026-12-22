@@ -62,7 +62,8 @@ export const updateMovement = system((world) => {
       const directionZ = guide?.z ?? -sin * input.x - cos * input.y;
       const length = Math.hypot(directionX, directionZ);
       const scale = length > 1 ? 1 / length : 1;
-      const speed = input.sprint && input.y > 0 ? SPRINT_SPEED : WALK_SPEED;
+      const run = guide?.run ?? (input.sprint && input.y > 0 ? 1 : 0);
+      const speed = WALK_SPEED + (SPRINT_SPEED - WALK_SPEED) * run;
       const wishX = directionX * scale * speed;
       const wishZ = directionZ * scale * speed;
 

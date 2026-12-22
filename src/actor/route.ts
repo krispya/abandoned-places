@@ -72,7 +72,14 @@ function route(
     if (away < 0.6) continue;
     const next = plan.at(Math.floor(i / 2), Math.floor(j / 2)).room;
     const forward = step.alignment ?? 0;
+    const remembered =
+      room.attempt !== undefined && !plan.forgets
+        ? 2.4 * (step.z - start.z) * (walk.returning ? -1 : 1) -
+          1.2 * Math.abs(step.x - start.x) +
+          (next.kind === 'memory' ? 4 : 0)
+        : 0;
     const score =
+      remembered +
       away +
       0.45 * step.depth +
       (4 - 2 * mystery) * forward +

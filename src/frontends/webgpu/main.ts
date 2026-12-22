@@ -1,4 +1,7 @@
 import wasm from 'tumble.js/tumble.wasm?url';
+import { levelActions } from '../../level/actions.ts';
+import { attemptRow, CELL, LAST } from '../../level/config.ts';
+import { playerActions } from '../../player/actions.ts';
 import { Idle } from '../../actor/traits.ts';
 import { materialList, modelList } from '../../level/catalog.ts';
 import { createPhysics } from '../../physics/context.ts';
@@ -40,6 +43,12 @@ async function start() {
     physics,
     seed && /^\d+$/.test(seed) && Number(seed) <= 0xffffffff ? Number(seed) : undefined
   );
+  const memory = Number(new URLSearchParams(location.search).get('memory'));
+  if (Number.isInteger(memory) && memory > 0 && memory <= LAST + 1) {
+    const z = attemptRow(memory - 1) * CELL - 1.2;
+    levelActions(world).loadAround(CELL / 2, z, 1);
+    playerActions(world).teleport([CELL / 2, 0, z], Math.PI);
+  }
   loading.remove();
   world.get(Idle)!.lastInput = performance.now();
   world.add(WebGPURenderer(renderer), FramePacer(createPacer()));
