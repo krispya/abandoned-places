@@ -190,7 +190,7 @@ function addColumn(mesh: MeshBuilder, x: number, z: number, base: number, radius
  * Everything in the hall that stands still, and the lamp that does not. The nave comes last
  * in the mesh, from `nave` on, so that it can be drawn apart from what stays.
  */
-export function buildHall() {
+export function* buildHall() {
   const mesh = createMeshBuilder();
   const rise = DAIS_HEIGHT / STEP_COUNT;
 
@@ -286,7 +286,8 @@ export function buildHall() {
       { from, to, segments: 12, inward: true }
     );
   }
-  for (const angle of PILASTERS)
+  yield;
+  for (const angle of PILASTERS) {
     addColumn(
       mesh,
       (R - 0.04) * Math.cos(angle),
@@ -294,6 +295,8 @@ export function buildHall() {
       DADO,
       PILASTER_RADIUS
     );
+    yield;
+  }
 
   // A moulding on the front wall, given as distance out from it and height, run from one x to another.
   const front = mat4.fromYRotation(mat4.create(), -PI / 2);
@@ -323,11 +326,13 @@ export function buildHall() {
       });
       along(raised, Math.min(x, Math.sign(x) * F), Math.max(x, Math.sign(x) * F));
     }
+    yield;
   }
 
   // Half a dome over the apse.
   mesh.setMaterial(Material.dome);
   mesh.lathe(arc(0, SPRING, R, 0, PI / 2, 28), { from: PI, to: 2 * PI, segments: 96, inward: true });
+  yield;
 
   // The wall the apse opens through: a pier to either side, cut to the arch above, and a
   // cornice along its top. There is nothing behind it but the apse.
@@ -372,7 +377,11 @@ export function buildHall() {
     );
   });
 
-  for (const [x, z] of COLUMNS) addColumn(mesh, x, z, DAIS_HEIGHT, COLUMN_RADIUS);
+  yield;
+  for (const [x, z] of COLUMNS) {
+    addColumn(mesh, x, z, DAIS_HEIGHT, COLUMN_RADIUS);
+    yield;
+  }
 
   // The plinth: a drum with a spreading foot and a cap.
   mesh.setMaterial(Material.marble);
@@ -395,7 +404,9 @@ export function buildHall() {
     { centre: [0, DAIS_HEIGHT, 0], segments: 72 }
   );
 
+  yield;
   addLantern(mesh, Material);
+  yield;
 
   // The nave: walls on a dark dado, a far wall behind the visitor, a ceiling, and two more
   // pairs of columns under a beam that carries the entablature down either side.
@@ -449,7 +460,11 @@ export function buildHall() {
     mesh.extrude(beam(1), COLUMNS[0]![1], NAVE_LENGTH, true);
     mesh.extrude(beam(-1), COLUMNS[0]![1], NAVE_LENGTH);
   }
-  for (const [x, z] of NAVE_COLUMNS) addColumn(mesh, x, z, 0, COLUMN_RADIUS, FADING);
+  for (const [x, z] of NAVE_COLUMNS) {
+    yield;
+    addColumn(mesh, x, z, 0, COLUMN_RADIUS, FADING);
+  }
+  yield;
 
   return { ...mesh.finish(), nave };
 }

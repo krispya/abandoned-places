@@ -8,6 +8,8 @@ import type { Visibility } from './visibility.ts';
 const FLOATS = 24 + SLICES;
 /** How far its shadow is drawn over the floor. Keep in step with surface.wgsl. */
 const SHADOW_SPAN = 4.2;
+/** How far along its ray each pixel of the figure is, and the samples of the pixel it covers. */
+const SHAPE: GPUTextureFormat = 'rg32float';
 
 type Options = {
   device: GPUDevice;
@@ -26,12 +28,23 @@ type Options = {
  */
 export function createFigure(options: Options) {
   const { device, quality, frameLayout, constants, color, velocity, depth } = options;
+  /**
+   * A pass with several samples a pixel has no room for working the figure out. There it is
+   * worked out in a pass of its own, and its box goes into the scene with that laid on it.
+   */
+  const apart = quality.samples > 1;
   type Ready = {
     group: GPUBindGroup;
+    /** Works the figure out. Where it is laid on afterwards, this is drawn ahead of the scene. */
     figure: GPURenderPipeline;
+    laid?: { layout: GPUBindGroupLayout; pipeline: GPURenderPipeline };
     shadow: GPURenderPipeline;
     form: Form;
   };
+  /** What was worked out ahead of the scene, at the size the scene has now. */
+  let screen:
+    | { width: number; height: number; color: GPUTexture; shape: GPUTexture; group: GPUBindGroup }
+    | undefined;
   const uniforms = device.createBuffer({
     size: FLOATS * 4,
     usage: GPUBufferUsage.UNIFORM | GPUBufferUsage.COPY_DST,
@@ -85,25 +98,52 @@ export function createFigure(options: Options) {
       string,
       number
     >;
-    const [figure, shadow] = await Promise.all([
-      device.createRenderPipelineAsync({
-        ...shared,
-        vertex: { module, entryPoint: 'vsFigure' },
-        fragment: {
-          module,
-          entryPoint: 'fsFigure',
-          constants: {
-            ...constants,
-            MARCH_STEPS: steps[0]!,
-            SHADE_STEPS: steps[1]!,
-            SAMPLES: quality.samples,
-          },
-          targets: [{ format: color }, { format: velocity }],
-        },
-        // The far side of the box is drawn, so the figure is still there with the eye inside it.
-        primitive: { cullMode: 'front' },
-        depthStencil: { format: depth, depthWriteEnabled: true, depthCompare: 'less' },
-      }),
+    const worked = {
+      ...constants,
+      MARCH_STEPS: steps[0]!,
+      SHADE_STEPS: steps[1]!,
+      SAMPLES: quality.samples,
+    };
+    // The far side of the box is drawn, so the figure is still there with the eye inside it.
+    const box = { cullMode: 'front' } as const;
+    const solid = { format: depth, depthWriteEnabled: true, depthCompare: 'less' } as const;
+    const laidLayout = device.createBindGroupLayout({
+      label: 'figure laid',
+      entries: [
+        { binding: 0, visibility: GPUShaderStage.VERTEX | GPUShaderStage.FRAGMENT, buffer: {} },
+        ...[10, 11].map((binding) => ({
+          binding,
+          visibility: GPUShaderStage.FRAGMENT,
+          texture: { sampleType: 'unfilterable-float' } as const,
+        })),
+      ],
+    });
+    const [figure, shadow, laid] = await Promise.all([
+      apart
+        ? device.createRenderPipelineAsync({
+            label: 'figure apart',
+            layout: pipelineLayout,
+            vertex: { module, entryPoint: 'vsFigure' },
+            fragment: {
+              module,
+              entryPoint: 'fsFigureApart',
+              constants: worked,
+              targets: [{ format: color }, { format: SHAPE }],
+            },
+            primitive: box,
+          })
+        : device.createRenderPipelineAsync({
+            ...shared,
+            vertex: { module, entryPoint: 'vsFigure' },
+            fragment: {
+              module,
+              entryPoint: 'fsFigure',
+              constants: worked,
+              targets: [{ format: color }, { format: velocity }],
+            },
+            primitive: box,
+            depthStencil: solid,
+          }),
       device.createRenderPipelineAsync({
         ...shared,
         vertex: { module, entryPoint: 'vsFigureShadow' },
@@ -129,8 +169,59 @@ export function createFigure(options: Options) {
         primitive: { topology: 'triangle-strip' },
         depthStencil: { format: depth, depthWriteEnabled: false, depthCompare: 'less-equal' },
       }),
+      apart
+        ? device.createRenderPipelineAsync({
+            label: 'figure laid',
+            layout: device.createPipelineLayout({ bindGroupLayouts: [frameLayout, laidLayout] }),
+            multisample: shared.multisample,
+            vertex: { module, entryPoint: 'vsFigure' },
+            fragment: {
+              module,
+              entryPoint: 'fsFigureLaid',
+              targets: [{ format: color }, { format: velocity }],
+            },
+            primitive: box,
+            depthStencil: solid,
+          })
+        : undefined,
     ]);
-    ready = { group, figure, shadow, form: forms[0]! };
+    if (destroyed) return;
+    ready = {
+      group,
+      figure,
+      laid: laid && { layout: laidLayout, pipeline: laid },
+      shadow,
+      form: forms[0]!,
+    };
+  }
+
+  function clearScreen() {
+    screen?.color.destroy();
+    screen?.shape.destroy();
+    screen = undefined;
+  }
+
+  function fitScreen(layout: GPUBindGroupLayout, width: number, height: number) {
+    if (screen?.width === width && screen.height === height) return screen;
+    clearScreen();
+    const target = (label: string, format: GPUTextureFormat) =>
+      device.createTexture({
+        label: `figure ${label}`,
+        size: [width, height],
+        format,
+        usage: GPUTextureUsage.TEXTURE_BINDING | GPUTextureUsage.RENDER_ATTACHMENT,
+      });
+    const laid = target('laid', color);
+    const shape = target('shape', SHAPE);
+    const group = device.createBindGroup({
+      layout,
+      entries: [
+        { binding: 0, resource: { buffer: uniforms } },
+        { binding: 10, resource: laid.createView() },
+        { binding: 11, resource: shape.createView() },
+      ],
+    });
+    return (screen = { width, height, color: laid, shape, group });
   }
 
   let visible = false;
@@ -172,14 +263,36 @@ export function createFigure(options: Options) {
       data.set(wake, 24);
       device.queue.writeBuffer(uniforms, 0, data);
     },
+    /**
+     * Goes in just before the scene, once the light it stands in is settled. Works the figure out
+     * where the scene itself has no room for it. `frame` is the scene's own bindings.
+     */
+    prepare(encoder: GPUCommandEncoder, frame: GPUBindGroup, width: number, height: number) {
+      if (!ready?.laid || !visible) return;
+      const { color: laid, shape } = fitScreen(ready.laid.layout, width, height);
+      const clear = (texture: GPUTexture) =>
+        ({ view: texture.createView(), loadOp: 'clear', storeOp: 'store' }) as const;
+      const pass = encoder.beginRenderPass({
+        label: 'figure',
+        colorAttachments: [clear(laid), clear(shape)],
+      });
+      pass.setBindGroup(0, frame);
+      pass.setBindGroup(1, ready.group);
+      pass.setPipeline(ready.figure);
+      pass.draw(36);
+      pass.end();
+    },
     /** Goes in after everything opaque. Takes the scene's own bindings in group 0. */
     draw(pass: GPURenderPassEncoder) {
-      if (!ready) return;
-      pass.setBindGroup(1, ready.group);
-      if (visible) {
+      if (!ready || !visible) return;
+      if (!ready.laid) {
+        pass.setBindGroup(1, ready.group);
         pass.setPipeline(ready.figure);
-        pass.draw(36);
-      }
+      } else if (screen) {
+        pass.setBindGroup(1, screen.group);
+        pass.setPipeline(ready.laid.pipeline);
+      } else return;
+      pass.draw(36);
     },
     /** Darkens the floor, so it goes in after the floor and before anything seen through air. */
     drawShadow(pass: GPURenderPassEncoder) {
@@ -190,6 +303,7 @@ export function createFigure(options: Options) {
     },
     destroy() {
       destroyed = true;
+      clearScreen();
       uniforms.destroy();
     },
   };

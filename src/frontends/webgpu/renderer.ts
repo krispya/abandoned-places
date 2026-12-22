@@ -1237,6 +1237,8 @@ export function drawFrame(renderer: RendererContext, world: World) {
   }
   device.queue.writeBuffer(buffers.frame, 0, frame);
   if (frame[51]! > 0) targets.fog.draw(encoder);
+  if (!settings.debug)
+    renderer.figure.prepare(encoder, renderer.frameBindGroup, renderWidth, renderHeight);
 
   // Without multisampling the scene is drawn straight into what the later passes read.
   const attachment = (

@@ -315,7 +315,7 @@ fn figureSeen(in: FigureVertex) -> FigureSeen {
     let lf = turnToFigure(beam.direction);
     var seen = 0.0;
     if (dot(n, lf) > -0.2) {
-      seen = passHall(p + s.normal * 0.02, beam);
+      seen = passHall(p + s.normal * 0.02, beam, lamp);
       if (seen > 0.002) {
         seen *= passSelf(f + n * 0.003, lf, beam.reach / height, beam.radius);
       }

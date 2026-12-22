@@ -77,8 +77,14 @@ fn passSelf(f: vec3f, direction: vec3f, reach: f32, radius: f32) -> f32 {
   return 0.25 * (1.0 + seen) * (1.0 + seen) * (2.0 - seen);
 }
 
-@fragment
-fn fsFigure(in: FigureVertex) -> FigureOut {
+/** What an eye ray meets: its light, how far along the ray in metres, and the samples of the pixel it covers. */
+struct FigureSeen {
+  color: vec3f,
+  away: f32,
+  samples: u32,
+}
+
+fn figureSeen(in: FigureVertex) -> FigureSeen {
   let height = figure.place.w;
   let eye = frame.cameraPos.xyz;
   let ray = normalize(in.world - eye);
@@ -86,7 +92,7 @@ fn fsFigure(in: FigureVertex) -> FigureOut {
   let direction = turnToFigure(ray);
   let span = crossBox(origin, direction, figure.boxMin.xyz + figure.field.y, figure.boxMax.xyz - figure.field.y);
   // A discard alone does not stop here: the rest would still be worked out and thrown away.
-  if (span.y <= max(span.x, 0.0)) { discard; return FigureOut(); }
+  if (span.y <= max(span.x, 0.0)) { discard; return FigureSeen(); }
 
   // The angle one pixel covers.
   let pixel = figure.field.z;
@@ -122,7 +128,7 @@ fn fsFigure(in: FigureVertex) -> FigureOut {
       cover = clamp(1.0 - grazed / max(rising, 0.05), 0.0, 1.0);
     }
     let count = u32(cover * f32(SAMPLES) + 0.5);
-    if (count == 0u) { discard; return FigureOut(); }
+    if (count == 0u) { discard; return FigureSeen(); }
     samples = (1u << count) - 1u;
     t = grazedAt;
   }
@@ -247,13 +253,53 @@ fn fsFigure(in: FigureVertex) -> FigureOut {
 
   let away = t * height;
   color = mix(HALL_FOG * roomPower, color, rangeFade(away)) * frame.params.x;
+  return FigureSeen(color, away, samples);
+}
+
+fn drawnFigure(in: FigureVertex, seen: FigureSeen) -> FigureOut {
+  let p = frame.cameraPos.xyz + normalize(in.world - frame.cameraPos.xyz) * seen.away;
   let clip = frame.viewProj * vec4f(p, 1.0);
   var out: FigureOut;
-  out.colorDepth = vec4f(color, clip.w);
+  out.colorDepth = vec4f(seen.color, clip.w);
   out.velocity = motionVector(in.clip.xy, frame.previousViewProj * vec4f(p, 1.0));
   out.depth = clip.z / clip.w;
-  out.samples = samples;
+  out.samples = seen.samples;
   return out;
+}
+
+@fragment
+fn fsFigure(in: FigureVertex) -> FigureOut {
+  return drawnFigure(in, figureSeen(in));
+}
+
+// The figure takes so much working out that a pass with four samples a pixel has no room left
+// for it. There it is worked out beforehand, once for each pixel, and what goes in with
+// everything else is its box with that laid on it.
+
+@group(1) @binding(10) var figureLaid: texture_2d<f32>;
+/** How far along its ray each pixel of the figure is, in metres, and the samples it covers. */
+@group(1) @binding(11) var figureShape: texture_2d<f32>;
+
+struct FigureApart {
+  @location(0) color: vec4f,
+  @location(1) shape: vec4f,
+}
+
+@fragment
+fn fsFigureApart(in: FigureVertex) -> FigureApart {
+  let seen = figureSeen(in);
+  return FigureApart(vec4f(seen.color, 1.0), vec4f(seen.away, f32(seen.samples & 0xfu), 0.0, 0.0));
+}
+
+@fragment
+fn fsFigureLaid(in: FigureVertex) -> FigureOut {
+  let pixel = vec2i(in.clip.xy);
+  let shape = textureLoad(figureShape, pixel, 0);
+  if (shape.y == 0.0) {
+    discard;
+    return FigureOut();
+  }
+  return drawnFigure(in, FigureSeen(textureLoad(figureLaid, pixel, 0).rgb, shape.x, u32(shape.y)));
 }
 
 // ---------------------------------------------------------------- its shadow

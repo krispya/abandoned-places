@@ -624,9 +624,9 @@ fn hallLight(in: HallVertex, at: Place, gone: f32) -> vec4f {
       seen = throughArch(start);
     }
     if (seen > 0.002) {
-      seen *= passHall(start, beam);
+      seen *= passHall(start, beam, lamp);
       if (seen > 0.002) {
-        seen *= passFigure(start, beam);
+        seen *= passFigure(start, beam, lamp);
       }
       if (lamp && seen > 0.002) {
         seen *= passLedge(start, beam.direction, beam.reach);

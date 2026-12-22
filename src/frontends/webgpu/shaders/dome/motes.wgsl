@@ -45,12 +45,12 @@ fn moteVertex(@builtin(vertex_index) index: u32, @builtin(instance_index) instan
     if (beam.light.r <= 0.0) {
       continue;
     }
-    var seen = passHall(p, beam);
+    var seen = passHall(p, beam, lamp);
     if (!lamp) {
       seen *= throughArch(p) * 0.24;
     }
     if (seen > 0.002) {
-      seen *= passFigure(p, beam);
+      seen *= passFigureWalked(p, beam);
     }
     let onward = dot(eye, beam.direction) * 0.5 + 0.5;
     light += beam.light * seen * (0.25 + 0.75 * onward * onward);

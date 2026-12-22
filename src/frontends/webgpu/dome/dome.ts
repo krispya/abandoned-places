@@ -52,7 +52,13 @@ const SCREEN_AT = PREVIOUS_AT + 16;
 const LOOK_AT = SCREEN_AT + 4;
 const DRESS_AT = LOOK_AT + 4;
 const STEP_AT = DRESS_AT + SECTORS;
-const FRAME_FLOATS = STEP_AT + 4;
+const SHADE_AT = STEP_AT + 4;
+const LAMP_COLUMNS_AT = SHADE_AT + 2 * 16;
+/** The directions from the lamp, and the strips of floor along the sun's rays, that the columns in the way are kept for. */
+const COLUMN_BINS = 64;
+const SUN_COLUMNS_AT = LAMP_COLUMNS_AT + COLUMN_BINS;
+const SUN_ACROSS_AT = SUN_COLUMNS_AT + COLUMN_BINS;
+const FRAME_FLOATS = SUN_ACROSS_AT + 4;
 /** How far a figure may reach to either side of its middle, in its own heights. */
 const REACH = 0.56;
 const MOTES = 1100;
@@ -63,21 +69,77 @@ const LAMP_COLOR = [1, 0.74, 0.46] as const;
 /** Brings the light of this place to the measure of the rest. */
 const EXPOSURE = 0.8;
 
+/** Everything upright that throws a shadow: where its foot is, and its radius. */
+const LASTING = [
+  ...COLUMNS.map(([x, z]) => [x, DAIS_HEIGHT, z, COLUMN_RADIUS] as const),
+  ...PILASTERS.map(
+    (angle) =>
+      [
+        (APSE_RADIUS - 0.04) * Math.cos(angle),
+        DADO,
+        (APSE_RADIUS - 0.04) * Math.sin(angle),
+        PILASTER_RADIUS,
+      ] as const
+  ),
+];
+// The nave's columns come last, since they are the ones that go.
+const CAPSULES = [...LASTING, ...NAVE_COLUMNS.map(([x, z]) => [x, 0, z, COLUMN_RADIUS] as const)];
+/** How much of its radius a column's shadow is thrown by. Keep in step with passHall in common.wgsl. */
+const SHADOW_RADIUS = 0.94;
+/** A column's shadow has an edge this wide at the least. Keep in step with passCapsule. */
+const SHADOW_EDGE = 0.004;
+/** How far the sun's light is followed. */
+const SKY_REACH = 60;
+
+/**
+ * Which columns can stand between a light and a point, so that no point asks about the rest.
+ * Seen from above, a column covers a few of the directions from the lamp, and a band of the
+ * floor along the sun's rays. Either is taken a little wide, by as much as a shadow's edge
+ * can spread.
+ */
+function writeColumns(bits: Uint32Array, lamp: ArrayLike<number>, sun: ArrayLike<number>) {
+  bits.fill(0, LAMP_COLUMNS_AT, SUN_COLUMNS_AT + COLUMN_BINS);
+  // Counted round a square from 0 to 4, as columnsToward in common.wgsl counts it.
+  const round = (x: number, z: number) => {
+    const t = x / Math.max(Math.abs(x) + Math.abs(z), 1e-6);
+    return z >= 0 ? 1 - t : 3 + t;
+  };
+  const length = Math.hypot(sun[0]!, sun[2]!);
+  const across = length > 1e-4 ? [-sun[2]! / length, sun[0]! / length] : [1, 0];
+  const strips = 2;
+  for (const [i, [x, , z, radius]] of CAPSULES.entries()) {
+    const bit = 1 << i;
+    const reach = radius * SHADOW_RADIUS + SHADOW_EDGE + 0.02;
+    const [dx, dz] = [x - lamp[0]!, z - lamp[2]!];
+    const away = Math.hypot(dx, dz);
+    const wide = reach + LAMP_RADIUS;
+    let first = 0;
+    let count = COLUMN_BINS;
+    if (away > wide) {
+      const middle = Math.atan2(dz, dx);
+      const half = Math.asin(wide / away);
+      const per = COLUMN_BINS / 4;
+      first = Math.floor(round(Math.cos(middle - half), Math.sin(middle - half)) * per);
+      const last = Math.floor(round(Math.cos(middle + half), Math.sin(middle + half)) * per);
+      count = ((last - first + COLUMN_BINS) % COLUMN_BINS) + 1;
+    }
+    for (let k = 0; k < count; k++) bits[LAMP_COLUMNS_AT + ((first + k) % COLUMN_BINS)]! |= bit;
+
+    const spread = reach + SUN_RADIUS * SKY_REACH;
+    const over = x * across[0]! + z * across[1]!;
+    const strip = (at: number) =>
+      Math.min(Math.max(Math.floor(at * strips + COLUMN_BINS / 2), 0), COLUMN_BINS - 1);
+    for (let k = strip(over - spread); k <= strip(over + spread); k++)
+      bits[SUN_COLUMNS_AT + k]! |= bit;
+  }
+  return [across[0]!, across[1]!, strips, 0];
+}
+
 /** The hall's measurements and the numbers of its materials, as the shaders read them. */
 function writePlan() {
   const number = (value: number) => (Number.isInteger(value) ? `${value}.0` : `${value}`);
-  const capsules = [
-    ...COLUMNS.map(([x, z]) => [x, DAIS_HEIGHT, z, COLUMN_RADIUS]),
-    ...PILASTERS.map((angle) => [
-      (APSE_RADIUS - 0.04) * Math.cos(angle),
-      DADO,
-      (APSE_RADIUS - 0.04) * Math.sin(angle),
-      PILASTER_RADIUS,
-    ]),
-  ];
-  // The nave's columns come last, since they are the ones that go.
-  const lasting = capsules.length;
-  capsules.push(...NAVE_COLUMNS.map(([x, z]) => [x, 0, z, COLUMN_RADIUS]));
+  const capsules = CAPSULES;
+  const lasting = LASTING.length;
   const lines = [
     `const APSE_RADIUS = ${number(APSE_RADIUS)};`,
     `const DAIS_HEIGHT = ${number(DAIS_HEIGHT)};`,
@@ -117,7 +179,7 @@ function writePlan() {
     // The night itself, overhead and at the horizon, and how far the lamp's haze is counted into it.
     `const SKY_HIGH = vec3f(0.0004, 0.00045, 0.002);`,
     `const SKY_LOW = vec3f(0.002, 0.002, 0.008);`,
-    `const SKY_REACH = 60.0;`,
+    `const SKY_REACH = ${number(SKY_REACH)};`,
     // The pole of the Milky Way and the light of its unresolved stars.
     `const MILKY_WAY = vec3f(0.5145, 0.3430, -0.7860);`,
     `const MILKY_LIGHT = vec3f(0.0016, 0.0018, 0.0036);`,
@@ -160,6 +222,8 @@ function writePlan() {
     `const NOISE_SIZE = ${NOISE}.0;`,
     `const TILE_PIXELS = ${TILE_PIXELS}u;`,
     `const COLUMN_COUNT = ${capsules.length}u;`,
+    `const COLUMN_BINS = ${COLUMN_BINS}u;`,
+    `const COLUMN_VECTORS = ${COLUMN_BINS / 4};`,
     `const COLUMN_RADIUS = ${number(COLUMN_RADIUS)};`,
     `const COLUMNS = array<vec4f, ${capsules.length}>(${capsules
       .map((c) => `vec4f(${c.map(number).join(', ')})`)
@@ -170,8 +234,8 @@ function writePlan() {
   return lines.join('\n');
 }
 
-/** Where the figure's forms start among the things the scene's shaders are given. The frame, two samplers and the stones come first. */
-const FORMS_AT = 7;
+/** Where the figure's forms start among the things the scene's shaders are given. The frame, two samplers, the stones and what is worked out ahead of the scene come first. */
+const FORMS_AT = 8;
 
 /**
  * The figure's forms as the shaders read them: a fine and a wide texture for each, and a way
@@ -227,6 +291,53 @@ function writeSun(data: Float32Array, hour: number, dawn: number, day: number) {
   data[SUN_AT + 3] = dawn;
 }
 
+/** The sun shows once its upper edge is over the horizon. Keep in step with SUN_RADIUS in common.wgsl. */
+const SUN_RADIUS = 0.018;
+/** The pictures the lamp and the sun keep of the figure's shadow. */
+const SHADE: GPUTextureFormat = 'rgba16float';
+
+type Vec3 = [number, number, number];
+const dot = (a: Vec3, b: Vec3) => a[0] * b[0] + a[1] * b[1] + a[2] * b[2];
+const cross = (a: Vec3, b: Vec3): Vec3 => [
+  a[1] * b[2] - a[2] * b[1],
+  a[2] * b[0] - a[0] * b[2],
+  a[0] * b[1] - a[1] * b[0],
+];
+const scaled = (a: Vec3, by: number): Vec3 => [a[0] * by, a[1] * by, a[2] * by];
+const unit = (a: Vec3) => scaled(a, 1 / Math.hypot(...a));
+
+/**
+ * How a light looks on the figure's box, which fills the picture it keeps of the figure's
+ * shadow. The lamp looks out from where it hangs, and `light` is that place. The sun looks
+ * along its rays from the middle of the box, and `light` is the way to it. See Shade in
+ * common.wgsl.
+ */
+function writeShade(data: Float32Array, at: number, corners: Vec3[], light: Vec3, lamp: boolean) {
+  const middle = scaled(
+    corners.reduce((sum, c) => [sum[0] + c[0], sum[1] + c[1], sum[2] + c[2]]),
+    1 / corners.length
+  );
+  const eye = lamp ? light : middle;
+  const ahead = unit(
+    lamp ? [middle[0] - eye[0], middle[1] - eye[1], middle[2] - eye[2]] : scaled(light, -1)
+  );
+  const across = unit(cross(Math.abs(ahead[1]) > 0.99 ? [1, 0, 0] : [0, 1, 0], ahead));
+  const up = cross(ahead, across);
+  let wide = 1e-3;
+  let tall = 1e-3;
+  for (const corner of corners) {
+    const q: Vec3 = [corner[0] - eye[0], corner[1] - eye[1], corner[2] - eye[2]];
+    const over = lamp ? Math.max(dot(q, ahead), 0.05) : 1;
+    wide = Math.max(wide, Math.abs(dot(q, across)) / over);
+    tall = Math.max(tall, Math.abs(dot(q, up)) / over);
+  }
+  // A little is left round the edge, where the picture has nothing to go on from outside.
+  data.set([...scaled(across, 1 / (wide * 1.03)), 0], at);
+  data.set([...scaled(up, 1 / (tall * 1.03)), 0], at + 4);
+  data.set([...ahead, 0], at + 8);
+  data.set([...eye, lamp ? 1 : 0], at + 12);
+}
+
 /** Pixels to a side of a tile that one ray goes ahead for. */
 const TILE_PIXELS = 8;
 const AHEAD: GPUTextureFormat = 'r32float';
@@ -263,6 +374,23 @@ type Options = {
   velocity: GPUTextureFormat;
   depth: GPUTextureFormat;
 };
+
+/**
+ * The hall takes long enough to build that it would hold a frame up, and somebody is walking
+ * while it is built. It is built a piece at a time, and frames are let through between pieces.
+ */
+async function buildBetweenFrames() {
+  const pieces = buildHall();
+  let since = performance.now();
+  for (;;) {
+    const piece = pieces.next();
+    if (piece.done) return piece.value;
+    if (performance.now() - since > 3) {
+      await new Promise((resolve) => setTimeout(resolve));
+      since = performance.now();
+    }
+  }
+}
 
 /** What the frame round it is drawn with. The matrices are of the whole place. */
 export type DomeView = {
@@ -301,6 +429,9 @@ export function createDome({ device, quality, color, velocity, depth }: Options)
     /** For writing the tiles with. */
     without: GPUBindGroup;
     ahead: GPURenderPipeline;
+    /** Takes down what a light sees of the figure, and where that is kept, a layer to a light. */
+    shade: GPURenderPipeline;
+    shadeViews: GPUTextureView[];
     vertices: GPUBuffer;
     indices: GPUBuffer;
     count: number;
@@ -309,6 +440,8 @@ export function createDome({ device, quality, color, velocity, depth }: Options)
     form: Form;
   };
   const data = new Float32Array(FRAME_FLOATS);
+  /** The same, for what is kept in it as bits. */
+  const bits = new Uint32Array(data.buffer);
   const frame = device.createBuffer({
     label: 'dome',
     size: data.byteLength,
@@ -319,6 +452,8 @@ export function createDome({ device, quality, color, velocity, depth }: Options)
   let started = false;
   let destroyed = false;
   let active = false;
+  /** Whether the lamp and the sun are throwing shadows this frame. */
+  const shining = [false, false];
 
   const target = (label: string, width: number, height: number, format: GPUTextureFormat) =>
     device.createTexture({
@@ -400,10 +535,11 @@ export function createDome({ device, quality, color, velocity, depth }: Options)
   }
 
   async function load() {
-    const [{ dome: code }, stones, forms] = await Promise.all([
+    const [{ dome: code }, stones, forms, mesh] = await Promise.all([
       import('../shaders/index.ts'),
       loadStones(device),
       loadForms(device, quality),
+      buildBetweenFrames(),
     ]);
     owned.push(stones.color, stones.relief);
     if (destroyed) return (stones.color.destroy(), stones.relief.destroy());
@@ -426,6 +562,7 @@ export function createDome({ device, quality, color, velocity, depth }: Options)
           visibility: GPUShaderStage.FRAGMENT,
           texture: { sampleType: 'unfilterable-float' },
         },
+        { binding: 7, visibility: GPUShaderStage.FRAGMENT, texture: { viewDimension: '2d-array' } },
         ...forms.flatMap((_, i) =>
           [0, 1].map((k) => ({
             binding: FORMS_AT + i * 2 + k,
@@ -437,7 +574,15 @@ export function createDome({ device, quality, color, velocity, depth }: Options)
     });
     const noise = createNoise(device);
     const nothing = target('no tiles', 1, 1, AHEAD);
-    owned.push(noise, nothing);
+    const size = quality.name === 'mobile' ? 128 : 192;
+    const shades = device.createTexture({
+      label: 'dome shade',
+      size: [size, size, 2],
+      format: SHADE,
+      usage: GPUTextureUsage.TEXTURE_BINDING | GPUTextureUsage.RENDER_ATTACHMENT,
+    });
+    const unshaded = target('no shade', 1, 1, SHADE);
+    owned.push(noise, nothing, shades, unshaded);
     const entries: GPUBindGroupEntry[] = [
       { binding: 0, resource: { buffer: frame } },
       {
@@ -465,11 +610,18 @@ export function createDome({ device, quality, color, velocity, depth }: Options)
         { binding: FORMS_AT + 1 + i * 2, resource: form.wide.createView() },
       ]),
     ];
-    /** Everything, with the tiles to read or, while those are being written, nothing in their place. */
-    const bind = (ahead: GPUTexture) =>
+    /**
+     * Everything, with the tiles and the lights' pictures to read or, while those are being
+     * written, nothing in their place.
+     */
+    const bind = (ahead: GPUTexture, shade = shades) =>
       device.createBindGroup({
         layout,
-        entries: [...entries, { binding: 6, resource: ahead.createView() }],
+        entries: [
+          ...entries,
+          { binding: 6, resource: ahead.createView() },
+          { binding: 7, resource: shade.createView({ dimension: '2d-array' }) },
+        ],
       });
     const module = device.createShaderModule({
       label: 'dome',
@@ -513,7 +665,13 @@ export function createDome({ device, quality, color, velocity, depth }: Options)
     const alone = apart ? { ...back, multisample: { count: 1 } } : back;
     const flat: GPUColorTargetState[] = apart ? [{ format: color }, { format: FACING }] : whole;
     const hallFragment = apart ? 'hallApartFragment' : 'hallFragment';
-    const [ahead, before, hall, nave, going, figure, sky, motes] = await Promise.all([
+    const [shade, ahead, before, hall, nave, going, figure, sky, motes] = await Promise.all([
+      device.createRenderPipelineAsync({
+        label: 'dome shade',
+        layout: device.createPipelineLayout({ bindGroupLayouts: [layout] }),
+        vertex: { module, entryPoint: 'shadeVertex' },
+        fragment: { module, entryPoint: 'shadeFragment', targets: [{ format: SHADE }] },
+      }),
       device.createRenderPipelineAsync({
         label: 'dome tiles',
         layout: device.createPipelineLayout({ bindGroupLayouts: [layout] }),
@@ -615,7 +773,6 @@ export function createDome({ device, quality, color, velocity, depth }: Options)
       ]);
       laid = { few, layout: second, hall, figure };
     }
-    const mesh = buildHall();
     const upload = (label: string, from: Float32Array | Uint32Array, usage: number) => {
       const buffer = device.createBuffer({
         label,
@@ -636,8 +793,12 @@ export function createDome({ device, quality, color, velocity, depth }: Options)
       motes,
       bind,
       laid,
-      without: bind(nothing),
+      without: bind(nothing, unshaded),
       ahead,
+      shade,
+      shadeViews: [0, 1].map((baseArrayLayer) =>
+        shades.createView({ dimension: '2d', baseArrayLayer, arrayLayerCount: 1 })
+      ),
       vertices: upload('dome vertices', mesh.vertices, GPUBufferUsage.VERTEX),
       indices: upload('dome indices', mesh.indices, GPUBufferUsage.INDEX),
       count: mesh.indices.length,
@@ -709,6 +870,19 @@ export function createDome({ device, quality, color, velocity, depth }: Options)
       data.set(current.fall, FALL_AT);
       data.set([EXPOSURE, dressed], LOOK_AT);
       data.set(current.dress, DRESS_AT);
+
+      const [bx, by, bz] = FIGURE_BASE;
+      const low = [min[0], -(PLINTH_HEIGHT + 0.02) / FIGURE_HEIGHT, min[2]];
+      const corners = Array.from({ length: 8 }, (_, i): Vec3 => {
+        const [x, y, z] = [0, 1, 2].map((axis) => ((i >> axis) & 1 ? max : low)[axis]!);
+        return [bx + x! * FIGURE_HEIGHT, by + y! * FIGURE_HEIGHT, bz + z! * FIGURE_HEIGHT];
+      });
+      const sun: Vec3 = [data[SUN_AT]!, data[SUN_AT + 1]!, data[SUN_AT + 2]!];
+      writeShade(data, SHADE_AT, corners, [lamp[0]!, lamp[1]!, lamp[2]!], true);
+      writeShade(data, SHADE_AT + 16, corners, sun, false);
+      data.set(writeColumns(bits, lamp, sun), SUN_ACROSS_AT);
+      shining[0] = strength > 0;
+      shining[1] = sun[1] > -SUN_RADIUS;
       device.queue.writeBuffer(frame, 0, data);
       return (active = true);
     },
@@ -721,7 +895,19 @@ export function createDome({ device, quality, color, velocity, depth }: Options)
       const { tiles, group, laid, width, height } = fitScreen(ready, data[20]!, data[21]!);
       const clear = (texture: GPUTexture) =>
         ({ view: texture.createView(), loadOp: 'clear', storeOp: 'store' }) as const;
-      let pass = encoder.beginRenderPass({ label: 'dome tiles', colorAttachments: [clear(tiles)] });
+      let pass: GPURenderPassEncoder;
+      for (const [light, view] of ready.shadeViews.entries()) {
+        if (!shining[light]) continue;
+        pass = encoder.beginRenderPass({
+          label: 'dome shade',
+          colorAttachments: [{ view, loadOp: 'clear', storeOp: 'store' }],
+        });
+        pass.setBindGroup(0, ready.without);
+        pass.setPipeline(ready.shade);
+        pass.draw(3, 1, 0, light);
+        pass.end();
+      }
+      pass = encoder.beginRenderPass({ label: 'dome tiles', colorAttachments: [clear(tiles)] });
       pass.setViewport(0, 0, width / TILE_PIXELS, height / TILE_PIXELS, 0, 1);
       pass.setBindGroup(0, ready.without);
       pass.setPipeline(ready.ahead);

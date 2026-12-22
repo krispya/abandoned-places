@@ -47,6 +47,30 @@ struct Frame {
   dress: array<vec4f, FALL_VECTORS>,
   /** How far the lamp has swung since the last frame. */
   lampStep: vec4f,
+  /** How the lamp and then the sun look on the figure, for the picture each keeps of its shadow. */
+  shade: array<Shade, 2>,
+  /**
+   * The columns that can stand between a light and a point, a bit to a column. The lamp's are
+   * kept by the direction the point lies in from it over the floor, and the sun's by the strip
+   * of floor the point is over, the strips lying along its rays.
+   */
+  lampColumns: array<vec4u, COLUMN_VECTORS>,
+  sunColumns: array<vec4u, COLUMN_VECTORS>,
+  /** The way across the sun's rays over the floor, and how many strips there are to a metre. */
+  sunAcross: vec4f,
+}
+
+/**
+ * A light's view of the figure. A point's place in the picture is how far across and up it is
+ * from `eye`, and for the lamp that is divided by how far ahead it is. Across and up are
+ * scaled so that the figure's box reaches from -1 to 1.
+ */
+struct Shade {
+  across: vec4f,
+  up: vec4f,
+  ahead: vec4f,
+  /** Where it looks from: the lamp, or the middle of the box for the sun. The last is 1 for the lamp. */
+  eye: vec4f,
 }
 
 @group(0) @binding(0) var<uniform> frame: Frame;
@@ -59,6 +83,12 @@ struct Frame {
 @group(0) @binding(5) var noiseVolume: texture_3d<f32>;
 /** How far the rays of each tile of the screen can go without meeting the figure, in its own heights. */
 @group(0) @binding(6) var aheadTexture: texture_2d<f32>;
+/**
+ * What each light sees of the figure, the lamp in the first layer and the sun in the second.
+ * For each direction: the nearest the light comes to the figure or its plinth, in metres, and
+ * how far along that is, then the same for the figure alone above its plinth.
+ */
+@group(0) @binding(7) var shadeMap: texture_2d_array<f32>;
 
 const PI = 3.14159265;
 
@@ -532,10 +562,31 @@ fn passCapsule(origin: vec3f, beam: Beam, a: vec3f, b: vec3f, radius: f32) -> f3
   return smoothstep(-1.0, 1.0, gap / cone);
 }
 
+/**
+ * The columns that can stand between a point and a light, a bit to a column. Most points
+ * have none, and few have more than one. See `writeColumns` in dome.ts.
+ */
+fn columnsToward(p: vec3f, lamp: bool) -> u32 {
+  let last = f32(COLUMN_BINS - 1u);
+  if (lamp) {
+    // Which way the point lies from the lamp, counted round a square from 0 to 4.
+    let d = p.xz - frame.lamp.xz;
+    let t = d.x / max(abs(d.x) + abs(d.y), 1e-6);
+    let bin = u32(clamp(select(3.0 + t, 1.0 - t, d.y >= 0.0) * f32(COLUMN_BINS / 4u), 0.0, last));
+    return frame.lampColumns[bin >> 2u][bin & 3u];
+  }
+  let over = dot(p.xz, frame.sunAcross.xy) * frame.sunAcross.z + f32(COLUMN_BINS / 2u);
+  let bin = u32(clamp(over, 0.0, last));
+  return frame.sunColumns[bin >> 2u][bin & 3u];
+}
+
 /** How much light gets past the columns of the hall and whoever is walking it. */
-fn passHall(p: vec3f, beam: Beam) -> f32 {
+fn passHall(p: vec3f, beam: Beam, lamp: bool) -> f32 {
   var seen = 1.0;
-  for (var i = 0u; i < COLUMN_COUNT; i++) {
+  var left = columnsToward(p, lamp);
+  while (left != 0u) {
+    let i = countTrailingZeros(left);
+    left &= left - 1u;
     let column = COLUMNS[i];
     // A column cannot shade its own lit side, and its dark side is dark already.
     if (length(p.xz - column.xz) < column.w + 0.08 && p.y > column.y) {
@@ -563,17 +614,130 @@ fn plinthDistance(p: vec3f) -> f32 {
   return min(max(d.x, d.y), 0.0) + length(max(d, vec2f(0)));
 }
 
+/** The figure's box, grown down to take in the plinth. */
+fn shadeLow() -> vec3f {
+  return vec3f(frame.boxMin.x, -(PLINTH_HEIGHT + 0.02) / frame.figure.w, frame.boxMin.z);
+}
+
+/** How wide the cone to a light is at the least, where it leaves the stone. */
+const SHADE_TIP = 0.012;
+
 /**
- * How much light passes the figure and its plinth. The figure is asked for
- * the shape of its shadow, which is not the shape it shows.
+ * How much light passes the figure and its plinth, for the stone of the hall. The figure is
+ * asked for the shape of its shadow, which is not the shape it shows. Each light has taken
+ * that down already, so nothing is walked here. See `shadeFragment`.
  */
-fn passFigure(p: vec3f, beam: Beam) -> f32 {
+fn passFigure(p: vec3f, beam: Beam, lamp: bool) -> f32 {
+  let layer = select(1, 0, lamp);
+  let shade = frame.shade[layer];
+  let q = p - shade.eye.xyz;
+  let ahead = dot(q, shade.ahead.xyz);
+  let over = select(1.0, ahead, lamp);
+  if (over <= 0.0) {
+    return 1.0;
+  }
+  let at = vec2f(dot(q, shade.across.xyz), dot(q, shade.up.xyz)) / over;
+  if (max(abs(at.x), abs(at.y)) >= 1.0) {
+    return 1.0;
+  }
+  let kept = textureSampleLevel(shadeMap, fieldSampler, at * vec2f(0.5, -0.5) + 0.5, layer, 0.0);
+  // The plinth does not shade itself: its lit side is clear and its dark side is dark already.
+  let near = select(kept.xy, kept.zw, plinthDistance(p) < 0.2);
+  // Only what stands between the two counts.
+  let back = select(ahead, beam.reach, lamp) - near.y;
+  if (back <= 0.0) {
+    return 1.0;
+  }
+  let seen = clamp(near.x / (beam.radius * back + SHADE_TIP), -1.0, 1.0);
+  return 0.25 * (1.0 + seen) * (1.0 + seen) * (2.0 - seen);
+}
+
+struct ShadeVertex {
+  @builtin(position) clip: vec4f,
+  @location(0) at: vec2f,
+  @location(1) @interpolate(flat) light: u32,
+}
+
+/** One triangle over the whole picture. The instance says which light it is for. */
+@vertex
+fn shadeVertex(@builtin(vertex_index) index: u32, @builtin(instance_index) light: u32) -> ShadeVertex {
+  let at = vec2f(f32((index << 1u) & 2u), f32(index & 2u)) * 2.0 - 1.0;
+  return ShadeVertex(vec4f(at, 0.0, 1.0), at, light);
+}
+
+/** Steps a light takes through the figure's box. There are few rays, so it can afford many. */
+const SHADE_STEPS = 96;
+/** Past this deep in the stone, no light sees any of a lamp this size. */
+const SHADE_DEEP = 0.16;
+
+/**
+ * One ray of a light through the figure's box. The stone asks how much of the light it sees
+ * along a cone that opens from nothing at the stone to the size of the light, and what covers
+ * most of that cone is where the ray comes nearest the figure. That place is kept, and the
+ * stone works the rest out for itself from how far beyond it lies.
+ */
+@fragment
+fn shadeFragment(in: ShadeVertex) -> @location(0) vec4f {
+  let shade = frame.shade[in.light];
+  let lamp = shade.eye.w > 0.5;
+  let across = shade.across.xyz / dot(shade.across.xyz, shade.across.xyz) * in.at.x;
+  let up = shade.up.xyz / dot(shade.up.xyz, shade.up.xyz) * in.at.y;
+  var origin = shade.eye.xyz;
+  var direction = shade.ahead.xyz;
+  if (lamp) {
+    direction = normalize(direction + across + up);
+  } else {
+    origin += across + up;
+  }
+  let height = frame.figure.w;
+  let span = crossBox(toFigure(origin), turnToFigure(direction), shadeLow(), frame.boxMax.xyz) * height;
+  let clear = vec4f(4.0, 0.0, 4.0, 0.0);
+  let enter = select(span.x, max(span.x, 0.0), lamp);
+  if (enter >= span.y) {
+    return clear;
+  }
+  // The edge of a shadow is taken as it falls on a wall a little way behind the figure.
+  let wall = span.y + 1.5;
+  let spread = select(SUN_RADIUS, frame.lamp.w / wall, lamp);
+  var kept = clear;
+  var least = vec2f(1e3);
+  var t = enter + 0.01;
+  for (var i = 0; i < SHADE_STEPS; i++) {
+    let at = origin + direction * t;
+    let stone = figureDistanceWide(toFigure(at), frame.figureTurn.w) * height;
+    let both = min(stone, plinthDistance(at));
+    let cone = spread * (wall - t) + SHADE_TIP;
+    if (both / cone < least.x) {
+      least.x = both / cone;
+      kept = vec4f(both, t, kept.zw);
+    }
+    let above = at.y > frame.figure.y + SHADE_TIP;
+    if (above && stone / cone < least.y) {
+      least.y = stone / cone;
+      kept = vec4f(kept.xy, stone, t);
+    }
+    // Deep in the plinth there is only more plinth, and deep in the figure nothing gets by.
+    if (kept.x < -SHADE_DEEP && (kept.z < -SHADE_DEEP || !above)) {
+      break;
+    }
+    t += clamp(select(both, stone, kept.x < -SHADE_DEEP) * 0.9, 0.015, 0.3);
+    if (t > span.y) {
+      break;
+    }
+  }
+  return kept;
+}
+
+/**
+ * The same asked of the figure itself, a step at a time. The dust asks this way: there is
+ * little of it, and some of it drifts between the figure and the light, where the pictures
+ * the lights keep say nothing.
+ */
+fn passFigureWalked(p: vec3f, beam: Beam) -> f32 {
   let height = frame.figure.w;
   let origin = toFigure(p);
   let direction = turnToFigure(beam.direction);
-  // The figure's box, grown down to take in the plinth.
-  let low = vec3f(frame.boxMin.x, -(PLINTH_HEIGHT + 0.02) / height, frame.boxMin.z);
-  let span = crossBox(origin, direction, low, frame.boxMax.xyz);
+  let span = crossBox(origin, direction, shadeLow(), frame.boxMax.xyz);
   let enter = max(span.x, 0.0) * height;
   let leave = min(span.y * height, beam.reach);
   if (enter >= leave) {
