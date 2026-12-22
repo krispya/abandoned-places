@@ -1,5 +1,7 @@
 import { createWorld as createKootaWorld, type World } from 'koota';
 import { Idle } from './actor/traits.ts';
+import { SHAFT } from './arrival/config.ts';
+import { Arrival } from './arrival/traits.ts';
 import { cameraActions } from './camera/actions.ts';
 import { Viewport } from './camera/traits.ts';
 import { Direction, Director } from './director/traits.ts';
@@ -62,6 +64,12 @@ export function createWorld(physics: PhysicsContext, seed?: number) {
   const camera = cameraActions(world);
   camera.activate(camera.spawnFirstPerson(player));
   return world;
+}
+
+/** The body is at the end of the slide. Walking starts once it is upright. */
+export function startInShaft(world: World) {
+  playerActions(world).teleport([SHAFT.center, 0, SHAFT.landing], 0);
+  world.add(Arrival);
 }
 
 /** Direct start for the bedroom preview. */

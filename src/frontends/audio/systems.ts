@@ -1,5 +1,7 @@
 import { Global, R, Self, system } from 'koota';
 import { vec3 } from 'math';
+import { EXIT, IMPACT } from '../../arrival/config.ts';
+import { Arrival } from '../../arrival/traits.ts';
 import { IsActive, View } from '../../camera/traits.ts';
 import { Dream } from '../../dream/traits.ts';
 import { inHome } from '../../level/bedroom.ts';
@@ -20,6 +22,7 @@ import { Transform } from '../../spatial/traits.ts';
 import { Time } from '../../time/traits.ts';
 import { hearBedroom, leaveBedroom, loadRain } from './bedroom.ts';
 import { announce } from './announcements.ts';
+import { playLanding } from './arrival.ts';
 import { roomSound } from './acoustics.ts';
 import { playStep, selectFloor } from './footsteps.ts';
 import { createHum, playStrike } from './rig.ts';
@@ -54,10 +57,18 @@ export const updateListener = system((world) => {
   listener.upX.value = _up[0];
   listener.upY.value = _up[1];
   listener.upZ.value = _up[2];
-  rig.master.gain.setTargetAtTime(wake * 0.9, currentTime, 0.1);
+  // Closing the eyes on impact should muffle the room without muting the hit.
+  const fall = world.get(Arrival);
+  const hit = fall ? fall.age - IMPACT : -1;
+  if (hit >= 0 && hit < world.get(Time)!.delta) playLanding(rig);
+  rig.master.gain.setTargetAtTime(fall ? 0.9 : wake * 0.9, currentTime, 0.1);
   // The buzz above the fluorescent hum and the scuff of a shoe recede
   // first. The bass of the footfall stays to give the player their bearings.
-  const cutoff = Math.min(rig.context.sampleRate / 2, 22000 * 2 ** (-5.5 * forgetting));
+  const muffled = hit > 0.03 ? Math.max(0, 1 - hit / 1.2) : 0;
+  const cutoff = Math.min(
+    rig.context.sampleRate / 2,
+    22000 * 2 ** (-5.5 * Math.max(forgetting, muffled))
+  );
   rig.lowpass.frequency.setTargetAtTime(cutoff, currentTime, 0.08);
 });
 
@@ -163,7 +174,16 @@ export const updateRoom = system((world) => {
       const dz = z - (centre(room.z, room.length) + 0.5) * CELL;
       wind = 0.09 * Math.max(0, 1 - Math.hypot(dx, dz) / 5) * breath;
     }
-    rig.wind.gain.setTargetAtTime(wind, now, 0.65);
-    rig.draft.gain.setTargetAtTime(0.075 + (breath - 1) * 0.38, now, 0.45);
+    const age = world.get(Arrival)?.age;
+    const rush =
+      age === undefined
+        ? 0
+        : Math.min(1, age / EXIT) ** 2 * Math.max(0, Math.min(1, (IMPACT - age) / 0.34));
+    rig.wind.gain.setTargetAtTime(wind + 1.1 * rush, now, age === undefined ? 0.65 : 0.046);
+    rig.draft.gain.setTargetAtTime(
+      0.075 + (age === undefined ? (breath - 1) * 0.38 : 0.5 * rush),
+      now,
+      age === undefined ? 0.45 : 0.12
+    );
   });
 });

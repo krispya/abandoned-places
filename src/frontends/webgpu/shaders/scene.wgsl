@@ -277,6 +277,10 @@ fn vs(in: VertexIn, @builtin(instance_index) instance: u32, @builtin(vertex_inde
   let previous = instances[instance].previousModel * vec4f(oldPosition,1.0);
   var out: VertexOut;
   out.clip = frame.viewProj * world;
+  // The upper run is in another space. Never silhouette it against an open roof.
+  if (material.detail.x == 12.0 && position.y >= SHAFT_BOTTOM && frame.cameraPos.y < SHAFT_BOTTOM) {
+    out.clip = vec4f(0,0,-1,1);
+  }
   out.previousClip = frame.previousViewProj * previous;
   out.worldPos = world.xyz;
   // Divide by the scale of each axis twice: once to undo it, once for the stretch.
@@ -424,6 +428,9 @@ fn fs(in: VertexOut, @builtin(front_facing) front: bool) -> SceneOutput {
   let dx = dpdx(in.uv) * frame.jitter.z;
   let dy = dpdy(in.uv) * frame.jitter.z;
   let metres = in.uv * material.detail.z;
+  if (material.detail.x == 12.0) {
+    return sceneOutput(in, shaftLight(in.worldPos, in.normal, metres));
+  }
   let paper = material.detail.x == 1.0;
   var batch = 0.0;
   var roll = vec2f(0.0);

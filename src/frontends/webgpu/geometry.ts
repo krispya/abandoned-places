@@ -1,4 +1,5 @@
 import { vec3 } from 'math';
+import { SHAFT } from '../../arrival/config.ts';
 import { materialId, type MaterialName, type Vector } from '../../level/catalog.ts';
 import { floorFaces, floorIndices, MAX_DROP } from '../../level/floors.ts';
 import type { Layout } from '../../level/layout.ts';
@@ -20,6 +21,7 @@ import {
 import type { ChunkPlan } from '../../level/traits.ts';
 import { CASING, doorFrame, type Joins, Sides, upright } from './bevels.ts';
 import { VERTEX_FLOATS } from './gpu.ts';
+import { buildShaft } from './shaft.ts';
 import type { Wall } from './visibility.ts';
 
 const WALL_RADIUS = 0.008;
@@ -245,7 +247,24 @@ export function buildChunkMesh(
         wallSection(paper, x, z + offset, t, width, sides, height, drop, [0, lo, 0, hi]);
       }
     };
-    if (edge === Edge.wall) side(0, half + t);
+    if (
+      alongX &&
+      edge === Edge.wall &&
+      x === SHAFT.center &&
+      z === CELL &&
+      layout &&
+      !layout.returned &&
+      layout.at(0, 0).room.kind === 'office'
+    ) {
+      // Cut only the office face. The other side stays a plain, solid wall.
+      const { halfWidth: w, sill, lintel } = SHAFT;
+      const jamb = (half + t - w) / 2;
+      for (const sign of [-1, 1]) side(sign * (w + jamb), jamb);
+      wallSection(paper, x, z, w, t, Sides.north | Sides.south, sill, drop);
+      face(paper, [x, (height + lintel) / 2, z - t], 2, -1, w, (height - lintel) / 2);
+      face(paper, [x, (height + sill) / 2, z + t], 2, 1, w, (height - sill) / 2);
+      buildShaft(face, block, z - t);
+    } else if (edge === Edge.wall) side(0, half + t);
     else {
       // The casing hides the end of the trim. Only the frame has faces
       // on the inside of the jambs and lintel.

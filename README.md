@@ -2,7 +2,9 @@
 
 [Play Abandoned Places](https://krispya.github.io/abandoned-places/) in a browser with WebGPU, on a computer or a phone.
 
-Click to enter the office. Move with WASD or the arrow keys, look with the mouse, and hold Shift to sprint. Press Escape to release the mouse.
+You begin in free fall. Click or tap during the descent to hear the air rush past and the landing. Once you hit the carpet, look around or hold a movement control to get up sooner.
+
+Click to take control. Move with WASD or the arrow keys, look with the mouse, and hold Shift to sprint. Press Escape to release the mouse.
 
 On a phone, hold it upright and tap the scene once for sound. Touch anywhere to show the stick. Drag up to walk, down to back up, or sideways to turn. Reach the rim for full speed. Swipe with a second thumb to look around while the first keeps steering. Swipe with the turn to speed it up or against it to turn back.
 
@@ -28,7 +30,7 @@ The bedroom adapts Jorge Andres's [Child's room (day) - House - Room](https://sk
 
 ## Idle walks
 
-Leave the controls alone for 2 seconds after the loading screen clears and the character starts looking around. Their gaze moves slowly at first, then their turns and footsteps ease up to full speed over 2.5 seconds. They glance at some objects in passing, often leaving them off-center, and step aside to study others from a different angle.
+Leave the controls alone and the character gets up, looks back at the shaft and starts exploring. Direct room previews start looking around after 2 seconds. The character's gaze moves slowly at first, then their turns and footsteps ease up to full speed over 2.5 seconds. They glance at some objects in passing, often leaving them off-center, and step aside to study others from a different angle.
 
 Click, touch the screen, move or look to take over where they are. After you've used the controls, the character waits for 7 seconds of inactivity and resumes exploring at their usual pace.
 

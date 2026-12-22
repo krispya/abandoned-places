@@ -1,5 +1,6 @@
 import { Global, R, system } from 'koota';
 import { quat, vec3 } from 'math';
+import { Arrival } from '../arrival/traits.ts';
 import { Guidance, LookInput, MoveInput } from '../input/traits.ts';
 import { moveCharacter } from '../physics/context.ts';
 import { Character, Physics } from '../physics/traits.ts';
@@ -44,6 +45,7 @@ export const updateLook = system((world) => {
 
 /** Walks the player where the input points, as fast as a body can change its mind. */
 export const updateMovement = system((world) => {
+  if (world.has(Arrival)) return;
   const guide = world.get(Guidance);
   world
     .query(

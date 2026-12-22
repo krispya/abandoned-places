@@ -1,3 +1,4 @@
+import { SHAFT } from '../../../arrival/config.ts';
 import bedroom from './bedroom.wgsl?raw';
 import common from './common.wgsl?raw';
 import domeCommon from './dome/common.wgsl?raw';
@@ -18,6 +19,7 @@ import irradiance from './irradiance.wgsl?raw';
 import lampShadows from './lamp-shadows.wgsl?raw';
 import props from './prop-shadows.wgsl?raw';
 import forward from './scene.wgsl?raw';
+import shaft from './shaft.wgsl?raw';
 import shadows from './shadows.wgsl?raw';
 import sky from './sky.wgsl?raw';
 import surfaceCache from './surface-cache.wgsl?raw';
@@ -29,6 +31,9 @@ import volume from './volume.wgsl?raw';
 export const scene = [
   common,
   surfaces,
+  `const SHAFT_BOTTOM: f32 = ${SHAFT.bottom};`,
+  `const SHAFT_OPENING = vec3f(${SHAFT.halfWidth}, ${SHAFT.sill}, ${SHAFT.lintel});`,
+  shaft,
   bedroom,
   forgetting,
   forward,

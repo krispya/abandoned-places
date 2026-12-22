@@ -26,10 +26,10 @@ export type MaterialDescription = {
    * Surface detail. 1 is striped paper, 2 is carpet wear, 3 is suspended ceiling tile. Then
    * what is past the way out: 4 is standing water, 5 is falling water, 6 is ground, 7 is a
    * leaf and 8 is rock. 9 is the view into the infinite office. 10 is a lampshade with the
-   * light on inside it and 11 is the bulb. 13 is the baked bedroom,
+   * light on inside it and 11 is the bulb. 12 is the shaft, 13 the baked bedroom,
    * 14 wet window glass and 15 the swinging door.
    */
-  pattern?: 0 | 1 | 2 | 3 | 4 | 5 | 6 | 7 | 8 | 9 | 10 | 11 | 13 | 14 | 15;
+  pattern?: 0 | 1 | 2 | 3 | 4 | 5 | 6 | 7 | 8 | 9 | 10 | 11 | 12 | 13 | 14 | 15;
   /** Drawn only where the colour map is opaque, as leaves are. */
   cutout?: boolean;
 };
@@ -120,6 +120,7 @@ export const MATERIALS = {
   metal: { tint: [0.56, 0.55, 0.52], roughnessFactor: 0.32, metallic: 1 },
   panel: { emissiveKind: 1 },
   infinity: { pattern: 9 },
+  shaft: { pattern: 12 },
   glass: { tint: [0.75, 0.8, 0.8], emission: [1.75, 1.29, 0.85] },
   paper: { tint: [0.84, 0.79, 0.69] },
   manila: { tint: [0.66, 0.36, 0.13] },
@@ -425,6 +426,7 @@ const materialNames: MaterialName[] = [
   'wallpaperFaint',
   'wallpaperFainter',
   ...(Object.keys(plain) as (keyof typeof plain)[]),
+  'shaft',
 ];
 const modelNames: ModelName[] = [
   'bedroom',

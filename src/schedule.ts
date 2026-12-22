@@ -1,5 +1,6 @@
 import { system } from 'koota';
 import { updateActor } from './actor/systems.ts';
+import { frameArrival, updateArrival } from './arrival/systems.ts';
 import {
   followTargets,
   projectViews,
@@ -28,6 +29,7 @@ import { updateTime } from './time/systems.ts';
 
 const steps = [
   updateTime,
+  updateArrival,
   streamChunks,
   createColliders,
   updateDirection,
@@ -49,6 +51,7 @@ const steps = [
   turnWithTargets,
   updateLenses,
   shakeShots,
+  frameArrival,
   projectViews,
   placeFigure,
   changeFigure,

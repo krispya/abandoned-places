@@ -1,4 +1,6 @@
 import { system, type TraitRecord, type World } from 'koota';
+import { SHAFT } from '../arrival/config.ts';
+import { Arrival } from '../arrival/traits.ts';
 import { Direction } from '../director/traits.ts';
 import { Activity, Guidance, LookInput, MoveInput } from '../input/traits.ts';
 import { CELL, rand, type Layout } from '../level/layout.ts';
@@ -209,6 +211,8 @@ export const updateActor = system((world) => {
   }
   // Count time on the input clock even on devices too slow for a full simulation step.
   if (idle.lastInput < 0) idle.lastInput = now;
+  const fall = world.get(Arrival);
+  if (fall && fall.rise < 1) return;
   if (now - idle.lastInput < (idle.first ? FIRST_IDLE_DELAY : IDLE_DELAY)) return;
 
   const player = world.queryFirst(IsPlayer)!;
@@ -222,6 +226,17 @@ export const updateActor = system((world) => {
       idle.first,
       idle.seed++
     );
+    if (fall && idle.first) {
+      // Only a hands-free start looks back on its own. Aim just inside the lip.
+      idle.walk.focus = {
+        point: { x: SHAFT.center, y: (SHAFT.sill + SHAFT.lintel) / 2, z: CELL - 0.17 },
+        stop: { x, z },
+        side: -1,
+        duration: 3.8,
+        age: 0,
+      };
+      idle.walk.nextLook = 5.8;
+    }
     if (!world.has(Guidance)) world.add(Guidance);
   }
   const eye = { x, y: y + (NECK_HEIGHT + EYE_UP) * player.get(Stature)!.eyeScale, z };

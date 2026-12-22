@@ -6,7 +6,7 @@ import { playerActions } from '../../player/actions.ts';
 import { Idle } from '../../actor/traits.ts';
 import { materialList, modelList } from '../../level/catalog.ts';
 import { createPhysics } from '../../physics/context.ts';
-import { createWorld, startInBedroom, startInWing } from '../../world.ts';
+import { createWorld, startInBedroom, startInShaft, startInWing } from '../../world.ts';
 import { createAudioRig } from '../audio/rig.ts';
 import { Audio } from '../audio/traits.ts';
 import { attachControls } from '../controls.ts';
@@ -57,7 +57,7 @@ async function start() {
     const z = attemptRow(memory - 1) * CELL - 1.2;
     levelActions(world).loadAround(CELL / 2, z, 1);
     playerActions(world).teleport([CELL / 2, 0, z], Math.PI);
-  }
+  } else startInShaft(world);
   loading.remove();
   world.get(Idle)!.lastInput = performance.now();
   world.add(WebGPURenderer(renderer), FramePacer(createPacer()));

@@ -1,5 +1,6 @@
 import { Global, R, Self, system, type Entity, type TraitRecord, type World } from 'koota';
 import { quat } from 'math';
+import { Arrival } from '../arrival/traits.ts';
 import { cameraActions } from '../camera/actions.ts';
 import { playerActions } from '../player/actions.ts';
 import {
@@ -254,6 +255,7 @@ function updateOutage(
 
 /** Check the player's feet after movement, before committing a change in the dark. */
 export const updateDoorCycle = system((world) => {
+  if (world.has(Arrival)) return;
   const current = world.get(FloorPlan)!;
   if (current.bedroom) {
     if (current.landing) {
