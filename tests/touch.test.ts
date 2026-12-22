@@ -2,13 +2,9 @@
 import { strict as assert } from 'node:assert';
 import { test, type TestContext } from 'node:test';
 import { createWorld } from 'koota';
-import {
-  attachTouch,
-  createSprintLock,
-  getSprintTarget,
-  getStickInput,
-} from '../src/frontends/touch.ts';
-import { LookInput, MoveInput } from '../src/input/traits.ts';
+import { attachControls } from '../src/frontends/controls.ts';
+import { createSprintLock, getSprintTarget, getStickInput } from '../src/frontends/touch.ts';
+import { Activity, LookInput, MoveInput } from '../src/input/traits.ts';
 import { LOOK_SENSITIVITY } from '../src/player/config.ts';
 import { updateLook } from '../src/player/systems.ts';
 import { IsPlayer, Look } from '../src/player/traits.ts';
@@ -102,9 +98,8 @@ await test('a swipe past the runner or a cancelled hold never starts a sprint', 
 function touchScene(t: TestContext) {
   t.mock.timers.enable({ apis: ['setTimeout'] });
   const world = createWorld();
-  world.add(MoveInput, LookInput, Time);
+  world.add(MoveInput, LookInput, Activity, Time);
   const player = world.spawn(IsPlayer, Look, Transform);
-  const controller = new AbortController();
   const canvas = Object.assign(new EventTarget(), { after() {} });
   const page = Object.assign(new EventTarget(), { innerWidth: 390 });
   const doc = Object.assign(new EventTarget(), {
@@ -117,13 +112,13 @@ function touchScene(t: TestContext) {
     }),
   });
   Object.assign(globalThis, { window: page, document: doc });
+  const detach = attachControls(world, canvas as HTMLElement);
   t.after(() => {
-    controller.abort();
+    detach();
     Reflect.deleteProperty(globalThis, 'window');
     Reflect.deleteProperty(globalThis, 'document');
     world.destroy();
   });
-  attachTouch(world, canvas as HTMLElement, controller.signal);
 
   function touch(type: string, pointerId: number, clientX = 0, clientY = 0) {
     const target = type === 'pointerdown' ? canvas : page;
@@ -133,6 +128,20 @@ function touchScene(t: TestContext) {
   }
   return { world, player, touch, page };
 }
+
+await test('a tap registers between frames and either resting thumb keeps control', (t) => {
+  const { world, touch } = touchScene(t);
+  touch('pointerdown', 1);
+  touch('pointerup', 1);
+  assert.deepEqual(world.get(Activity), { changed: true, held: false });
+  world.set(Activity, { changed: false });
+  touch('pointerdown', 2);
+  touch('pointerdown', 3);
+  touch('pointerup', 2);
+  assert.deepEqual(world.get(Activity), { changed: true, held: true });
+  touch('pointercancel', 3);
+  assert.equal(world.get(Activity)!.held, false);
+});
 
 await test('a second thumb can add to or counter a held turn without changing the walk', (t) => {
   const { world, player, touch } = touchScene(t);

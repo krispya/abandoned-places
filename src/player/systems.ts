@@ -1,6 +1,6 @@
 import { Global, R, system } from 'koota';
 import { quat, vec3 } from 'math';
-import { LookInput, MoveInput } from '../input/traits.ts';
+import { Guidance, LookInput, MoveInput } from '../input/traits.ts';
 import { moveCharacter } from '../physics/context.ts';
 import { Character, Physics } from '../physics/traits.ts';
 import { Transform } from '../spatial/traits.ts';
@@ -26,24 +26,25 @@ const UP = [0, 1, 0] as const;
 
 /** Consume mouse and swipe travel once, and integrate held steering over time. */
 export const updateLook = system((world) => {
+  const guide = world.get(Guidance);
   world
     .query(Look, Transform, Global(LookInput), R(Global(Time)), IsPlayer)
     .each((look, transform, input, time) => {
-      if (input.dx === 0 && input.dy === 0 && input.turnRate === 0) return;
-      look.yaw -= input.dx * LOOK_SENSITIVITY + input.turnRate * time.delta;
-      look.pitch = Math.max(
-        -MAX_PITCH,
-        Math.min(MAX_PITCH, look.pitch - input.dy * LOOK_SENSITIVITY)
-      );
-      // The body turns with the view
-      transform.rotation.write(quat.setAxisAngle(_rotation, UP, look.yaw));
+      const yaw = guide?.yaw ?? -(input.dx * LOOK_SENSITIVITY + input.turnRate * time.delta);
+      const pitch = guide?.pitch ?? -input.dy * LOOK_SENSITIVITY;
       input.dx = 0;
       input.dy = 0;
+      if (!yaw && !pitch) return;
+      look.yaw += yaw;
+      look.pitch = Math.max(-MAX_PITCH, Math.min(MAX_PITCH, look.pitch + pitch));
+      // The body turns with the view
+      transform.rotation.write(quat.setAxisAngle(_rotation, UP, look.yaw));
     });
 });
 
 /** Walks the player where the input points, as fast as a body can change its mind. */
 export const updateMovement = system((world) => {
+  const guide = world.get(Guidance);
   world
     .query(
       Transform,
@@ -57,11 +58,13 @@ export const updateMovement = system((world) => {
       // Forward is -Z at a yaw of zero
       const sin = Math.sin(look.yaw);
       const cos = Math.cos(look.yaw);
-      const length = Math.hypot(input.x, input.y);
+      const directionX = guide?.x ?? cos * input.x - sin * input.y;
+      const directionZ = guide?.z ?? -sin * input.x - cos * input.y;
+      const length = Math.hypot(directionX, directionZ);
       const scale = length > 1 ? 1 / length : 1;
       const speed = input.sprint && input.y > 0 ? SPRINT_SPEED : WALK_SPEED;
-      const wishX = (cos * input.x - sin * input.y) * scale * speed;
-      const wishZ = (-sin * input.x - cos * input.y) * scale * speed;
+      const wishX = directionX * scale * speed;
+      const wishZ = directionZ * scale * speed;
 
       const rate = length > 0 ? ACCELERATION : DECELERATION;
       const blend = 1 - Math.exp(-rate * time.delta);

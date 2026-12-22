@@ -1,5 +1,5 @@
 import type { World } from 'koota';
-import { LookInput, MoveInput } from '../input/traits.ts';
+import { Activity, LookInput, MoveInput } from '../input/traits.ts';
 import { attachTouch } from './touch.ts';
 
 const pressed = (keys: Set<string>, ...codes: string[]) =>
@@ -13,9 +13,21 @@ const pressed = (keys: Set<string>, ...codes: string[]) =>
  */
 export function attachControls(world: World, target: HTMLElement, onEngage?: () => void) {
   const keys = new Set<string>();
+  const pointers = new Set<number>();
   let locked = document.pointerLockElement === target;
 
+  function activity() {
+    world.set(Activity, { changed: true, held: !!(keys.size || pointers.size) });
+  }
+  function down({ pointerId }: PointerEvent) {
+    pointers.add(pointerId);
+    activity();
+  }
+  function up({ pointerId }: PointerEvent) {
+    if (pointers.delete(pointerId)) activity();
+  }
   function writeMove() {
+    activity();
     world.set(MoveInput, {
       x: pressed(keys, 'KeyD', 'ArrowRight') - pressed(keys, 'KeyA', 'ArrowLeft'),
       y: pressed(keys, 'KeyW', 'ArrowUp') - pressed(keys, 'KeyS', 'ArrowDown'),
@@ -23,13 +35,16 @@ export function attachControls(world: World, target: HTMLElement, onEngage?: () 
     });
   }
   function release() {
+    if (!keys.size && !pointers.size) return;
     keys.clear();
+    pointers.clear();
     writeMove();
   }
 
   async function engage(event: PointerEvent) {
     // A tap can generate a click after the touch handler has already started the audio.
     if (event.pointerType === 'touch') return;
+    activity();
     onEngage?.();
     // A phone has no pointer to lock.
     if (locked || !('requestPointerLock' in target)) return;
@@ -43,6 +58,7 @@ export function attachControls(world: World, target: HTMLElement, onEngage?: () 
   function changeLock() {
     locked = document.pointerLockElement === target;
     if (!locked) release();
+    activity();
   }
   function look({ movementX, movementY }: MouseEvent) {
     if (!locked) return;
@@ -61,15 +77,21 @@ export function attachControls(world: World, target: HTMLElement, onEngage?: () 
 
   const controller = new AbortController();
   const options = { signal: controller.signal };
+  target.addEventListener('pointerdown', down, options);
+  target.addEventListener('lostpointercapture', up, options);
+  window.addEventListener('pointerup', up, options);
+  window.addEventListener('pointercancel', up, options);
   target.addEventListener('click', (event) => void engage(event).catch(() => {}), options);
   document.addEventListener('pointerlockchange', changeLock, options);
   document.addEventListener('mousemove', look, options);
   window.addEventListener('keydown', press, options);
   window.addEventListener('keyup', lift, options);
   window.addEventListener('blur', release, options);
+  document.addEventListener('visibilitychange', release, options);
   attachTouch(world, target, controller.signal, onEngage);
   return (keepLock = false) => {
     controller.abort();
+    release();
     if (!keepLock && document.pointerLockElement === target) document.exitPointerLock();
   };
 }

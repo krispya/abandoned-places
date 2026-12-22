@@ -1,4 +1,6 @@
 import type { World } from 'koota';
+import { directorActions } from '../../director/actions.ts';
+import { Direction } from '../../director/traits.ts';
 import { Dream } from '../../dream/traits.ts';
 import { MoveInput } from '../../input/traits.ts';
 import { FloorPlan, Passage } from '../../level/traits.ts';
@@ -15,6 +17,8 @@ export function exposeDebug(world: World, renderer: RendererContext) {
     game: {
       world,
       renderer,
+      direct: directorActions(world).direct,
+      direction: () => world.get(Direction),
       /** Skips the slow fade in. */
       wake: () => world.set(Dream, { wake: 1 }),
       teleport: playerActions(world).teleport,

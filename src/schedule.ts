@@ -1,4 +1,5 @@
 import { system } from 'koota';
+import { updateActor } from './actor/systems.ts';
 import {
   followTargets,
   projectViews,
@@ -6,6 +7,7 @@ import {
   turnWithTargets,
   updateLenses,
 } from './camera/systems.ts';
+import { updateDirection } from './director/systems.ts';
 import { updateDream } from './dream/systems.ts';
 import {
   crossFold,
@@ -24,6 +26,8 @@ const steps = [
   updateTime,
   streamChunks,
   createColliders,
+  updateDirection,
+  updateActor,
   updateLook,
   updateMovement,
   updateDynamics,

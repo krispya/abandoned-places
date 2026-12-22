@@ -1,0 +1,156 @@
+import type { TraitRecord } from 'koota';
+import { CELL, cellKey, rand, type Layout } from '../level/layout.ts';
+import { SIDES } from '../level/maze.ts';
+import type { Probes } from '../physics/queries.ts';
+import type { Time } from '../time/traits.ts';
+import type { Walk } from './traits.ts';
+
+export type Point = { x: number; z: number };
+export type Position = Point & { y: number };
+export const distance = (a: Point, b: Point) => Math.hypot(a.x - b.x, a.z - b.z);
+export const bearing = (a: Point, b: Point) => Math.atan2(a.x - b.x, a.z - b.z);
+export const wrap = (angle: number) => Math.atan2(Math.sin(angle), Math.cos(angle));
+
+// Every threshold is at the common floor height. The treads and ramps dip below it.
+// Leave a shoulder's breadth at walls, except when starting up against one.
+const CLEARANCE = 1.65;
+export function clear(probes: Probes, a: Point, b: Point, scale = CLEARANCE) {
+  return probes.clear([a.x, 0.05, a.z], [b.x, 0.05, b.z], scale);
+}
+
+// Half a cell puts a sample in the centre of every doorway and one on either side.
+const STEP = CELL / 2;
+type Step = Point & { previous?: Step; depth: number; retraced: number; alignment?: number };
+
+/** Choose a stretch of new ground, looking only as far as the nearby loaded rooms. */
+function route(
+  walk: Walk,
+  plan: Layout,
+  start: Point,
+  yaw: number,
+  mystery: number,
+  clearance = CLEARANCE
+) {
+  const { probes, trail } = walk;
+  const turn = walk.sequence++;
+  const queue: Step[] = [];
+  const reached = new Set<number>();
+  const col = Math.round(start.x / STEP);
+  const row = Math.round(start.z / STEP);
+  const horizon = 12 + Math.floor(5 * rand(plan, col, row, turn));
+  const scale = clear(probes, start, start, clearance) ? clearance : 1;
+  function visit(i: number, j: number, previous?: Step) {
+    const key = cellKey(i, j);
+    if (reached.has(key)) return;
+    const point = { x: i * STEP, z: j * STEP };
+    if (!clear(probes, previous ?? start, point, previous ? clearance : scale)) return;
+    reached.add(key);
+    const retraced = trail.some((p) => distance(p, point) < 1.9) ? 1 : 0;
+    queue.push({
+      ...point,
+      previous,
+      depth: (previous?.depth ?? 0) + 1,
+      retraced: (previous?.retraced ?? 0) + retraced,
+      alignment:
+        previous?.alignment ??
+        (distance(start, point) > 1 ? Math.cos(bearing(start, point) - yaw) : undefined),
+    });
+  }
+  for (let i = col - 1; i <= col + 1; i++) for (let j = row - 1; j <= row + 1; j++) visit(i, j);
+
+  let best: Step | undefined;
+  let most = -Infinity;
+  const room = plan.at(Math.floor(start.x / CELL), Math.floor(start.z / CELL)).room;
+  for (const step of queue) {
+    const i = Math.round(step.x / STEP),
+      j = Math.round(step.z / STEP);
+    if (step.depth < horizon) {
+      for (const [di, dj] of SIDES) visit(i + di, j + dj, step);
+    }
+    // Prefer a new room and a heading we can keep, but allow a dead end to lead back out.
+    const away = distance(start, step);
+    if (away < 0.6) continue;
+    const next = plan.at(Math.floor(i / 2), Math.floor(j / 2)).room;
+    const forward = step.alignment ?? 0;
+    const score =
+      away +
+      0.45 * step.depth +
+      (4 - 2 * mystery) * forward +
+      (next === room ? 0 : 2 + 4 * mystery) -
+      Math.min(10, step.retraced * 1.8) +
+      4 * rand(plan, i, j, turn + 1);
+    if (score > most) {
+      most = score;
+      best = step;
+    }
+  }
+
+  // Pull the path taut where the body fits. Most of the grid disappears, leaving the
+  // occasional bend around furniture, a pillar or the jamb of a door.
+  const path: Point[] = [];
+  for (let p = best; p; p = p.previous) path.push(p);
+  const result: Point[] = [];
+  let from = start;
+  for (let i = path.length - 1; i >= 0;) {
+    let j = 0;
+    while (j < i && !clear(probes, from, path[j]!, from === start ? scale : clearance)) j++;
+    from = path[j]!;
+    result.push({ x: from.x, z: from.z });
+    i = j - 1;
+  }
+  return result;
+}
+
+/** Look further along the same line than the feet follow, so the eyes lead each turn. */
+export function ahead(start: Point, path: Point[], reach: number) {
+  let from = start;
+  for (const to of path) {
+    const span = distance(from, to);
+    if (span > reach) {
+      const t = reach / span;
+      return { x: from.x + t * (to.x - from.x), z: from.z + t * (to.z - from.z) };
+    }
+    reach -= span;
+    from = to;
+  }
+  return from;
+}
+
+/** Turn the corner as soon as there is room. Start again if a new obstacle stops us. */
+export function followRoute(
+  walk: Walk,
+  plan: Layout,
+  eye: Point,
+  yaw: number,
+  mystery: number,
+  roll: () => number,
+  { elapsed, delta }: TraitRecord<typeof Time>
+) {
+  const { trail, path, probes } = walk;
+  if (distance(eye, trail.at(-1)!) > 1.6) {
+    trail.push(eye);
+    if (trail.length > 64) trail.shift();
+  }
+  if (distance(eye, walk.progress) > 0.35) {
+    walk.progress = eye;
+    walk.stalled = 0;
+  } else if (!walk.focus) walk.stalled += delta;
+
+  // After stepping off the route for a closer look, set out from the new vantage point.
+  if (walk.focus?.stop) {
+    path.length = 0;
+    walk.nextRoute = 0;
+    return;
+  }
+  while (path.length > 1 && distance(eye, path[0]!) < 0.55 && clear(probes, eye, path[1]!, 1.2))
+    path.shift();
+  const blocked = walk.stalled > 2;
+  const nearEnd = !path.length || (path.length === 1 && distance(eye, path[0]!) < 2);
+  const extend = nearEnd && elapsed >= walk.nextRoute;
+  if (!blocked && !extend && walk.anteroom === plan.anteroom) return;
+  walk.path = route(walk, plan, eye, yaw, mystery, blocked ? 1.1 : undefined);
+  walk.anteroom = plan.anteroom;
+  walk.nextRoute = elapsed + 1;
+  if (blocked) walk.stalled = 0;
+  walk.pace = 0.8 + roll() * 0.17;
+}

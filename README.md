@@ -10,6 +10,20 @@ To sprint, slide your movement thumb toward the dot above the stick. It expands 
 
 Each visit generates a new layout. Share a route by adding a seed to the URL, like [this office](https://krispya.github.io/abandoned-places/?seed=47).
 
+## Idle walks
+
+Leave the controls alone for 30 seconds and the character starts exploring. They look down side passages, slow down on the way to an object and step aside to see it from another angle. Click, touch the screen, move or look to take over where they are. The next walk starts after another 30 seconds of inactivity.
+
+The director responds to the rooms and the lights. Tension slows the walk and sharpens turns. Interest draws the character closer to objects and holds their gaze. Mystery encourages detours and longer looks into adjoining spaces.
+
+During development, try a cue in the browser console while the character is exploring. Each value runs from 0 to 1. This cue raises tension and mystery for 12 seconds while interest follows the scene.
+
+```js
+game.direct({ tension: 0.9, mystery: 0.8 }, 12)
+```
+
+Use `game.direction()` to read the current values. Each cue replaces the last. Omit the duration to hold a cue or call `game.direct()` to release it. In a headless world the same commands are available through `directorActions(world).direct` and `world.get(Direction)`.
+
 ## Sound
 
 Footsteps blend recordings with a synthesized scuff and thud. The floor underfoot and the pace of the walk select the recording. The lights, footsteps and air in the ducts share the room's reflections, which change with the floor finish, room dimensions and ceiling height.

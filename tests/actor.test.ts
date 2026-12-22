@@ -1,0 +1,151 @@
+/// <reference types="node" />
+import { strict as assert } from 'node:assert';
+import { test, type TestContext } from 'node:test';
+import { IDLE_DELAY, Idle } from '../src/actor/traits.ts';
+import { directorActions } from '../src/director/actions.ts';
+import { Direction } from '../src/director/traits.ts';
+import { Activity, Guidance, LookInput, MoveInput } from '../src/input/traits.ts';
+import { CELL, cellKey } from '../src/level/layout.ts';
+import { DoorCycle, FloorPlan } from '../src/level/traits.ts';
+import { createPhysics } from '../src/physics/context.ts';
+import { LOOK_SENSITIVITY, WALK_SPEED } from '../src/player/config.ts';
+import { Gait, IsPlayer, Look } from '../src/player/traits.ts';
+import { runSchedule } from '../src/schedule.ts';
+import { Transform } from '../src/spatial/traits.ts';
+import { createWorld } from '../src/world.ts';
+
+async function scene(t: TestContext, seed = 47) {
+  const world = createWorld(await createPhysics(), seed);
+  t.after(() => world.destroy());
+  const player = world.queryFirst(IsPlayer)!;
+  let now = 0;
+  runSchedule(world, now);
+  const step = (ms = 50) => runSchedule(world, (now += ms));
+  return { world, player, step };
+}
+
+await test('a gesture takes the very next frame and the whole idle delay starts again', async (t) => {
+  const { world, player, step } = await scene(t);
+  const wait = () => {
+    step(IDLE_DELAY - 1);
+    assert.ok(!world.has(Guidance));
+    step(1);
+    assert.ok(world.has(Guidance));
+    assert.deepEqual(world.get(MoveInput), { x: 0, y: 0, sprint: false });
+    assert.deepEqual(world.get(LookInput), { dx: 0, dy: 0, turnRate: 0 });
+  };
+  wait();
+  const before = player.get(Look)!;
+  world.set(LookInput, { dx: -35, dy: 12 });
+  step();
+  assert.ok(!world.has(Guidance));
+  assert.deepEqual(player.get(Look), {
+    yaw: before.yaw + 35 * LOOK_SENSITIVITY,
+    pitch: before.pitch - 12 * LOOK_SENSITIVITY,
+  });
+  wait();
+  world.set(MoveInput, { x: 1 });
+  step();
+  step(IDLE_DELAY + 1);
+  assert.ok(!world.has(Guidance));
+  world.set(MoveInput, { x: 0 });
+  wait();
+  world.set(LookInput, { turnRate: 1 });
+  step();
+  assert.ok(!world.has(Guidance));
+  world.set(LookInput, { turnRate: 0 });
+  wait();
+  // A tap between frames and a thumb resting in the stick's dead zone.
+  world.set(Activity, { changed: true });
+  step();
+  assert.ok(!world.has(Guidance));
+  wait();
+  world.set(Activity, { changed: true, held: true });
+  step();
+  step(IDLE_DELAY + 1);
+  assert.ok(!world.has(Guidance));
+  world.set(Activity, { changed: true, held: false });
+  step();
+  wait();
+});
+
+await test('the director follows power cuts and blends timed and held cues back into the scene', async (t) => {
+  const { world, player, step } = await scene(t);
+  const { direct } = directorActions(world);
+  const read = () => world.get(Direction)!;
+  for (let i = 0; i < 60; i++) step();
+  const quiet = read().tension;
+  for (let i = 0; i < 26; i++) step();
+  assert.ok(read().tension > quiet + 0.45);
+  direct({ tension: 0, interest: 1, mystery: 1 }, 6);
+  for (let i = 0; i < 110; i++) step();
+  const cue = read();
+  assert.ok(cue.interest > 0.95 && cue.mystery > 0.95 && cue.tension < 0.25);
+  for (let i = 0; i < 100; i++) step();
+  assert.ok(read().interest < 0.6 && read().mystery < 0.6);
+  direct({ tension: 1 });
+  for (let i = 0; i < 40; i++) step();
+  assert.ok(read().tension > 0.99 && read().interest < 0.6);
+  direct();
+  for (let i = 0; i < 18; i++) step();
+  assert.ok(read().tension < 0.9);
+  assert.equal(player.get(Gait)!.steps, 0);
+  assert.deepEqual(player.get(Look), { yaw: 0, pitch: 0 });
+});
+
+await test('the idle actor studies a visible object, rounds corners and keeps finding rooms', async (t) => {
+  const { world, player, step } = await scene(t);
+  const plan = world.get(FloorPlan)!;
+  const visited = new Set<number>();
+  let [x, , z] = player.get(Transform)!.position;
+  let watched = 0,
+    travel = 0;
+  const frame = 50;
+  for (let i = 1; i <= (IDLE_DELAY + 120_000) / frame; i++) {
+    step(frame);
+    if (i * frame < IDLE_DELAY) continue;
+    const [px, , pz] = player.get(Transform)!.position;
+    const guide = world.get(Guidance)!;
+    const focus = world.get(Idle)!.walk!.focus;
+    const { yaw } = player.get(Look)!;
+    if (focus?.subject) {
+      const toward = Math.atan2(px - focus.point.x, pz - focus.point.z);
+      if (Math.cos(yaw - toward) > 0.95) watched += frame;
+    }
+    // Neither a change of subject nor a corner should snap the camera or skip the walk.
+    assert.ok(Math.abs(guide.yaw) <= (2.4 * frame) / 1000 && Math.abs(guide.pitch) <= frame / 1000);
+    const moved = Math.hypot(px - x, pz - z);
+    assert.ok(Math.hypot(guide.x, guide.z) <= 1);
+    // The controller can carry the feet a little further over the lip of a stair.
+    assert.ok(moved < (WALK_SPEED * frame) / 1000 + 0.05);
+    travel += moved;
+    x = px;
+    z = pz;
+    const room = plan.at(Math.floor(x / CELL), Math.floor(z / CELL)).room;
+    visited.add(cellKey(room.x, room.z));
+  }
+  assert.ok(world.get(DoorCycle)!.locked);
+  assert.ok(watched > 2000);
+  assert.ok(travel > 60 && visited.size >= 5);
+  assert.ok(player.get(Gait)!.steps > 70);
+});
+
+await test('tension changes the pace of the actor and leaves manual walking alone', async (t) => {
+  async function pace(tension: number) {
+    const { world, step, player } = await scene(t);
+    directorActions(world).direct({ tension, interest: 0, mystery: 0 });
+    for (let i = 0; i < IDLE_DELAY / 50; i++) step();
+    const { x, z } = world.get(Guidance)!;
+    world.set(MoveInput, { y: 1 });
+    for (let i = 0; i < 30; i++) step();
+    const before = player.get(Transform)!.position;
+    step();
+    const after = player.get(Transform)!.position;
+    const speed = Math.hypot(after[0] - before[0], after[2] - before[2]) / 0.05;
+    assert.ok(Math.abs(speed - WALK_SPEED) < 0.001);
+    return Math.hypot(x, z);
+  }
+  const calm = await pace(0);
+  const tense = await pace(1);
+  assert.ok(tense > 0 && tense < 0.75 * calm);
+});

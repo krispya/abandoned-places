@@ -1,0 +1,45 @@
+import { Global, R, system } from 'koota';
+import { CELL, cellKey } from '../level/layout.ts';
+import { DoorCycle, FloorPlan, Outage, Passage } from '../level/traits.ts';
+import { IsPlayer } from '../player/traits.ts';
+import { Transform } from '../spatial/traits.ts';
+import { Time } from '../time/traits.ts';
+import { Direction, Director } from './traits.ts';
+
+function follow(value: number, target: number, delta: number, rise: number, fall: number) {
+  const goal = Number.isFinite(target) ? Math.max(0, Math.min(1, target)) : 0;
+  return value + (goal - value) * (1 - Math.exp(-delta / (goal > value ? rise : fall)));
+}
+
+/** A cut is sudden and takes time to shake off. A new room holds attention for a few seconds.
+ * The further from the familiar, the more of the scene is left unexplained. */
+export const updateDirection = system((world) => {
+  world
+    .query(
+      Global(Direction, Director),
+      R(Transform, Global(Time, FloorPlan, DoorCycle, Outage, Passage)),
+      IsPlayer
+    )
+    .each((direction, director, { position }, { elapsed, delta }, plan, cycle, outage, passage) => {
+      const { room } = plan.at(Math.floor(position.$0 / CELL), Math.floor(position.$2 / CELL));
+      const key = cellKey(room.x, room.z);
+      if (director.room !== key) {
+        director.room = key;
+        director.arrived = elapsed;
+      }
+      const cue = elapsed < director.until ? director.cue : undefined;
+      const cut = 1 - Math.min(1, cycle.power, outage.power);
+      const newness = Math.exp(-(elapsed - director.arrived) / 6);
+      const unusual =
+        (room.crossings === 0 && room.kind !== 'office') ||
+        room.kind === 'television' ||
+        room.kind === 'chroma' ||
+        room.cartWall !== undefined;
+      const tension = 0.08 + passage.depth * 0.28 + cut * 0.92;
+      const interest = 0.38 + newness * 0.35 + (unusual ? 0.27 : 0);
+      const mystery = 0.24 + passage.depth * 0.45 + passage.forgetting + (unusual ? 0.3 : 0);
+      direction.tension = follow(direction.tension, cue?.tension ?? tension, delta, 0.12, 3.5);
+      direction.interest = follow(direction.interest, cue?.interest ?? interest, delta, 0.55, 2);
+      direction.mystery = follow(direction.mystery, cue?.mystery ?? mystery, delta, 1.4, 3);
+    });
+});
