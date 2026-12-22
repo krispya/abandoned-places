@@ -21,6 +21,7 @@ import { createWorld } from '../src/world.ts';
 
 async function scene(t: TestContext, seed = 47) {
   const world = createWorld(await createPhysics(), seed);
+  world.get(Idle)!.seed = seed;
   t.after(() => world.destroy());
   const player = world.queryFirst(IsPlayer)!;
   let now = 0;
@@ -78,6 +79,7 @@ await test('a gesture takes the very next frame and restarts the 7-second idle d
   };
   step(FIRST_IDLE_DELAY);
   assert.ok(world.has(Guidance));
+  const firstWalk = world.get(Idle)!.walk!.seed;
   const before = player.get(Look)!;
   world.set(LookInput, { dx: -35, dy: 12 });
   step();
@@ -87,6 +89,7 @@ await test('a gesture takes the very next frame and restarts the 7-second idle d
     pitch: before.pitch - 12 * LOOK_SENSITIVITY,
   });
   wait();
+  assert.notEqual(world.get(Idle)!.walk!.seed, firstWalk);
   world.set(MoveInput, { x: 1 });
   step();
   step(IDLE_DELAY + 1);

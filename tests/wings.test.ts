@@ -5,7 +5,7 @@ import { Idle } from '../src/actor/traits.ts';
 import { Dream } from '../src/dream/traits.ts';
 import { Stand } from '../src/figure/traits.ts';
 import { Activity, MoveInput } from '../src/input/traits.ts';
-import { CELL, FIRST_ATTEMPT } from '../src/level/layout.ts';
+import { CELL, cellKey, FIRST_ATTEMPT } from '../src/level/layout.ts';
 import { Exploration, FloorPlan, Passage } from '../src/level/traits.ts';
 import { createPhysics } from '../src/physics/context.ts';
 import { IsPlayer } from '../src/player/traits.ts';
@@ -13,8 +13,9 @@ import { runSchedule } from '../src/schedule.ts';
 import { Transform } from '../src/spatial/traits.ts';
 import { createWorld, startInBedroom, startInWing } from '../src/world.ts';
 
-async function scene(t: TestContext, seed: number) {
+async function scene(t: TestContext, seed: number, walkSeed = seed) {
   const world = createWorld(await createPhysics(), seed);
+  world.get(Idle)!.seed = walkSeed;
   t.after(() => world.destroy());
   const player = world.queryFirst(IsPlayer)!;
   let now = 0;
@@ -52,21 +53,26 @@ void test('pushing across the waiting room reveals the other floor, stopping or 
   assert.ok(world.get(Exploration)!.strength > 0.82);
 });
 
-void test('an idle walk from the office visits the waiting room and finds the first copy', async (t) => {
-  const { world, tick, room } = await scene(t, 47);
-  let waiting = false;
-  for (let i = 0; i < 210; i++) {
-    tick(1);
-    const here = room();
-    if (here.kind === 'waiting') waiting = true;
-    if (here.kind !== 'memory') continue;
-    assert.ok(waiting);
-    assert.equal(here.attempt, 0);
-    assert.ok(world.get(Exploration)!.glimpses > 0);
-    assert.equal(world.get(Passage)!.forgetting, 0);
-    return;
+void test('idle walks through the same maze take different rooms to the waiting room and first copy', async (t) => {
+  async function explore(walkSeed: number) {
+    const { world, tick, room } = await scene(t, 47, walkSeed);
+    const beforeHall = new Set<number>();
+    let waiting = false;
+    for (let i = 0; i < 210; i++) {
+      tick(1);
+      const here = room();
+      if (here.kind === 'waiting') waiting = true;
+      if (!waiting) beforeHall.add(cellKey(here.x, here.z));
+      if (here.kind !== 'memory') continue;
+      assert.ok(waiting);
+      assert.equal(here.attempt, 0);
+      assert.ok(world.get(Exploration)!.glimpses > 0);
+      assert.equal(world.get(Passage)!.forgetting, 0);
+      return beforeHall;
+    }
+    assert.fail('never reached the remembering wing');
   }
-  assert.fail('never reached the remembering wing');
+  assert.notDeepEqual(await explore(47), await explore(6));
 });
 
 void test('after leaving the bedroom the actor can find and study the dome without losing the other wing', async (t) => {

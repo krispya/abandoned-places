@@ -54,7 +54,7 @@ function wander(
   const { tension, mystery, fear } = direction;
   const col = Math.floor(eye.x / CELL),
     row = Math.floor(eye.z / CELL);
-  const roll = () => rand(plan, col, row, 1700 + walk.sequence++);
+  const roll = () => rand(walk, col, row, 1700 + walk.sequence++);
   // The eyes lead the first steps. Give the opening glance time to finish at the slower tempo.
   walk.warmup = Math.min(1, walk.warmup + delta / WARMUP_SECONDS);
   const t = walk.warmup;
@@ -219,7 +219,8 @@ export const updateActor = system((world) => {
       createProbes(world.get(Physics)!, player.get(Character)!),
       { x, z },
       plan,
-      idle.first
+      idle.first,
+      idle.seed++
     );
     if (!world.has(Guidance)) world.add(Guidance);
   }

@@ -1,6 +1,7 @@
 /// <reference types="node" />
 import { strict as assert } from 'node:assert';
 import { test } from 'node:test';
+import { Idle } from '../src/actor/traits.ts';
 import { Activity, MoveInput } from '../src/input/traits.ts';
 import { levelActions } from '../src/level/actions.ts';
 import {
@@ -115,6 +116,7 @@ void test('the childhood room echoes the view from the starting office', () => {
 
 async function visit(seed = 47) {
   const world = createWorld(await createPhysics(), seed);
+  world.get(Idle)!.seed = seed;
   const player = world.queryFirst(IsPlayer)!;
   const plan = world.get(FloorPlan)!;
   const { teleport } = playerActions(world);

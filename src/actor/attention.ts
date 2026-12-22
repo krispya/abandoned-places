@@ -186,5 +186,7 @@ export function lookAround(
     focus.point = point;
     return focus;
   }
+  // If a turn cuts the inspection short, let the next room catch our eye.
+  if (focus.age < focus.duration) walk.nextLook = elapsed + 1.2;
   walk.focus = undefined;
 }

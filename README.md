@@ -8,11 +8,11 @@ On a phone, hold it upright and tap the scene once for sound. Touch anywhere to 
 
 To sprint, slide your movement thumb toward the dot above the stick. It expands into a runner. Hold there until it turns gold, then keep running until you lift that thumb.
 
-Each visit generates a new layout. Share a route by adding a seed to the URL, like [this office](https://krispya.github.io/abandoned-places/?seed=47). Add `&memory=1` to start at the first copy of the office or `&memory=14` to start where only the chair and clock remain.
+Each visit generates a new layout. Share a layout by adding a seed to the URL, like [this office](https://krispya.github.io/abandoned-places/?seed=47). Add `&memory=1` to start at the first copy of the office or `&memory=14` to start where only the chair and clock remain.
 
 ## Finding the wings
 
-Follow the brighter white ceiling panels beyond the first few rooms. They lead toward a large waiting room and then to the first attempts at remembering the office. The idle actor follows the same route, with stops to look around.
+Follow the brighter white ceiling panels beyond the first few rooms. They lead toward a large waiting room and then to the first attempts at remembering the office. The idle actor heads for these landmarks too, but can take different turns and explore side rooms each time, even on the same seed.
 
 Try [the waiting room](https://krispya.github.io/abandoned-places/?seed=47&wing=waiting) and walk forward. A second floor of columns and ceiling lights briefly shows through the room. Crossing new ground brings the visions back, especially in open spaces. Standing still or pacing over the same patch lets them fade.
 

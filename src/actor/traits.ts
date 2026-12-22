@@ -8,10 +8,11 @@ import type { Point } from './route.ts';
 export const FIRST_IDLE_DELAY = 2_000;
 export const IDLE_DELAY = 7_000;
 
-export function beginWalk(probes: Probes, here: Point, plan: Layout, first: boolean) {
+export function beginWalk(probes: Probes, here: Point, plan: Layout, first: boolean, seed: number) {
   return {
     probes,
     plan,
+    seed,
     path: [] as Point[],
     trail: [here],
     seen: [] as Point[],
@@ -20,6 +21,7 @@ export function beginWalk(probes: Probes, here: Point, plan: Layout, first: bool
     nextLook: 0,
     nextGlance: 0,
     nextRoute: 0,
+    detourAfter: 0,
     warmup: first ? 0 : 1,
     yawRate: 0,
     pitchRate: 0,
@@ -40,6 +42,8 @@ export function beginWalk(probes: Probes, here: Point, plan: Layout, first: bool
 export type Walk = ReturnType<typeof beginWalk>;
 
 export const Idle = trait(() => ({
+  // Sharing the maze should still give each visitor a different walk.
+  seed: Math.floor(Math.random() * 4294967296),
   lastInput: -1,
   first: true,
   walk: undefined as Walk | undefined,

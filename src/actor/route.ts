@@ -51,7 +51,17 @@ function route(
   const reached = new Set<number>();
   const col = Math.round(start.x / STEP);
   const row = Math.round(start.z / STEP);
-  const horizon = 12 + Math.floor(5 * rand(plan, col, row, turn));
+  const room = plan.at(Math.floor(start.x / CELL), Math.floor(start.z / CELL)).room;
+  // Sometimes follow a side passage for a stretch. Decide once for the
+  // whole leg, then cover some ground before another diversion.
+  const detour =
+    room.kind !== 'office' &&
+    room.attempt === undefined &&
+    !through &&
+    walk.detourAfter <= 0 &&
+    rand(walk, col, row, turn + 300) < 0.35 + 0.4 * mystery;
+  if (detour) walk.detourAfter = 22 + 16 * rand(walk, col, row, turn + 301);
+  const horizon = (detour ? 7 : 12) + Math.floor(5 * rand(walk, col, row, turn));
   const scale = clear(probes, start, start, clearance) ? clearance : 1;
   function visit(i: number, j: number, previous?: Step) {
     const key = cellKey(i, j);
@@ -74,7 +84,6 @@ function route(
 
   let best: Step | undefined;
   let most = -Infinity;
-  const room = plan.at(Math.floor(start.x / CELL), Math.floor(start.z / CELL)).room;
   let distances: Map<number, number> | undefined;
   const origin = cellKey(Math.floor(start.x / CELL), Math.floor(start.z / CELL));
   if (!plan.forgets && room.attempt === undefined && !walk.reachedDome) {
@@ -106,17 +115,26 @@ function route(
           (next.kind === 'memory' ? 4 : 0)
         : 0;
     const steps = distances?.get(cellKey(Math.floor(i / 2), Math.floor(j / 2)));
-    const closer = remaining === undefined ? 0 : remaining - (steps ?? remaining + 3);
+    // Even a detour should stay within reach of a route back to the wing.
+    let progress = 0;
+    if (remaining !== undefined)
+      progress = steps === undefined ? -16 : (remaining - steps) * (detour ? 0.3 : 3.8);
+    // Give the entire room the same appeal, even if it has several entrances.
+    const curiosity =
+      next === room || room.attempt !== undefined
+        ? 0
+        : (detour ? 16 : 7) * rand(walk, next.x, next.z, turn + 302);
     const score = through
       ? -distance(through, step) * 10 - step.depth * 0.1
       : remembered +
-        3.8 * closer +
+        progress +
+        curiosity +
         away +
         0.45 * step.depth +
         (4 - 2 * mystery) * forward +
         (next === room ? 0 : 2 + 4 * mystery) -
         Math.min(10, step.retraced * 1.8) +
-        4 * rand(plan, i, j, turn + 1);
+        4 * rand(walk, i, j, turn + 1);
     if (score > most) {
       most = score;
       best = step;
@@ -165,7 +183,9 @@ export function followRoute(
   { elapsed, delta }: TraitRecord<typeof Time>
 ) {
   const { trail, path, probes } = walk;
-  if (distance(eye, trail.at(-1)!) > 1.6) {
+  const travelled = distance(eye, trail.at(-1)!);
+  if (travelled > 1.6) {
+    walk.detourAfter -= travelled;
     trail.push(eye);
     if (trail.length > 64) trail.shift();
   }
