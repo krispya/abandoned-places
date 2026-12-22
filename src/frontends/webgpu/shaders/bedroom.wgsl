@@ -1,20 +1,11 @@
-// A single source attached to an absolute threshold, including its reflection
-// on the floor of the passage. No coordinates repeat with the rooms here.
+// Cool light from the window grazes the casing and spreads onto white carpet.
 fn blueSpill(p: vec3f) -> vec3f {
   let d = abs(p.xz - frame.home.xy);
-  let edge = max(d.x-0.43, 0.0);
-  let falloff = 1.0 - smoothstep(1.9,3.6,length(d));
-  let pool = exp(-1.8*edge*edge - 0.76*d.y*d.y - 0.87*p.y);
-  let shine = exp(-3.0*edge - 1.8*d.y - 1.9*max(0.0,p.y-1.9));
-  return vec3f(0.035,0.31,1.43) * (pool + shine) * falloff * frame.home.z;
-}
-
-fn throughBlue(p: vec3f) -> vec3f {
-  let edge = abs(p.x-frame.home.x);
-  let haze = mottling(p.xy * vec2f(3.5, 1.6) + frame.cameraPos.w * 0.048);
-  let veil = 0.24+0.52*haze+0.22*p.y;
-  let spill = mix(vec3f(0.045,0.42,2.4),vec3f(1.14,2.51,4.3),veil*exp(-3.2*edge*edge));
-  return mix(vec3f(0.094,0.095,0.12),spill,smoothstep(0.0,1.0,frame.home.z));
+  let edge = max(d.x-0.44, 0.0);
+  let pool = exp(-3.1*edge*edge/(1.0+d.y) - 0.75*d.y*d.y - 2.5*p.y);
+  let jamb = exp(-3.5*edge - 2.7*d.y - 3.0*max(0.0,p.y-2.0));
+  let bounce = exp(-0.9*dot(d,d) - 0.6*abs(p.y-1.0));
+  return vec3f(0.028,0.17,0.63) * (pool+0.82*jamb+0.42*bounce) * frame.home.z;
 }
 
 // Stationary beads and larger raindrops that gather, run, then leave a trail.
@@ -66,26 +57,35 @@ fn rainyWindow(p: vec3f, eye: vec3f) -> vec3f {
   return colour*(1.0-0.39*min(rain.z,1.0)) + vec3f(0.7,0.82,0.99)*(silver*1.2+0.085*rain.z);
 }
 
-// The window at the end of the landing turns to warm light once the
-// child steps out. Its reflection stretches down the runner.
-const YELLOW_LIGHT = vec3f(2.6,1.66,0.115);
-fn landingLight(p: vec3f, kind: f32, c: vec3f) -> vec3f {
-  let source = frame.home.xy;
-  let d = p.xz-source;
-  let approach = smoothstep(2.3,4.6,-frame.cameraPos.x);
-  let warmth = approach*(0.95+0.05*sin(frame.cameraPos.w*1.7));
-  let pane = kind==14.0 && p.x < -5.0;
-  let glow = exp(-0.66*abs(d.x)-0.83*d.y*d.y);
-  let streak = exp(-0.43*abs(d.x)-5.9*d.y*d.y-7.0*p.y);
-  let radiance = YELLOW_LIGHT*warmth;
-  let wash = (0.42*glow+0.36*streak)*(0.4+0.75*c);
-  let lit = select(c+radiance*wash,c+2.7*radiance,pane);
-  let distance = length(frame.cameraPos.xz-source);
-  return mix(lit,YELLOW_LIGHT,1.0-smoothstep(.91,1.93,distance));
+// The bright office is visible right down the landing. Warm reflected
+// light falls off along the runner and climbs the end walls.
+fn landingLight(p: vec3f, c: vec3f) -> vec3f {
+  let d = p.xz-frame.homeDoors.zw;
+  let edge = max(0.0, abs(d.y)-0.46);
+  let glow = exp(-0.93*abs(d.x)-2.6*edge-1.9*max(0.0,p.y-2.0));
+  let streak = exp(-0.53*abs(d.x)-3.8*edge-6.0*p.y);
+  return c + vec3f(0.92,0.54,0.115) * (0.52*glow + 0.44*streak) * (0.32+0.9*c);
 }
 
-fn homeSurface(p: vec3f, n: vec3f, base: vec3f, kind: f32) -> vec3f {
-  let eye = frame.cameraPos.xyz-p;
+fn homeVector(v: vec3f) -> vec3f {
+  let c = frame.homePose.z;
+  let s = frame.homePose.w;
+  return vec3f(c*v.x-s*v.z,v.y,c*v.z+s*v.x);
+}
+
+fn homeSurface(world: vec3f, normal: vec3f, base: vec3f, kind: f32) -> vec3f {
+  let p = homeVector(world-vec3f(frame.homePose.x,0.0,frame.homePose.y));
+  let n = homeVector(normal);
+  let eye = homeVector(frame.cameraPos.xyz-world);
+  let entry = frame.homeDoors.xy;
+  let landing = frame.homeDoors.zw;
+  // The maze supplies the jambs. Keep the baked back wall intact for
+  // when the player turns around, and reveal only the room facing the copies.
+  if (frame.home.w < 0.0) {
+    if (p.x < -2.49 || p.z > entry.y + 0.06) { discard; }
+    if (p.z > entry.y-0.21 && abs(p.x-entry.x)<DOOR_WIDTH*0.5+0.02 && p.y<DOOR_HEIGHT+0.02 && p.y>0.005) { discard; }
+  }
+  if (p.x < landing.x+0.15 && abs(p.z-landing.y)<0.58 && p.y<2.39 && p.y>0.005) { discard; }
   let open = frame.home.z;
   var c = base;
   if (kind == 14.0) {
@@ -105,6 +105,6 @@ fn homeSurface(p: vec3f, n: vec3f, base: vec3f, kind: f32) -> vec3f {
       c += vec3f(0.25,0.108,0.029)*footprint*exp(-2.1*p.y)*(open+0.53*exp(-15.0*path));
     }
   }
-  if(p.x < -2.35 || frame.cameraPos.x < -6.4) { c = landingLight(p,kind,c); }
-  return mix(vec3f(0.46,1.04,1.98),c,smoothstep(0.0,0.85,frame.home.w));
+  if (p.x < -2.35) { c = landingLight(p,c); }
+  return c;
 }

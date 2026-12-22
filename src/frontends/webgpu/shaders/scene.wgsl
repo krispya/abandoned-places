@@ -59,7 +59,9 @@ struct Frame {
   lamps: array<vec4f, LAMPS>, // the nearest floor lamps: the bulb, and its power
   lampAxes: array<vec4f, LAMPS>, // which way each one's top points, and how much its shadows show
   lampGlows: array<vec4f, LAMPS>, // the light that comes through its shade
-  home: vec4f, // threshold xz, blue light / negative yellow afterglow or door swing, seconds in the bedroom (negative outside)
+  home: vec4f, // blue threshold xz, blue spill or door swing, seconds inside (negative outside)
+  homePose: vec4f, // bedroom origin xz and cosine, sine of its heading
+  homeDoors: vec4f, // entry and landing threshold in bedroom space
 };
 
 const LAMPS = 6;
@@ -300,8 +302,7 @@ fn motionVector(pixel: vec2f, old: vec4f) -> vec2f {
 }
 
 fn sceneOutput(in: VertexOut, color: vec3f) -> SceneOutput {
-  let result = mix(color, YELLOW_LIGHT, smoothstep(0.0, 1.0, -frame.home.z));
-  return SceneOutput(vec4f(result, 1.0 / in.clip.w), motionVector(in.clip.xy, in.previousClip));
+  return SceneOutput(vec4f(color, 1.0 / in.clip.w), motionVector(in.clip.xy, in.previousClip));
 }
 
 // Tangent frame from screen derivatives, so meshes need no tangents
@@ -447,7 +448,6 @@ fn fs(in: VertexOut, @builtin(front_facing) front: bool) -> SceneOutput {
   let roughSample = textureSampleGrad(roughTexture, surfaceSampler, uv, dx, dy);
   let aoSample = textureSampleGrad(aoTexture, surfaceSampler, uv, dx, dy);
 
-  if (material.detail.x == 12.0) { return sceneOutput(in, throughBlue(in.worldPos)); }
   if (material.detail.x >= 13.0) {
     return sceneOutput(in, homeSurface(in.worldPos, in.normal, colorSample.rgb*material.tint.rgb, material.detail.x));
   }
@@ -670,5 +670,14 @@ fn fs(in: VertexOut, @builtin(front_facing) front: bool) -> SceneOutput {
   color = mix(mist * roomPower, color, haze);
   if (inside) { color = mix(picture * haze,color,doorLight.y); }
   if (frame.home.z>0.0 && frame.home.w<0.0) { color += blueSpill(in.worldPos); }
+  if (frame.home.w>=0.0) {
+    // Light returning from the landing onto the outside face of the office wall.
+    let local = homeVector(in.worldPos-vec3f(frame.homePose.x,0.0,frame.homePose.y));
+    let d = local.xz-frame.homeDoors.zw;
+    if (d.x>0.0 && d.x<0.16) {
+      let edge = max(abs(d.y)-DOOR_WIDTH*0.5, max(0.0,local.y-DOOR_HEIGHT));
+      color += vec3f(0.64,0.33,0.085) * (0.3+0.7*base) * (0.19+0.84*exp(-3.5*edge));
+    }
+  }
   return sceneOutput(in, color * lightScale);
 }

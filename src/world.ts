@@ -1,4 +1,4 @@
-import { createWorld as createKootaWorld } from 'koota';
+import { createWorld as createKootaWorld, type World } from 'koota';
 import { Idle } from './actor/traits.ts';
 import { cameraActions } from './camera/actions.ts';
 import { Viewport } from './camera/traits.ts';
@@ -8,6 +8,7 @@ import { Dream } from './dream/traits.ts';
 import { Figure, Wake } from './figure/traits.ts';
 import { Activity, LookInput, MoveInput } from './input/traits.ts';
 import { levelActions } from './level/actions.ts';
+import { ARRIVAL, ARRIVAL_YAW, ARRIVAL_PITCH, CHILD_SCALE } from './level/bedroom.ts';
 import { CELL, createMaze } from './level/maze.ts';
 import {
   Chroma,
@@ -57,4 +58,12 @@ export function createWorld(physics: PhysicsContext, seed?: number) {
   const camera = cameraActions(world);
   camera.activate(camera.spawnFirstPerson(player));
   return world;
+}
+
+/** Direct start for the bedroom preview. */
+export function startInBedroom(world: World) {
+  levelActions(world).comeHome();
+  const player = playerActions(world);
+  player.teleport(ARRIVAL, ARRIVAL_YAW, ARRIVAL_PITCH);
+  player.resize(CHILD_SCALE);
 }

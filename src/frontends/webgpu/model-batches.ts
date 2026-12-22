@@ -66,7 +66,7 @@ export function createModelBatches(models: LoadedModel[]) {
             m[at + 8]! ** 2 + m[at + 9]! ** 2 + m[at + 10]! ** 2
           )
         );
-        if (!renderer.settings.debug) renderer.contacts?.add(id, m, at, visible);
+        if (!model.baked[row] && !renderer.settings.debug) renderer.contacts?.add(id, m, at, visible);
         const cx = x + m[at]! * b.x + m[at + 4]! * b.y + m[at + 8]! * b.z;
         const cy = y + m[at + 1]! * b.x + m[at + 5]! * b.y + m[at + 9]! * b.z;
         const cz = z + m[at + 2]! * b.x + m[at + 6]! * b.y + m[at + 10]! * b.z;

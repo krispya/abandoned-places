@@ -4,13 +4,14 @@ import type { Direction } from '../director/traits.ts';
 import { Stand } from '../figure/traits.ts';
 import { modelId } from '../level/catalog.ts';
 import { BULB_HEIGHT } from '../level/lamps.ts';
-import { Model } from '../level/traits.ts';
-import type { Probes } from '../physics/queries.ts';
+import { CELL } from '../level/layout.ts';
+import { Model, ModelColliders } from '../level/traits.ts';
+import { RigidBody } from '../physics/traits.ts';
 import { Transform } from '../spatial/traits.ts';
 import type { Walk } from './traits.ts';
 import { bearing, clear, distance, wrap, type Point, type Position } from './route.ts';
 
-type Subject = { entity: Entity; height: number; inset: number; priority: number };
+type Subject = { entity: Entity; height: number; priority: number };
 export type Focus = {
   subject?: Subject;
   point: Position;
@@ -24,15 +25,15 @@ export type Focus = {
 // Aim at the part worth seeing, measured up the model's own axis. A lamp may
 // fall while it is being watched, and some chairs hang from the ceiling.
 const subjects = new Map([
-  [modelId('television'), { height: 0.36, priority: 5, inset: 0.55 }],
-  [modelId('fallingLamp'), { height: BULB_HEIGHT, priority: 5, inset: 0.18 }],
-  [modelId('floorLamp'), { height: BULB_HEIGHT, priority: 3, inset: 0.18 }],
-  [modelId('shoppingCart'), { height: 0.65, priority: 3, inset: 0.7 }],
-  [modelId('wallClock'), { height: 0, priority: 2, inset: 0 }],
-  [modelId('tree'), { height: 1.15, priority: 2, inset: 0.2 }],
-  [modelId('desk'), { height: 0.83, priority: 1, inset: 0.5 }],
-  [modelId('shelves'), { height: 1.15, priority: 1, inset: 0.58 }],
-  [modelId('chair'), { height: 0.56, priority: 1, inset: 0.35 }],
+  [modelId('television'), { height: 0.36, priority: 5 }],
+  [modelId('fallingLamp'), { height: BULB_HEIGHT, priority: 5 }],
+  [modelId('floorLamp'), { height: BULB_HEIGHT, priority: 3 }],
+  [modelId('shoppingCart'), { height: 0.65, priority: 3 }],
+  [modelId('wallClock'), { height: 0, priority: 2 }],
+  [modelId('tree'), { height: 1.15, priority: 2 }],
+  [modelId('desk'), { height: 0.83, priority: 1 }],
+  [modelId('shelves'), { height: 1.15, priority: 1 }],
+  [modelId('chair'), { height: 0.56, priority: 1 }],
 ]);
 
 function target({ entity, height }: Subject) {
@@ -47,33 +48,54 @@ function target({ entity, height }: Subject) {
   return { x: x + position[0], y: y + position[1], z: z + position[2] };
 }
 
-function visible(probes: Probes, eye: Position, point: Position, inset: number) {
-  return probes.visible([eye.x, eye.y, eye.z], [point.x, point.y, point.z], inset);
+function visible({ plan, probes }: Walk, eye: Position, point: Position, subject?: Subject) {
+  if (subject) {
+    const room = plan.at(Math.floor(eye.x / CELL), Math.floor(eye.z / CELL)).room;
+    const other = plan.at(Math.floor(point.x / CELL), Math.floor(point.z / CELL)).room;
+    // Step clear of the jamb before inspecting a copy of the office. The
+    // passage is for finding the next door, even with the chair in full view.
+    if (room !== other || (room.attempt !== undefined && room.kind === 'passage')) return false;
+    if (
+      room.kind === 'memory' &&
+      Math.min(eye.z - room.z * CELL, (room.z + room.length) * CELL - eye.z) < 0.65
+    )
+      return false;
+  }
+  // Test the entire ray, including the last few centimetres next to a wall.
+  const model = subject?.entity;
+  return probes.visible(
+    [eye.x, eye.y, eye.z],
+    [point.x, point.y, point.z],
+    (id) =>
+      model?.get(RigidBody)?.id === id ||
+      !!model?.get(ModelColliders)?.some((body) => body.get(RigidBody)?.id === id)
+  );
 }
 
 /** Pick something actually in sight. Walk a little closer and to one side to see past it. */
 function notice(
   world: World,
-  { probes, seen }: Walk,
+  walk: Walk,
   eye: Position,
   yaw: number,
   roll: () => number,
   { interest, mystery, tension }: Direction,
   glance: boolean
 ): Focus | undefined {
+  const { probes, seen } = walk;
   let best: Subject | undefined;
   let most = -Infinity;
   world.query(R(Transform, Model), Self).each(({ position }, { id }, entity) => {
     if (Math.abs(position.$0 - eye.x) > 9 || Math.abs(position.$2 - eye.z) > 9) return;
-    const details = entity.has(Stand) ? { height: 0, priority: 6, inset: 0 } : subjects.get(id);
-    const subject = { entity, ...(details ?? { height: 0.2, priority: 0.6, inset: 0.35 }) };
+    const details = entity.has(Stand) ? { height: 0, priority: 6 } : subjects.get(id);
+    const subject = { entity, ...(details ?? { height: 0.2, priority: 0.6 }) };
     const p = target(subject)!;
     const d = distance(eye, p);
     if (d < 1.6 || d > 7.5 || seen.some((other) => distance(other, p) < 3)) return;
     const facing = Math.cos(bearing(eye, p) - yaw);
     if (facing < 0.22 || Math.abs(p.y - eye.y) > d) return;
     const score = subject.priority + (p.y > 2.2 ? 2 : 0) + facing - Math.abs(d - 4) * 0.24 + roll();
-    if (score <= most || !visible(probes, eye, p, subject.inset)) return;
+    if (score <= most || !visible(walk, eye, p, subject)) return;
     most = score;
     best = subject;
   });
@@ -89,7 +111,7 @@ function notice(
         y: eye.y - 0.3 + 0.7 * roll(),
         z: eye.z - 5 * Math.cos(angle),
       };
-      if (visible(probes, eye, point, 0))
+      if (visible(walk, eye, point))
         return { point, age: 0, side, duration: 0.9 + 0.85 * mystery + 0.6 * roll() };
     }
     return;
@@ -115,7 +137,7 @@ function notice(
   const sidestep = side * (0.6 + 0.75 * roll());
   for (const aside of [sidestep, -sidestep, 0]) {
     const p = { x: eye.x + dx * toward - dz * aside, z: eye.z + dz * toward + dx * aside };
-    if (clear(probes, eye, p) && visible(probes, { ...p, y: eye.y }, point, best.inset)) {
+    if (clear(probes, eye, p) && visible(walk, { ...p, y: eye.y }, point, best)) {
       stop = p;
       break;
     }
@@ -149,9 +171,10 @@ export function lookAround(
   const focus = walk.focus;
   if (!focus) return;
   focus.age += delta;
-  // A blackout can replace the whole chunk. Keep looking where the object was.
-  if (focus.subject) focus.point = target(focus.subject) ?? focus.point;
-  if (focus.age < focus.duration && visible(walk.probes, eye, focus.point, focus.subject?.inset ?? 0))
+  const point = focus.subject ? target(focus.subject) : focus.point;
+  if (point && focus.age < focus.duration && visible(walk, eye, point, focus.subject)) {
+    focus.point = point;
     return focus;
+  }
   walk.focus = undefined;
 }

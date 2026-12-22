@@ -1,4 +1,5 @@
-import { f32, relation, required, trait, u16 } from 'koota';
+import { type Entity, f32, relation, required, trait, u16 } from 'koota';
+import type { HomePose } from './bedroom.ts';
 import type { Layout } from './layout.ts';
 import type { Cell } from './maze.ts';
 import type { Terrain } from './terrain.ts';
@@ -33,7 +34,7 @@ export const Passage = trait({
 /** Seconds since crossing the blue threshold. Infinity before the crossing. */
 export const Revelation = trait({ since: Infinity, glow: 0, returnedAt: -Infinity });
 /** Owns every model and collider that leaves with the bedroom. */
-export const Bedroom = trait();
+export const Bedroom = trait(required<HomePose>());
 export const BedroomDoor = trait();
 export const DoorStop = trait();
 
@@ -103,4 +104,10 @@ export const RectLight = trait({
 export const Flicker = trait({ seed: 0 });
 
 /** Draws a model from the catalog at the entity's Transform. */
-export const Model = trait({ id: u16(0) });
+export const Model = trait({
+  id: u16(0),
+  /** An interior with baked lighting has no prop shadows on the neighbouring floor. */
+  baked: false,
+});
+/** Static bodies belonging to a model, for sight lines that end on its surface. */
+export const ModelColliders = trait(required<Entity[]>());

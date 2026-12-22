@@ -1,13 +1,12 @@
 import wasm from 'tumble.js/tumble.wasm?url';
 import { Dream } from '../../dream/traits.ts';
-import { Revelation } from '../../level/traits.ts';
 import { levelActions } from '../../level/actions.ts';
 import { attemptRow, CELL, LAST } from '../../level/config.ts';
 import { playerActions } from '../../player/actions.ts';
 import { Idle } from '../../actor/traits.ts';
 import { materialList, modelList } from '../../level/catalog.ts';
 import { createPhysics } from '../../physics/context.ts';
-import { createWorld } from '../../world.ts';
+import { createWorld, startInBedroom } from '../../world.ts';
 import { createAudioRig } from '../audio/rig.ts';
 import { Audio } from '../audio/traits.ts';
 import { attachControls } from '../controls.ts';
@@ -48,7 +47,7 @@ async function start() {
   );
   const memory = Number(params.get('memory'));
   if (params.has('bedroom')) {
-    world.set(Revelation, { since: 0 });
+    startInBedroom(world);
     world.set(Dream, { wake: 1 });
   } else if (Number.isInteger(memory) && memory > 0 && memory <= LAST + 1) {
     const z = attemptRow(memory - 1) * CELL - 1.2;

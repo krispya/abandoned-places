@@ -2,7 +2,7 @@ import type { UpscalerCore } from '../../../vendor/upscaler/index.ts';
 import { R, Self, type Entity, type World } from 'koota';
 import { vec3, type Mat4, type Vec3 } from 'math';
 import { IsActive, View } from '../../camera/traits.ts';
-import { openFraction, thresholdPosition, YELLOW } from '../../level/bedroom.ts';
+import { ENTRY, openFraction, thresholdPosition, YELLOW } from '../../level/bedroom.ts';
 import { Dream } from '../../dream/traits.ts';
 import {
   MODELS,
@@ -31,6 +31,7 @@ import {
 } from '../../level/maze.ts';
 import { BULB_HEIGHT } from '../../level/lamps.ts';
 import {
+  Bedroom,
   Chroma,
   Chunk,
   ChunkCells,
@@ -98,7 +99,7 @@ const LAMP_PATTERNS: Record<string, 10 | 11 | undefined> = { shade: 10, bulb: 11
 /** Floor lamps that light the scene at once, the nearest ones. Keep in step with scene.wgsl. */
 const LAMPS = 6;
 const HOME_OFFSET = LAMP_OFFSET + LAMPS * 12;
-const FRAME_FLOATS = HOME_OFFSET + 4;
+const FRAME_FLOATS = HOME_OFFSET + 12;
 // The shaders wrap a cell onto the grid with a mask, so its width must be a power of two.
 const GRID_SIZE = CHUNK_CELLS * 16;
 if (GRID_SIZE & (GRID_SIZE - 1)) throw new Error('The light grid must be a power of two across.');
@@ -1125,12 +1126,24 @@ export function drawFrame(renderer: RendererContext, world: World) {
   frame.set(renderer.television.uniforms, TV_OFFSET);
   const plan = world.get(FloorPlan)!;
   const blue = plan.blueDoor && thresholdPosition(plan.blueDoor);
-  const { since, glow, returnedAt } = world.get(Revelation)!;
-  const age = plan.bedroom ? since : -1;
-  const light = plan.bedroom ? YELLOW : blue;
-  const afterglow = Math.max(0, 1 - (time.elapsed - returnedAt) / 1.25);
+  const { since, glow } = world.get(Revelation)!;
+  const home = world.queryFirst(Bedroom)?.get(Bedroom);
+  const yaw = home?.yaw ?? 0;
   frame.set(
-    [light?.x ?? 0, light?.z ?? 0, plan.bedroom ? openFraction(age) : blue ? glow : -afterglow, age],
+    [
+      blue?.x ?? 0,
+      blue?.z ?? 0,
+      plan.bedroom ? openFraction(since) : blue ? glow : 0,
+      plan.bedroom ? since : -1,
+      home?.x ?? 0,
+      home?.z ?? 0,
+      Math.cos(yaw),
+      Math.sin(yaw),
+      ENTRY.x,
+      ENTRY.z,
+      YELLOW.x,
+      YELLOW.z,
+    ],
     HOME_OFFSET
   );
   frame[49] = cycle.spill;

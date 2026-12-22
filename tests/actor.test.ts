@@ -5,8 +5,13 @@ import { FIRST_IDLE_DELAY, IDLE_DELAY, Idle } from '../src/actor/traits.ts';
 import { directorActions } from '../src/director/actions.ts';
 import { Direction } from '../src/director/traits.ts';
 import { Activity, Guidance, LookInput, MoveInput } from '../src/input/traits.ts';
+import { levelActions } from '../src/level/actions.ts';
+import { modelId } from '../src/level/catalog.ts';
+import { FIRST_ATTEMPT } from '../src/level/config.ts';
+import { BoxCollider } from '../src/physics/traits.ts';
+import { playerActions } from '../src/player/actions.ts';
 import { CELL, cellKey } from '../src/level/layout.ts';
-import { DoorCycle, FloorPlan } from '../src/level/traits.ts';
+import { DoorCycle, FloorPlan, Model, ModelColliders } from '../src/level/traits.ts';
 import { createPhysics } from '../src/physics/context.ts';
 import { LOOK_SENSITIVITY, WALK_SPEED } from '../src/player/config.ts';
 import { Gait, IsPlayer, Look } from '../src/player/traits.ts';
@@ -133,7 +138,7 @@ await test('the director follows power cuts and blends timed and held cues back 
 });
 
 await test('a passing glance falls short of the subject and returns to the path mid-stride', async (t) => {
-  const { world, player, step } = await scene(t, 8);
+  const { world, player, step } = await scene(t, 9);
   const start = player.get(Transform)!.position[2];
   world.set(Activity, { changed: true });
   step(0);
@@ -246,4 +251,61 @@ await test('a brief scare interrupts a look, sustained fear can lead to a run, a
   step();
   assert.ok(!world.has(Guidance));
   assert.equal(world.get(Idle)!.walk, undefined);
+});
+
+await test('the actor steps through the doorway before studying a remembered object', async (t) => {
+  const { world, player, step } = await scene(t);
+  const start = FIRST_ATTEMPT * CELL - CELL / 2;
+  levelActions(world).loadAround(CELL / 2, start, 1);
+  playerActions(world).teleport([CELL / 2, 0, start], Math.PI);
+  const plan = world.get(FloorPlan)!;
+  const roomAt = (x: number, z: number) => plan.at(Math.floor(x / CELL), Math.floor(z / CELL)).room;
+  for (let i = 0; i < 400; i++) {
+    step();
+    const focus = world.get(Idle)!.walk?.focus;
+    if (!focus?.subject) continue;
+    const [x, , z] = player.get(Transform)!.position;
+    const room = roomAt(x, z);
+    assert.equal(room.kind, 'memory');
+    assert.equal(roomAt(focus.point.x, focus.point.z), room);
+    assert.ok(z > room.z * CELL + 0.6);
+    if (!focus.stop) continue;
+    assert.equal(roomAt(focus.stop.x, focus.stop.z), room);
+    world.spawn(
+      Transform({ position: [(x + focus.point.x) / 2, 1.5, (z + focus.point.z) / 2] }),
+      BoxCollider({ halfExtents: [0.5, 1.5, 0.5] })
+    );
+    step();
+    assert.equal(world.get(Idle)!.walk?.focus, undefined);
+    return;
+  }
+  assert.fail('never stopped to inspect the room');
+});
+
+await test('the nearest hit must belong to the subject even in the last half metre', async (t) => {
+  const { world, step } = await scene(t);
+  const shelf = world.spawn(
+    Transform({ position: [1.2, 1, -1] }),
+    BoxCollider({ halfExtents: [0.5, 1, 0.25] })
+  );
+  const entity = world.spawn(
+    Model({ id: modelId('shelves') }),
+    Transform({ position: [1.2, 0, -1] }),
+    ModelColliders([shelf])
+  );
+  for (let i = 0; i < FIRST_IDLE_DELAY / 50; i++) step();
+  const walk = world.get(Idle)!.walk!;
+  const focus = {
+    subject: { entity, priority: 1, height: 1.15 },
+    point: { x: 1.2, y: 1.15, z: -1 },
+    duration: 4,
+    age: 0,
+    side: 1,
+  };
+  walk.focus = focus;
+  step();
+  assert.equal(walk.focus, focus);
+  world.spawn(Transform({ position: [1.2, 1, -0.61] }), BoxCollider({ halfExtents: [0.5, 1, 0.04] }));
+  step();
+  assert.equal(walk.focus, undefined);
 });

@@ -2,10 +2,19 @@ import { Global, R, Self, system } from 'koota';
 import { vec3 } from 'math';
 import { IsActive, View } from '../../camera/traits.ts';
 import { Dream } from '../../dream/traits.ts';
+import { inHome } from '../../level/bedroom.ts';
 import { flickerAt } from '../../level/flicker.ts';
 import { centre } from '../../level/layout.ts';
 import { CELL, cellAt } from '../../level/maze.ts';
-import { DoorCycle, Flicker, FloorPlan, Outage, RectLight, Revelation } from '../../level/traits.ts';
+import {
+  Bedroom,
+  DoorCycle,
+  Flicker,
+  FloorPlan,
+  Outage,
+  RectLight,
+  Revelation,
+} from '../../level/traits.ts';
 import { Gait, IsPlayer } from '../../player/traits.ts';
 import { Transform } from '../../spatial/traits.ts';
 import { Time } from '../../time/traits.ts';
@@ -29,9 +38,16 @@ export const updateListener = system((world) => {
   const { listener, currentTime } = rig.context;
   vec3.transformQuat(_forward, [0, 0, -1], view.rotation);
   vec3.transformQuat(_up, [0, 1, 0], view.rotation);
-  listener.positionX.value = view.position[0];
+  // Bedroom sounds are authored relative to the glass and the latch.
+  const pose = world.get(FloorPlan)!.bedroom ? world.queryFirst(Bedroom)?.get(Bedroom) : undefined;
+  const local = pose && inHome(pose, view.position[0], view.position[2]);
+  if (pose) {
+    vec3.rotateY(_forward, _forward, [0, 0, 0], -pose.yaw);
+    vec3.rotateY(_up, _up, [0, 0, 0], -pose.yaw);
+  }
+  listener.positionX.value = local?.x ?? view.position[0];
   listener.positionY.value = view.position[1];
-  listener.positionZ.value = view.position[2];
+  listener.positionZ.value = local?.z ?? view.position[2];
   listener.forwardX.value = _forward[0];
   listener.forwardY.value = _forward[1];
   listener.forwardZ.value = _forward[2];

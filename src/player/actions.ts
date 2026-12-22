@@ -32,7 +32,7 @@ export const playerActions = createActions((world) => ({
     });
     player.remove(Character);
     player.add(Character(body));
-    player.set(Stature, { scale });
+    player.set(Stature, { scale, eyeScale: scale });
   },
 
   /** Stands the player somewhere else, looking a given way, with nothing in between. */

@@ -8,7 +8,7 @@ import {
   type Solid,
 } from '../dome/plan.ts';
 import { IsShut } from '../dome/traits.ts';
-import { HINGE } from './bedroom.ts';
+import { HINGE, LANDING, fromHome, backWall, landingSolids, type HomePose } from './bedroom.ts';
 import { FIRST_DOME } from './domes.ts';
 import { createActions, Self, type Entity } from 'koota';
 import { quat, vec3, type Quat } from 'math';
@@ -22,6 +22,7 @@ import {
   modelId,
   type ModelDescription,
   type ModelName,
+  type ProxyDescription,
   type Vector,
 } from './catalog.ts';
 import { lightSeed } from './flicker.ts';
@@ -61,6 +62,7 @@ import {
   InChunk,
   FloorPlan,
   Model,
+  ModelColliders,
   RectLight,
   Television,
   Topple,
@@ -114,7 +116,7 @@ export const levelActions = createActions((world) => {
   let loads = 0;
   function sampler() {
     const plan = world.get(FloorPlan)!;
-    const state = `${!!plan.finalRoom} ${!!plan.blueDoor} ${plan.anteroom} ${!!plan.revealed} ${plan.forgets}`;
+    const state = `${!!plan.finalRoom} ${!!plan.blueDoor} ${plan.landing} ${plan.anteroom} ${!!plan.revealed} ${plan.forgets}`;
     if (kept?.plan !== plan || kept.state !== state || loads >= SAMPLER_LOADS) {
       kept = { plan, state, sample: createSampler(plan) };
       loads = 0;
@@ -123,14 +125,14 @@ export const levelActions = createActions((world) => {
   }
 
   /** A model from the catalog, with the boxes that stand in for it in collisions. */
-  function spawnProp(name: ModelName, options: PropOptions, chunk: Entity) {
+  function spawnProp(name: ModelName, options: PropOptions, chunk: Entity, stand?: Entity) {
     const { position, rotation = quat.create(), scale = 1, stretch, solid = true } = options;
     const description: ModelDescription = MODELS[name];
     const size = scale * (description.scale ?? 1);
     const model = world.spawn(
       Transform({ position, rotation, scale: stretch ?? [size, size, size] }),
       WorldMatrix,
-      Model({ id: modelId(name) }),
+      Model({ id: modelId(name), baked: name === 'bedroom' }),
       InChunk(chunk)
     );
     if (options.drift)
@@ -148,23 +150,44 @@ export const levelActions = createActions((world) => {
       model.add(Stand({ position: [position[0], top, position[2]], facing }));
     }
     if (name === 'bedroomDoor') model.add(BedroomDoor);
+    if (stand) model.add(ModelColliders([stand]));
     if (!solid) return;
     if (description.mass) {
       model.add(DynamicCollider({ mass: description.mass, boxes: description.proxies }));
       return;
     }
-    for (const proxy of description.proxies) {
+    if (!description.proxies.length) return;
+    const bodies = description.proxies.map((proxy) => {
       const by: Vector = stretch ?? [scale, scale, scale];
       const center = vec3.multiply(vec3.create(), proxy.center, by);
       vec3.transformQuat(center, center, rotation);
       vec3.add(center, center, position);
       const halfExtents = vec3.multiply(vec3.create(), proxy.halfExtents, by);
-      world.spawn(
+      return world.spawn(
         Transform({ position: center, rotation }),
         BoxCollider({ halfExtents }),
         InChunk(chunk)
       );
-    }
+    });
+    model.add(ModelColliders(bodies));
+  }
+
+  function homeSolid(home: Entity, { center, halfExtents }: ProxyDescription) {
+    const pose = home.get(Bedroom)!;
+    return world.spawn(
+      Transform({ position: fromHome(pose, center), rotation: yawOf(pose.yaw) }),
+      BoxCollider({ halfExtents }),
+      InChunk(home)
+    );
+  }
+
+  function spawnBedroom(pose: HomePose) {
+    const home = world.spawn(Bedroom(pose));
+    const rotation = yawOf(pose.yaw);
+    spawnProp('bedroom', { position: [pose.x, 0, pose.z], rotation }, home);
+    spawnProp('bedroomDoor', { position: fromHome(pose, HINGE), rotation, solid: false }, home);
+    homeSolid(home, { center: [HINGE[0], 1, 1.58], halfExtents: [0.065, 1, 0.46] }).add(DoorStop);
+    return home;
   }
 
   function spawnSolids(place: Place, solids: readonly Solid[]) {
@@ -236,9 +259,10 @@ export const levelActions = createActions((world) => {
       const middleX = (x + 0.5) * CELL;
       const middleZ = (z + 0.5) * CELL;
 
+      let television: Entity | undefined;
       if (here.detail === 'television') {
         const halfHeight = (TV.shelf + 0.411 * TV.scale) / 2;
-        world.spawn(
+        television = world.spawn(
           Television,
           Transform({ position: [middleX + TV.x, halfHeight, middleZ + TV.z - TV.inset] }),
           BoxCollider({ halfExtents: [TV.halfWidth, halfHeight, TV.halfDepth] }),
@@ -295,7 +319,8 @@ export const levelActions = createActions((world) => {
             position: [middleX + prop.x, prop.y ?? 0, middleZ + prop.z],
             rotation,
           },
-          chunk
+          chunk,
+          prop.name === 'television' ? television : undefined
         );
       }
     });
@@ -356,35 +381,42 @@ export const levelActions = createActions((world) => {
       refreshRooms();
     },
     lightDoor(door: Threshold) {
-      world.get(FloorPlan)!.lightDoor(door);
+      const plan = world.get(FloorPlan)!;
+      if (plan.blueDoor) return;
+      plan.lightDoor(door);
       refreshRooms();
+      spawnBedroom(plan.entrance!.pose);
     },
+    /** Once the white threshold is behind us its place is taken by the back wall. */
     comeHome() {
       const plan = world.get(FloorPlan)!;
       if (plan.bedroom) return;
       plan.comeHome();
       for (const chunk of Array.from(world.query(Chunk))) chunk.destroy();
-      const home = world.spawn(Bedroom);
-      spawnProp('bedroom', { position: [0, 0, 0] }, home);
-      spawnProp('bedroomDoor', { position: HINGE, solid: false }, home);
-      world.spawn(
-        DoorStop,
-        Transform({ position: [HINGE[0], 1, 1.58] }),
-        BoxCollider({ halfExtents: [0.065, 1, 0.46] }),
-        InChunk(home)
-      );
+      const home = world.queryFirst(Bedroom) ?? spawnBedroom({ x: 0, z: 0, yaw: 0 });
+      homeSolid(home, backWall);
+      world.set(Revelation, { since: 0, glow: 0 });
     },
-    /** The yellow light gives the office back, with a new maze beyond it. */
-    returnToOffice(elapsed: number) {
+    /** Build the next maze while the bedroom door is still shut. */
+    joinLanding(elapsed: number) {
       const previous = world.get(FloorPlan)!;
-      if (!previous.bedroom) return;
-      world.queryFirst(Bedroom)!.destroy();
       const plan = createLayout({ seed: hash(previous, 0, 0, 975), returned: true });
+      plan.comeHome(true);
       world.set(FloorPlan, plan);
-      world.set(Revelation, { since: Infinity, glow: 0, returnedAt: elapsed });
+      world.queryFirst(Bedroom)!.destroy();
+      const home = spawnBedroom(LANDING);
+      homeSolid(home, backWall);
+      for (const box of landingSolids) homeSolid(home, box);
+      world.set(Revelation, { returnedAt: elapsed });
       world.set(DoorCycle, { locked: true, power: 1, spill: 1 });
       world.set(Outage, { circuit: 0, power: 1, next: Infinity, cooldown: 0 });
       world.set(Chroma, { strength: 0, changed: -1, turn: 0 });
+    },
+    returnToOffice() {
+      world.queryFirst(Bedroom)!.destroy();
+      world.get(FloorPlan)!.leaveHome();
+      world.set(Revelation, { since: Infinity });
+      refreshRooms();
     },
     /** Visit the dome directly in the development tools. */
     forget(room: Room) {

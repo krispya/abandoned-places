@@ -63,7 +63,7 @@ function route(
   let most = -Infinity;
   const room = plan.at(Math.floor(start.x / CELL), Math.floor(start.z / CELL)).room;
   const door = plan.blueDoor && thresholdPosition(plan.blueDoor);
-  const through = door && { x: door.x, z: door.z + ((start.z < door.z ? 1 : -1) * CELL) / 2 };
+  const through = door && { x: door.x, z: door.z + (plan.entrance!.direction * CELL) / 2 };
   for (const step of queue) {
     const i = Math.round(step.x / STEP),
       j = Math.round(step.z / STEP);

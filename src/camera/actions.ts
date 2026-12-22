@@ -18,8 +18,6 @@ import {
   View,
 } from './traits.ts';
 
-const HALF_TURN = quat.fromValues(0, 1, 0, 0);
-
 export const cameraActions = createActions((world) => ({
   /** A camera at the eyes of target: a little behind the head, with the movement of the eyes. */
   spawnFirstPerson: (target: Entity) => {
@@ -53,16 +51,15 @@ export const cameraActions = createActions((world) => ({
       state.y.value += dy;
     });
   },
-  /** Carries the following cameras and their momentum through a half turn about x, z. */
-  halfTurn: (target: Entity, x: number, z: number) => {
-    world.query(Shot, Following(target)).each((shot) => {
-      quat.multiply(shot.quaternion, HALF_TURN, shot.quaternion);
-    });
-    world.query(LagState, Following(target)).each((state) => {
-      state.x.value = 2 * x - state.x.value;
-      state.x.velocity *= -1;
-      state.z.value = 2 * z - state.z.value;
-      state.z.velocity *= -1;
+  /** Express camera lag, including its velocity, in the next floor plan's coordinates. */
+  rebase: (target: Entity, yaw: number, dx: number, dz: number) => {
+    const rotation = quat.setAxisAngle(quat.create(), [0, 1, 0], yaw);
+    const c = Math.cos(yaw),
+      s = Math.sin(yaw);
+    world.query(Shot, LagState, Following(target)).each((shot, { x, z }) => {
+      quat.multiply(shot.quaternion, rotation, shot.quaternion);
+      [x.value, z.value] = [dx + c * x.value + s * z.value, dz + c * z.value - s * x.value];
+      [x.velocity, z.velocity] = [c * x.velocity + s * z.velocity, c * z.velocity - s * x.velocity];
     });
   },
 }));

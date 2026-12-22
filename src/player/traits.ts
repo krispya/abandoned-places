@@ -2,7 +2,7 @@ import { f32, trait } from 'koota';
 
 export const IsPlayer = trait();
 /** Body dimensions and gait relative to adult size. */
-export const Stature = trait({ scale: 1 });
+export const Stature = trait({ scale: 1, eyeScale: 1 });
 
 /** Where the player looks, in radians. Yaw turns left as it grows, and pitch looks up. */
 export const Look = trait({ yaw: 0, pitch: 0 });

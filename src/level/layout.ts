@@ -1,3 +1,4 @@
+import { blueEntrance, OFFICE_BACK } from './bedroom.ts';
 import { LAST, attemptRow, CELL, FIRST_ATTEMPT, REPEAT, SPAN } from './config.ts';
 import { forget } from './forgotten.ts';
 import type { Place } from '../dome/plan.ts';
@@ -556,8 +557,9 @@ export function createLayout(maze: Maze) {
   const cache = new Map<string, ReturnType<typeof buildWing>>();
   let anteroom: Anteroom = 'empty';
   let finalRoom: Room | undefined;
-  let blueDoor: Threshold | undefined;
   let bedroom = false;
+  let landing = false;
+  let entrance: ReturnType<typeof blueEntrance> | undefined;
   let revealed: Room | undefined;
   let forgets = false;
   const forgotten = new Map<number, { from: Site; site: Site }>();
@@ -621,7 +623,13 @@ export function createLayout(maze: Maze) {
       return finalRoom;
     },
     get blueDoor() {
-      return blueDoor;
+      return entrance?.door;
+    },
+    get entrance() {
+      return entrance;
+    },
+    get landing() {
+      return landing;
     },
     get bedroom() {
       return bedroom;
@@ -632,15 +640,40 @@ export function createLayout(maze: Maze) {
       last = undefined;
     },
     lightDoor(door: Threshold) {
-      if (!blueDoor) blueDoor = door;
+      entrance ??= blueEntrance(remembered, door);
     },
-    comeHome() {
+    comeHome(joined = false) {
       bedroom = true;
-      blueDoor = undefined;
+      landing = joined;
+      entrance = undefined;
+    },
+    leaveHome() {
+      bedroom = landing = false;
     },
     /** As it is now, with whatever has been forgotten gone. */
     at(x: number, z: number): Site {
       const site = remembered(x, z);
+      if (entrance) {
+        // Only the selected doorway enters this room. Close the far side
+        // to the next row of copies, even when approaching from the north.
+        const { room, door } = entrance;
+        if (x === door.col && z !== door.row && (z === room.z - 1 || z === room.z + room.length - 1))
+          return { ...site, north: Edge.wall };
+        if (site.room.x === room.x && site.room.z === room.z)
+          return { ...site, void: true, clear: true };
+      }
+      if (landing) {
+        if (z >= OFFICE_BACK)
+          return {
+            room: site.room,
+            void: true,
+            clear: true,
+            east: Edge.open,
+            north: Edge.open,
+            pillar: false,
+          };
+        if (x === 0 && z === OFFICE_BACK - 1) return { ...site, north: Edge.doorway };
+      }
       if (!forgets) return site;
       // Whoever compares two answers about a place has to be given the same one.
       const key = cellKey(x, z);
@@ -667,7 +700,7 @@ export function createLayout(maze: Maze) {
     },
     forget() {
       if (finalRoom) {
-        finalRoom = blueDoor = undefined;
+        finalRoom = entrance = undefined;
         cache.clear();
         last = undefined;
       }

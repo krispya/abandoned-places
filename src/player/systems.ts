@@ -124,9 +124,9 @@ export const updateHead = system((world) => {
       vec3.rotateY(_eye, _eye, [0, 0, 0], look.yaw);
       const reach = vec3.transformQuat(_reach, [0, EYE_UP, -EYE_FORWARD], _rotation);
       head.position.write([
-        transform.position.$0 + (_eye[0] + reach[0]) * stature.scale,
-        transform.position.$1 + (NECK_HEIGHT + bob + lift + reach[1]) * stature.scale,
-        transform.position.$2 + (_eye[2] + reach[2]) * stature.scale,
+        transform.position.$0 + (_eye[0] + reach[0]) * stature.eyeScale,
+        transform.position.$1 + (NECK_HEIGHT + bob + lift + reach[1]) * stature.eyeScale,
+        transform.position.$2 + (_eye[2] + reach[2]) * stature.eyeScale,
       ]);
       head.rotation.write(_rotation);
     });

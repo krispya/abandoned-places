@@ -1,7 +1,7 @@
 import {
   castRay,
   castShape,
-  createAnyCastRayCollector,
+  createClosestCastRayCollector,
   createAnyCastShapeCollector,
   createDefaultCastRaySettings,
   createDefaultCastShapeSettings,
@@ -13,7 +13,7 @@ import type { CharacterBody, PhysicsContext } from './context.ts';
 export function createProbes({ world }: PhysicsContext, body: CharacterBody) {
   const sweep = createAnyCastShapeCollector();
   const shapeSettings = createDefaultCastShapeSettings();
-  const ray = createAnyCastRayCollector();
+  const ray = createClosestCastRayCollector();
   const raySettings = createDefaultCastRaySettings();
   return {
     clear(from: Vec3, to: Vec3, scale: number) {
@@ -30,15 +30,15 @@ export function createProbes({ world }: PhysicsContext, body: CharacterBody) {
       );
       return !sweep.hit.status;
     },
-    visible(from: Vec3, to: Vec3, inset = 0) {
+    visible(from: Vec3, to: Vec3, onTarget?: (id: number) => boolean) {
       const x = to[0] - from[0],
         y = to[1] - from[1],
         z = to[2] - from[2];
       const length = Math.hypot(x, y, z);
-      if (length <= inset) return true;
+      if (length === 0) return true;
       ray.reset();
-      castRay(world, ray, raySettings, from, [x / length, y / length, z / length], length - inset);
-      return !ray.hit.status;
+      castRay(world, ray, raySettings, from, [x / length, y / length, z / length], length);
+      return !ray.hit.status || !!onTarget?.(ray.hit.bodyIdB);
     },
   };
 }

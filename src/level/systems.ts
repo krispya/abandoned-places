@@ -1,14 +1,14 @@
-import { Global, R, Self, system, type TraitRecord, type World } from 'koota';
+import { Global, R, Self, system, type Entity, type TraitRecord, type World } from 'koota';
 import { quat } from 'math';
 import { cameraActions } from '../camera/actions.ts';
 import { playerActions } from '../player/actions.ts';
 import {
-  ARRIVAL,
-  ARRIVAL_YAW,
-  ARRIVAL_PITCH,
   CHILD_SCALE,
-  RETURN,
-  YELLOW,
+  ENTRY,
+  REST,
+  LANDING,
+  OFFICE_BACK,
+  inHome,
   HINGE,
   doorAhead,
   openFraction,
@@ -22,7 +22,7 @@ import { levelActions } from './actions.ts';
 import { LAST, LOAD_RADIUS } from './config.ts';
 import { chairsOf } from './lamps.ts';
 import { leadsTo } from './loops.ts';
-import { CELL, cellAt, CHUNK_SIZE } from './maze.ts';
+import { CELL, cellAt, CHUNK_SIZE, DOOR_WIDTH } from './maze.ts';
 import { centre, rand, type Layout, type Room } from './layout.ts';
 import { forgottenAt } from './forgotten.ts';
 import {
@@ -125,7 +125,7 @@ export const crossFold = system((world) => {
 
       // Carry the cameras across too. Otherwise they fly through the walls
       // for a few frames while they catch up with the head.
-      cameraActions(world).halfTurn(entity, mirrorX / 2, mirrorZ / 2);
+      cameraActions(world).rebase(entity, direction * Math.PI, mirrorX, mirrorZ);
     });
 });
 
@@ -195,6 +195,14 @@ function turnLights(
   return true;
 }
 
+function flashRelay(world: World, plan: Layout, outage: TraitRecord<typeof Outage>, elapsed: number) {
+  const age = (elapsed - world.get(Revelation)!.returnedAt) % 5.9;
+  const cut = Math.max(Math.min(age - 1.8, 2.61 - age), Math.min(age - 3.81, 4.96 - age));
+  outage.circuit = plan.at(0, -3).room.circuit;
+  outage.power = 1 - Math.min(1, Math.max(0, cut / 0.1));
+  outage.next = Infinity;
+}
+
 // Only arm a room after the previous circuit has come back. Doubling back
 // or weaving through several doorways cannot trigger a rapid run of cuts.
 function updateOutage(
@@ -210,11 +218,7 @@ function updateOutage(
   if (plan.returned && !plan.finalRoom) {
     const circuit = plan.at(0, -3).room.circuit;
     if (room.kind === 'office' || room.kind === 'relay') {
-      const age = (elapsed - world.get(Revelation)!.returnedAt) % 5.9;
-      const cut = Math.max(Math.min(age - 1.8, 2.61 - age), Math.min(age - 3.81, 4.96 - age));
-      outage.circuit = circuit;
-      outage.power = 1 - Math.min(1, Math.max(0, cut / 0.1));
-      outage.next = Infinity;
+      flashRelay(world, plan, outage, elapsed);
       return;
     }
     if (outage.circuit === circuit) {
@@ -249,7 +253,15 @@ function updateOutage(
 
 /** Check the player's feet after movement, before committing a change in the dark. */
 export const updateDoorCycle = system((world) => {
-  if (world.get(FloorPlan)?.bedroom) return;
+  const current = world.get(FloorPlan)!;
+  if (current.bedroom) {
+    if (current.landing) {
+      const outage = world.get(Outage)!;
+      flashRelay(world, current, outage, world.get(Time)!.elapsed);
+      world.set(Outage, outage);
+    }
+    return;
+  }
   world
     .query(R(Transform, Global(FloorPlan, Time)), Global(DoorCycle, Outage, Chroma), IsPlayer)
     .each(({ position }, plan, { delta: dt, elapsed }, cycle, outage, chroma) => {
@@ -297,52 +309,72 @@ export const updateDoorCycle = system((world) => {
     });
 });
 
-/** Beyond the last office even the way in is another copy. One doorway, chosen
- * as you explore, is the only way out. Its light hides the change of scale. */
+/** The two mazes have independent origins. While the bedroom is enclosed,
+ * express everything in the coordinates of the next one. The pose relative
+ * to the furniture, gaze, camera lag and momentum all stay the same. */
+function joinLanding(world: World, player: Entity, elapsed: number) {
+  const home = world.queryFirst(Bedroom)!.get(Bedroom)!;
+  const yaw = LANDING.yaw - home.yaw;
+  const c = Math.cos(yaw),
+    s = Math.sin(yaw);
+  const dx = LANDING.x - c * home.x - s * home.z;
+  const dz = LANDING.z - c * home.z + s * home.x;
+  const [x, y, z] = player.get(Transform)!.position;
+  const next: [number, number, number] = [dx + c * x + s * z, y, dz + c * z - s * x];
+  const [vx, vy, vz] = player.get(Velocity)!.value;
+  const look = player.get(Look)!;
+  levelActions(world).joinLanding(elapsed);
+  levelActions(world).loadAround(CELL / 2, 0, 1);
+  placeCharacter(world.get(Physics)!, player.get(Character)!, next);
+  player.set(Transform, {
+    position: next,
+    rotation: quat.setAxisAngle(_turned, [0, 1, 0], look.yaw + yaw),
+  });
+  player.set(Look, { yaw: look.yaw + yaw });
+  player.set(Velocity, { value: [c * vx + s * vz, vy, c * vz - s * vx] });
+  world.set(Stepped, { x: next[0], z: next[2] });
+  cameraActions(world).rebase(player, yaw, dx, dz);
+}
+
+/** The blue room and the returned office are physically present on approach.
+ * Wait for the camera to clear the jamb before closing the wall behind it. */
 export const updateRevelation = system((world) => {
   const player = world.queryFirst(IsPlayer);
   if (!player) return;
   const plan = world.get(FloorPlan)!;
   if (plan.forgets) return;
   const { since, glow } = world.get(Revelation)!;
+  const { delta, elapsed } = world.get(Time)!;
   const [x, , z] = player.get(Transform)!.position;
   const level = levelActions(world);
   if (plan.bedroom) {
-    if (Math.hypot(x - YELLOW.x, z - YELLOW.z) < YELLOW.radius) {
-      level.returnToOffice(world.get(Time)!.elapsed);
-      level.loadAround(RETURN[0], RETURN[2], 1);
-      playerActions(world).teleport(RETURN, 0, 0.105);
-      cameraActions(world).carry(player, RETURN[0] - x, RETURN[2] - z);
-      world.set(Stepped, { x: RETURN[0], z: RETURN[2] });
+    if (plan.landing && z < OFFICE_BACK * CELL - 0.46) {
+      level.returnToOffice();
       return;
     }
-    const age = since + world.get(Time)!.delta;
+    const age = since + delta;
     world.set(Revelation, { since: age });
+    if (!plan.landing && age >= REST - 3) {
+      joinLanding(world, player, elapsed);
+      return;
+    }
     const open = openFraction(age);
     if (open > 0) {
       world.query(Transform, BedroomDoor).each((pose) => {
-        pose.rotation.write(quat.setAxisAngle(_turned, [0, 1, 0], (open * Math.PI) / 2));
+        pose.rotation.write(
+          quat.setAxisAngle(_turned, [0, 1, 0], LANDING.yaw + (open * Math.PI) / 2)
+        );
       });
       const stop = world.queryFirst(DoorStop);
       if (open > 0.9 && stop) {
         stop.destroy();
         world.spawn(
-          Transform({ position: [HINGE[0] - 0.46, 1, HINGE[2]] }),
-          BoxCollider({ halfExtents: [0.46, 1, 0.04] }),
+          Transform({ position: [LANDING.x - HINGE[2], 1, LANDING.z + HINGE[0] - 0.46] }),
+          BoxCollider({ halfExtents: [0.04, 1, 0.46] }),
           InChunk(world.queryFirst(Bedroom)!)
         );
       }
     }
-    return;
-  }
-  if (since === 0) {
-    level.comeHome();
-    const actor = playerActions(world);
-    actor.teleport(ARRIVAL, ARRIVAL_YAW, ARRIVAL_PITCH);
-    const shrink = player.get(Stature)!.scale - CHILD_SCALE;
-    actor.resize(CHILD_SCALE);
-    cameraActions(world).carry(player, ARRIVAL[0] - x, ARRIVAL[2] - z, -1.63 * shrink);
-    world.set(Stepped, { x: ARRIVAL[0], z: ARRIVAL[2] });
     return;
   }
   const { room } = plan.at(Math.floor(x / CELL), Math.floor(z / CELL));
@@ -351,8 +383,22 @@ export const updateRevelation = system((world) => {
   } else if (!plan.blueDoor) {
     const door = doorAhead(plan.finalRoom, room, x, z);
     if (door) level.lightDoor(door);
-  } else if (glow < 1) {
-    world.set(Revelation, { glow: Math.min(1, glow + world.get(Time)!.delta / 0.95) });
+  } else {
+    if (glow < 1) world.set(Revelation, { glow: Math.min(1, glow + delta / 0.95) });
+    const { pose, room: bedroom } = plan.entrance!;
+    const local = inHome(pose, x, z);
+    const depth = ENTRY.z - local.z;
+    const lateral = Math.abs(local.x - ENTRY.x);
+    const inside = room.x === bedroom.x && room.z === bedroom.z;
+    if (player.get(Stature)!.scale > CHILD_SCALE) {
+      const gap = Math.hypot(Math.max(0, lateral - DOOR_WIDTH / 2), depth);
+      const t = inside ? 1 : Math.max(0, 1 - gap / 2.25);
+      player.set(Stature, { eyeScale: 1 - (1 - CHILD_SCALE) * t * t * (3 - 2 * t) });
+    }
+    if (inside && depth > 0.42) {
+      level.comeHome();
+      playerActions(world).resize(CHILD_SCALE);
+    }
   }
 });
 
@@ -378,19 +424,7 @@ export const crossDoors = system((world) => {
       const [col, row] = [Math.floor(x / CELL), Math.floor(z / CELL)];
       const [wasCol, wasRow] = [Math.floor(wasX / CELL), Math.floor(wasZ / CELL)];
       if ((col === wasCol) === (row === wasRow)) return;
-      if (!layout.forgets) {
-        const door = layout.blueDoor;
-        if (
-          !layout.bedroom &&
-          door &&
-          col === wasCol &&
-          col === door.col &&
-          Math.min(row, wasRow) === door.row
-        ) {
-          world.set(Revelation, { since: 0 });
-        }
-        return;
-      }
+      if (!layout.forgets) return;
       const way =
         row === wasRow
           ? leadsTo(layout, Math.min(col, wasCol), row, 0, col - wasCol)

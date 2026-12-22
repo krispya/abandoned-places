@@ -293,10 +293,6 @@ export function buildChunkMesh(
     const z = (cz * CHUNK_CELLS + Math.floor(i / CHUNK_CELLS) + 0.5) * CELL;
     folded = cell.fold;
     const floor = cell.floor;
-    if (cell.blueDoor) {
-      for (const sign of [-1, 1])
-        face('blueDoor', [x, DOOR_HEIGHT / 2, z + half], 2, sign, DOOR_WIDTH / 2, DOOR_HEIGHT / 2);
-    }
     if (floor && cell.descent) {
       floorFaces(x, z, CELL, cell.descent, (surface, points) => {
         const material = surface === 'edge' ? 'trim' : surface === 'riser' ? 'panelling' : floor;

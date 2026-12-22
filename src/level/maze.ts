@@ -462,9 +462,11 @@ function buildCell(layout: Layout, x: number, z: number): Cell {
     ceiling: 'ceiling',
     props: [],
   };
+  if (layout.blueDoor?.col === x && layout.blueDoor.row === z) cell.blueDoor = true;
   if (site.clear) {
     cell.outlook = undefined;
     cell.clear = true;
+    if (layout.blueDoor && room.kind === 'memory') cell.wall = surfacesOf(layout, LAST).wall;
     cell.dome = site.dome;
     return cell;
   }
@@ -498,7 +500,6 @@ function buildCell(layout: Layout, x: number, z: number): Cell {
     if (room.kind === 'passage' && north !== Edge.open && after !== undefined)
       cell.wall = surfacesOf(layout, after).wall;
     if (cell.light && attempt >= WRONG) cell.hue = WHITE_LIGHT;
-    if (layout.blueDoor?.col === x && layout.blueDoor.row === z) cell.blueDoor = true;
     if (room.kind === 'memory') {
       if (x === room.x + room.width - 1) {
         if (z === room.z + room.length - 1 && attempt < 4) cell.detail = 'workstation';

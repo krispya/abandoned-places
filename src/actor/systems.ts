@@ -2,8 +2,8 @@ import { system, type TraitRecord, type World } from 'koota';
 import { Direction } from '../director/traits.ts';
 import { Activity, Guidance, LookInput, MoveInput } from '../input/traits.ts';
 import { CELL, rand, type Layout } from '../level/layout.ts';
-import { ARRIVAL_YAW, WINDOW, REST, YELLOW } from '../level/bedroom.ts';
-import { FloorPlan, Revelation } from '../level/traits.ts';
+import { inHome, ARRIVAL_YAW, WINDOW, REST, YELLOW } from '../level/bedroom.ts';
+import { Bedroom, FloorPlan, Revelation } from '../level/traits.ts';
 import { createProbes } from '../physics/queries.ts';
 import { Character, Physics } from '../physics/traits.ts';
 import { EYE_UP, NECK_HEIGHT } from '../player/config.ts';
@@ -74,7 +74,12 @@ function wander(
   followRoute(walk, plan, eye, look.yaw, mystery, roll, time);
 
   const step = stop ?? ahead(eye, walk.path, 0.68);
-  const beyond = ahead(eye, walk.path, 2.2);
+  const aheadOfTurn = ahead(eye, walk.path, 2.2);
+  const beyond =
+    walk.path.length > 1 &&
+    !walk.probes.visible([eye.x, eye.y, eye.z], [aheadOfTurn.x, eye.y, aheadOfTurn.z])
+      ? walk.path[0]!
+      : aheadOfTurn;
   const heading = bearing(eye, step);
   let yaw = walk.path.length ? bearing(eye, beyond) + 0.045 * Math.sin(elapsed * 0.83) : look.yaw;
   const stairs = plan.at(col, row).descent;
@@ -125,7 +130,9 @@ function wander(
 
 /** Let the rain hold the child's attention. The sound of the latch draws their
  * eyes to the other wall, then they follow the runner to the light on the landing. */
-function observeHome(world: World, walk: Walk, eye: Position, look: TraitRecord<typeof Look>) {
+function observeHome(world: World, walk: Walk, position: Position, look: TraitRecord<typeof Look>) {
+  const pose = world.queryFirst(Bedroom)!.get(Bedroom)!;
+  const eye = { ...inHome(pose, position.x, position.z), y: position.y };
   const { delta, elapsed } = world.get(Time)!;
   const age = world.get(Revelation)!.since;
   const window = { x: WINDOW[0], z: WINDOW[2] };
@@ -134,14 +141,14 @@ function observeHome(world: World, walk: Walk, eye: Position, look: TraitRecord<
   const nearWindow = age < REST;
   const watch = nearWindow ? window : landing ? YELLOW : door;
   let goal = landing
-    ? YELLOW
+    ? { x: YELLOW.x - 1.65, z: YELLOW.z }
     : nearWindow
       ? { x: -1.36, z: -0.38 }
       : eye.z < 1.38 || eye.z > 1.86
         ? { x: -1.35, z: 1.59 }
         : { x: -3.8, z: 1.58 };
   if (!landing && eye.x > -0.7) goal = eye.z < 1.36 ? { x: eye.x, z: 1.56 } : { x: -1.31, z: 1.57 };
-  const heading = bearing(eye, goal);
+  const heading = bearing(eye, goal) + pose.yaw;
   const move = age > 3 && (nearWindow || age > REST + 2.7);
   const speed = move
     ? Math.min(0.63, distance(eye, goal)) * Math.max(0, Math.cos(heading - look.yaw))
@@ -150,9 +157,9 @@ function observeHome(world: World, walk: Walk, eye: Position, look: TraitRecord<
     ? 0.42 * Math.exp(-(((eye.x + 4.3) / 0.56) ** 2)) -
       0.28 * Math.exp(-(((eye.x + 5.6) / 0.52) ** 2))
     : 0.09 * Math.sin(elapsed * 0.74);
-  let yaw = move && distance(eye, goal) > 0.56 ? heading : bearing(eye, watch);
+  let yaw = move && distance(eye, goal) > 0.56 ? bearing(eye, goal) : bearing(eye, watch);
   let pitch = landing
-    ? Math.atan2(0.36, distance(eye, YELLOW))
+    ? Math.atan2(0.36, distance(eye, goal))
     : 0.05 + 0.09 * Math.sin(0.63 * elapsed);
   if (nearWindow) {
     // Pause on the bear, glance down at the open book in passing, then
@@ -172,7 +179,7 @@ function observeHome(world: World, walk: Walk, eye: Position, look: TraitRecord<
       pitch = Math.atan2(point.y - eye.y, distance(eye, point));
     }
   }
-  walk.yawRate = turn(walk.yawRate, wrap(yaw + explore - look.yaw), 1.5, delta);
+  walk.yawRate = turn(walk.yawRate, wrap(pose.yaw + yaw + explore - look.yaw), 1.5, delta);
   walk.pitchRate = turn(walk.pitchRate, pitch - look.pitch, 0.78, delta);
   world.set(Guidance, {
     run: 0,
@@ -225,7 +232,7 @@ export const updateActor = system((world) => {
     );
     if (!world.has(Guidance)) world.add(Guidance);
   }
-  const eye = { x, y: y + (NECK_HEIGHT + EYE_UP) * player.get(Stature)!.scale, z };
+  const eye = { x, y: y + (NECK_HEIGHT + EYE_UP) * player.get(Stature)!.eyeScale, z };
   // A fold can carry us into another corridor in a single step.
   if (distance(eye, idle.walk.progress) > 2) {
     idle.walk.focus = undefined;

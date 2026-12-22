@@ -100,6 +100,7 @@ export function createLampShadows(
         for (const [matrix, model, table] of world.query(R(WorldMatrix, Model)).tables()) {
           const m = matrix.value;
           for (let row = 0; row < table.count; row++) {
+            if (model.baked[row]) continue;
             const at = row * 16;
             const dx = m[at + 12]! - bulb[0];
             const dz = m[at + 14]! - bulb[2];

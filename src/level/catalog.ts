@@ -26,10 +26,10 @@ export type MaterialDescription = {
    * Surface detail. 1 is striped paper, 2 is carpet wear, 3 is suspended ceiling tile. Then
    * what is past the way out: 4 is standing water, 5 is falling water, 6 is ground, 7 is a
    * leaf and 8 is rock. 9 is the view into the infinite office. 10 is a lampshade with the
-   * light on inside it and 11 is the bulb. 12 is the blue threshold, 13 the baked bedroom,
+   * light on inside it and 11 is the bulb. 13 is the baked bedroom,
    * 14 wet window glass and 15 the swinging door.
    */
-  pattern?: 0 | 1 | 2 | 3 | 4 | 5 | 6 | 7 | 8 | 9 | 10 | 11 | 12 | 13 | 14 | 15;
+  pattern?: 0 | 1 | 2 | 3 | 4 | 5 | 6 | 7 | 8 | 9 | 10 | 11 | 13 | 14 | 15;
   /** Drawn only where the colour map is opaque, as leaves are. */
   cutout?: boolean;
 };
@@ -91,7 +91,6 @@ const plain = Object.fromEntries(
 ) as Record<`plain${Pigment}`, MaterialDescription>;
 
 export const MATERIALS = {
-  blueDoor: { pattern: 12 },
   carpet,
   wallpaper,
   // The same paper with its colour not quite remembered. The two only show side by side.
@@ -406,7 +405,6 @@ export type ModelName = keyof typeof MODELS;
 
 // Load only the surfaces and props used by the rooms.
 const materialNames: MaterialName[] = [
-  'blueDoor',
   'carpet',
   'wallpaper',
   'ceiling',

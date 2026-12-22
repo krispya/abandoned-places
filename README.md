@@ -12,9 +12,9 @@ Each visit generates a new layout. Share a route by adding a seed to the URL, li
 
 ## The blue doorway
 
-Once you enter the last copy, the same room stretches away in every direction. One door begins to glow blue as you explore. It stays where it first appeared. Walk through it or leave the controls alone for the idle actor to find it.
+Once you enter the last copy, the same room stretches away in every direction. Blue light spills from one doorway onto the white carpet. Look through it to see the rain on the bedroom window. Walk through or leave the controls alone for the idle actor to find it. Once you’re inside, a wall takes the place of the entrance.
 
-Use [the bedroom shortcut](https://krispya.github.io/abandoned-places/?bedroom) to start at child height. Click or tap for sound. After 12 seconds the latch clicks and the door opens onto the upstairs landing. Walk toward the yellow glow in the window at the far end. You return at the same height to a larger version of the office. The lights in the next room switch on and off, and its exits lead into a fresh maze.
+Use [the bedroom shortcut](https://krispya.github.io/abandoned-places/?bedroom) to start at child height. Click or tap for sound. After 12 seconds the latch clicks and the door opens onto the upstairs landing. At the far end, yellow light spills onto the runner. You can see the larger office through the doorway and walk in at the same child height. The lights in the next room switch on and off, and its exits lead into a fresh maze.
 
 The bedroom adapts Jorge Andres's [Child's room (day) - House - Room](https://sketchfab.com/3d-models/childs-room-day-house-room-058be6d2c1094a258099179f6a244564) from Sketchfab under [CC BY 4.0](https://creativecommons.org/licenses/by/4.0/), retrieved via [Objaverse](https://huggingface.co/datasets/allenai/objaverse). The Blender adaptation encloses the room, adds toys, a window, a moving door and the landing, and bakes the night lighting into a shared texture. The window shader animates drops on the glass. The sound at the window loops a filtered excerpt of YostPeter's [Gentle Rain from Window](https://freesound.org/people/YostPeter/sounds/523405/) ([CC0](https://creativecommons.org/publicdomain/zero/1.0/)).
 

@@ -89,6 +89,7 @@ export function createShadowPlan() {
     for (let t = 0; t < tables.length; t++) {
       const [matrix, model, table] = tables[t]!;
       for (let r = 0; r < table.count; r++) {
+        if (model.baked[r]) continue;
         const m = matrix.value,
           at = r * 16;
         const px = m[at + 12]!,
