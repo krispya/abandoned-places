@@ -66,6 +66,24 @@ fn rainyWindow(p: vec3f, eye: vec3f) -> vec3f {
   return colour*(1.0-0.39*min(rain.z,1.0)) + vec3f(0.7,0.82,0.99)*(silver*1.2+0.085*rain.z);
 }
 
+// The window at the end of the landing turns to warm light once the
+// child steps out. Its reflection stretches down the runner.
+const YELLOW_LIGHT = vec3f(2.6,1.66,0.115);
+fn landingLight(p: vec3f, kind: f32, c: vec3f) -> vec3f {
+  let source = frame.home.xy;
+  let d = p.xz-source;
+  let approach = smoothstep(2.3,4.6,-frame.cameraPos.x);
+  let warmth = approach*(0.95+0.05*sin(frame.cameraPos.w*1.7));
+  let pane = kind==14.0 && p.x < -5.0;
+  let glow = exp(-0.66*abs(d.x)-0.83*d.y*d.y);
+  let streak = exp(-0.43*abs(d.x)-5.9*d.y*d.y-7.0*p.y);
+  let radiance = YELLOW_LIGHT*warmth;
+  let wash = (0.42*glow+0.36*streak)*(0.4+0.75*c);
+  let lit = select(c+radiance*wash,c+2.7*radiance,pane);
+  let distance = length(frame.cameraPos.xz-source);
+  return mix(lit,YELLOW_LIGHT,1.0-smoothstep(.91,1.93,distance));
+}
+
 fn homeSurface(p: vec3f, n: vec3f, base: vec3f, kind: f32) -> vec3f {
   let eye = frame.cameraPos.xyz-p;
   let open = frame.home.z;
@@ -87,5 +105,6 @@ fn homeSurface(p: vec3f, n: vec3f, base: vec3f, kind: f32) -> vec3f {
       c += vec3f(0.25,0.108,0.029)*footprint*exp(-2.1*p.y)*(open+0.53*exp(-15.0*path));
     }
   }
+  if(p.x < -2.35 || frame.cameraPos.x < -6.4) { c = landingLight(p,kind,c); }
   return mix(vec3f(0.46,1.04,1.98),c,smoothstep(0.0,0.85,frame.home.w));
 }

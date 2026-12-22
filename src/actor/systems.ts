@@ -2,12 +2,12 @@ import { system, type TraitRecord, type World } from 'koota';
 import { Direction } from '../director/traits.ts';
 import { Activity, Guidance, LookInput, MoveInput } from '../input/traits.ts';
 import { CELL, rand, type Layout } from '../level/layout.ts';
-import { WINDOW, REST } from '../level/bedroom.ts';
+import { ARRIVAL_YAW, WINDOW, REST, YELLOW } from '../level/bedroom.ts';
 import { FloorPlan, Revelation } from '../level/traits.ts';
 import { createProbes } from '../physics/queries.ts';
 import { Character, Physics } from '../physics/traits.ts';
 import { EYE_UP, NECK_HEIGHT } from '../player/config.ts';
-import { IsPlayer, Look } from '../player/traits.ts';
+import { IsPlayer, Look, Stature } from '../player/traits.ts';
 import { Transform } from '../spatial/traits.ts';
 import { Time } from '../time/traits.ts';
 import { lookAround } from './attention.ts';
@@ -124,7 +124,7 @@ function wander(
 }
 
 /** Let the rain hold the child's attention. The sound of the latch draws their
- * eyes to the other wall, then they follow the runner as far as the landing. */
+ * eyes to the other wall, then they follow the runner to the light on the landing. */
 function observeHome(world: World, walk: Walk, eye: Position, look: TraitRecord<typeof Look>) {
   const { delta, elapsed } = world.get(Time)!;
   const age = world.get(Revelation)!.since;
@@ -132,25 +132,47 @@ function observeHome(world: World, walk: Walk, eye: Position, look: TraitRecord<
   const door = { x: -2.35, z: 1.58 };
   const landing = eye.x < -2.5;
   const nearWindow = age < REST;
-  const watch = nearWindow ? window : landing ? { x: -7.2, z: 1.23 } : door;
-  let goal = nearWindow
-    ? { x: -1.36, z: -0.38 }
-    : eye.z < 1.38 && !landing
-      ? { x: -1.35, z: 1.59 }
-      : { x: -5.62, z: 1.58 };
+  const watch = nearWindow ? window : landing ? YELLOW : door;
+  let goal = landing
+    ? YELLOW
+    : nearWindow
+      ? { x: -1.36, z: -0.38 }
+      : eye.z < 1.38 || eye.z > 1.86
+        ? { x: -1.35, z: 1.59 }
+        : { x: -3.8, z: 1.58 };
   if (!landing && eye.x > -0.7) goal = eye.z < 1.36 ? { x: eye.x, z: 1.56 } : { x: -1.31, z: 1.57 };
   const heading = bearing(eye, goal);
   const move = age > 3 && (nearWindow || age > REST + 2.7);
   const speed = move
     ? Math.min(0.63, distance(eye, goal)) * Math.max(0, Math.cos(heading - look.yaw))
     : 0;
-  const explore =
-    landing && eye.x < -5 ? 0.87 * Math.sin((elapsed - 1) * 0.31) : 0.09 * Math.sin(elapsed * 0.74);
-  const yaw = age < 2.8 ? -0.33 : move && distance(eye, goal) > 0.56 ? heading : bearing(eye, watch);
-  walk.yawRate = turn(walk.yawRate, wrap(yaw + explore - look.yaw), 1.5, delta);
-  const pitch = nearWindow
-    ? Math.atan2(0.48, distance(eye, window))
+  const explore = landing
+    ? 0.42 * Math.exp(-(((eye.x + 4.3) / 0.56) ** 2)) -
+      0.28 * Math.exp(-(((eye.x + 5.6) / 0.52) ** 2))
+    : 0.09 * Math.sin(elapsed * 0.74);
+  let yaw = move && distance(eye, goal) > 0.56 ? heading : bearing(eye, watch);
+  let pitch = landing
+    ? Math.atan2(0.36, distance(eye, YELLOW))
     : 0.05 + 0.09 * Math.sin(0.63 * elapsed);
+  if (nearWindow) {
+    // Pause on the bear, glance down at the open book in passing, then
+    // pick out the drawings on the way from the window to the door.
+    if (age < 3.4) {
+      yaw = ARRIVAL_YAW;
+      pitch = -0.045;
+    } else {
+      const book = age < 6.1 && eye.z > 0.25;
+      const drawing = age > REST - 1.7 && distance(eye, window) < 1.65;
+      const point = book
+        ? { x: -0.22, y: 0.72, z: 0.12 }
+        : drawing
+          ? { x: -2.28, y: 1.33, z: -0.78 }
+          : { ...window, y: 1.53 };
+      yaw = bearing(eye, point);
+      pitch = Math.atan2(point.y - eye.y, distance(eye, point));
+    }
+  }
+  walk.yawRate = turn(walk.yawRate, wrap(yaw + explore - look.yaw), 1.5, delta);
   walk.pitchRate = turn(walk.pitchRate, pitch - look.pitch, 0.78, delta);
   world.set(Guidance, {
     run: 0,
@@ -194,16 +216,16 @@ export const updateActor = system((world) => {
   const player = world.queryFirst(IsPlayer)!;
   const [x, y, z] = player.get(Transform)!.position;
   const plan = world.get(FloorPlan)!;
-  if (!idle.walk) {
+  if (!idle.walk || idle.walk.plan !== plan) {
     idle.walk = beginWalk(
       createProbes(world.get(Physics)!, player.get(Character)!),
       { x, z },
       plan,
       idle.first
     );
-    world.add(Guidance);
+    if (!world.has(Guidance)) world.add(Guidance);
   }
-  const eye = { x, y: y + NECK_HEIGHT + EYE_UP, z };
+  const eye = { x, y: y + (NECK_HEIGHT + EYE_UP) * player.get(Stature)!.scale, z };
   // A fold can carry us into another corridor in a single step.
   if (distance(eye, idle.walk.progress) > 2) {
     idle.walk.focus = undefined;

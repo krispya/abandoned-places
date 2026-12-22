@@ -27,12 +27,16 @@ function sourceAt(rig: AudioRig, x: number, y: number, z: number) {
 }
 
 async function rainOnGlass(rig: AudioRig) {
+  const visit = rig.home;
   const { context } = rig;
   const recording = await (rig.rain ??= loadRain(context));
+  if (!visit || visit !== rig.home) return;
   const source = context.createBufferSource();
+  visit.source = source;
   source.buffer = recording ?? rig.noise;
   source.loop = true;
   const taps = context.createGain();
+  visit.taps = taps;
   taps.gain.value = 0;
   taps.gain.setTargetAtTime(recording ? 3.2 : 0.055, context.currentTime, 0.26);
   source.connect(taps).connect(sourceAt(rig, ...WINDOW));
@@ -71,7 +75,7 @@ function latch(rig: AudioRig) {
 
 export function hearBedroom(rig: AudioRig, age: number, delta: number) {
   if (!rig.home) {
-    rig.home = true;
+    rig.home = {};
     const now = rig.context.currentTime;
     for (const gain of [rig.airGain, rig.draft, rig.wind]) gain.gain.setTargetAtTime(0, now, 0.16);
     rig.room.near.gain.setTargetAtTime(0.18, now, 0.14);
@@ -81,4 +85,15 @@ export function hearBedroom(rig: AudioRig, age: number, delta: number) {
     void rainOnGlass(rig);
   }
   if (age >= REST - 0.15 && age - delta < REST - 0.15) latch(rig);
+}
+
+/** The rain dies out behind us as the fluorescent tubes take over. */
+export function leaveBedroom(rig: AudioRig) {
+  if (!rig.home) return;
+  const { currentTime } = rig.context;
+  rig.home.taps?.gain.setTargetAtTime(0, currentTime, 0.14);
+  rig.home.source?.stop(currentTime + 0.85);
+  rig.home = undefined;
+  rig.site = undefined;
+  rig.airGain.gain.setTargetAtTime(0.5, currentTime, 0.28);
 }

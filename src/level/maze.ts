@@ -105,6 +105,7 @@ export type Cell = {
   detail?: 'window' | 'workstation' | 'television';
   /** The office fittings face the opposite door in a remembered room. */
   turnDetail?: boolean;
+  detailScale?: number;
   /** Twice the centre of a folded tunnel, in metres, for matching surfaces. */
   fold?: [number, number];
   outlook?: 'gallery' | 'horizon';
@@ -195,6 +196,10 @@ export function ceiling(site: Site, x: number, z: number, layout: Layout) {
   if (site.clear) return 0;
   if (site.roof) return site.roof;
   switch (room.kind) {
+    case 'office':
+      return (CEILING_HEIGHT * room.width) / 3;
+    case 'relay':
+      return 3.6;
     case 'anteroom':
       switch (layout.anteroom) {
         case 'empty':
@@ -252,6 +257,10 @@ function lightPanel(cell: Cell, room: Room, x: number, z: number, layout: Layout
   }
   const roll = rand(layout, x, z, 201);
   switch (room.kind) {
+    case 'relay':
+      cell.hue = 1;
+      cell.intensity = x === 0 ? 1.15 : 0.54;
+      break;
     case 'anteroom':
       cell.light = 3;
       if (layout.anteroom === 'records') {
@@ -275,6 +284,10 @@ function lightPanel(cell: Cell, room: Room, x: number, z: number, layout: Layout
       // The office stays on its own supply during the anteroom's power cuts.
       cell.reserve = 1;
       cell.intensity = z === 0 ? 0.61 : 1;
+      if (layout.returned) {
+        cell.intensity = x === 0 ? 1.32 : 0.74;
+        cell.hue = 4;
+      }
       break;
     case 'memory':
       // The same warm tube at your back. Give the high rooms a longer throw.
@@ -386,7 +399,8 @@ function officeOf(layout: Layout) {
   let kept = offices.get(layout);
   if (!kept) {
     kept = [];
-    const original = layout.finalRoom ? createLayout(layout) : layout;
+    const original =
+      layout.finalRoom || layout.returned ? createLayout({ seed: layout.seed }) : layout;
     for (let row = -1; row <= 1; row++)
       for (let col = -1; col <= 1; col++)
         for (const prop of buildCell(original, col, row - 1).props)
@@ -517,6 +531,7 @@ function buildCell(layout: Layout, x: number, z: number): Cell {
     }
     return cell;
   }
+  if (room.kind === 'relay') cell.floor = 'linoleum';
   if (room.kind === 'anteroom') {
     // The near wall is also the office wall. Its finish and frame stay put.
     if (layout.anteroom === 'records' && north === Edge.wall && z === room.z + room.length - 3)

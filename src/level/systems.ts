@@ -2,10 +2,20 @@ import { Global, R, Self, system, type TraitRecord, type World } from 'koota';
 import { quat } from 'math';
 import { cameraActions } from '../camera/actions.ts';
 import { playerActions } from '../player/actions.ts';
-import { ARRIVAL, HINGE, doorAhead, openFraction } from './bedroom.ts';
+import {
+  ARRIVAL,
+  ARRIVAL_YAW,
+  ARRIVAL_PITCH,
+  CHILD_SCALE,
+  RETURN,
+  YELLOW,
+  HINGE,
+  doorAhead,
+  openFraction,
+} from './bedroom.ts';
 import { placeCharacter } from '../physics/context.ts';
 import { BoxCollider, Character, Physics } from '../physics/traits.ts';
-import { IsPlayer, Look, Velocity } from '../player/traits.ts';
+import { IsPlayer, Look, Stature, Velocity } from '../player/traits.ts';
 import { Transform } from '../spatial/traits.ts';
 import { Time } from '../time/traits.ts';
 import { levelActions } from './actions.ts';
@@ -16,7 +26,9 @@ import { CELL, cellAt, CHUNK_SIZE } from './maze.ts';
 import { centre, rand, type Layout, type Room } from './layout.ts';
 import { forgottenAt } from './forgotten.ts';
 import {
+  Bedroom,
   BedroomDoor,
+  InChunk,
   DoorStop,
   Stepped,
   Chroma,
@@ -193,6 +205,23 @@ function updateOutage(
   chroma: TraitRecord<typeof Chroma>,
   elapsed: number
 ) {
+  // Only the bank of lights beyond the returned office loses power. Two
+  // unequal dark intervals leave time to make out the far exit between cuts.
+  if (plan.returned && !plan.finalRoom) {
+    const circuit = plan.at(0, -3).room.circuit;
+    if (room.kind === 'office' || room.kind === 'relay') {
+      const age = (elapsed - world.get(Revelation)!.returnedAt) % 5.9;
+      const cut = Math.max(Math.min(age - 1.8, 2.61 - age), Math.min(age - 3.81, 4.96 - age));
+      outage.circuit = circuit;
+      outage.power = 1 - Math.min(1, Math.max(0, cut / 0.1));
+      outage.next = Infinity;
+      return;
+    }
+    if (outage.circuit === circuit) {
+      outage.circuit = 0;
+      outage.power = 1;
+    }
+  }
   if (turnLights(plan, room, outage, chroma, elapsed)) {
     // The circuit stays with the room until its lights are their own colour again.
   } else if (outage.power === 1 && room.circuit !== outage.circuit) {
@@ -276,7 +305,17 @@ export const updateRevelation = system((world) => {
   const plan = world.get(FloorPlan)!;
   if (plan.forgets) return;
   const { since, glow } = world.get(Revelation)!;
+  const [x, , z] = player.get(Transform)!.position;
+  const level = levelActions(world);
   if (plan.bedroom) {
+    if (Math.hypot(x - YELLOW.x, z - YELLOW.z) < YELLOW.radius) {
+      level.returnToOffice(world.get(Time)!.elapsed);
+      level.loadAround(RETURN[0], RETURN[2], 1);
+      playerActions(world).teleport(RETURN, 0, 0.105);
+      cameraActions(world).carry(player, RETURN[0] - x, RETURN[2] - z);
+      world.set(Stepped, { x: RETURN[0], z: RETURN[2] });
+      return;
+    }
     const age = since + world.get(Time)!.delta;
     world.set(Revelation, { since: age });
     const open = openFraction(age);
@@ -289,20 +328,20 @@ export const updateRevelation = system((world) => {
         stop.destroy();
         world.spawn(
           Transform({ position: [HINGE[0] - 0.46, 1, HINGE[2]] }),
-          BoxCollider({ halfExtents: [0.46, 1, 0.04] })
+          BoxCollider({ halfExtents: [0.46, 1, 0.04] }),
+          InChunk(world.queryFirst(Bedroom)!)
         );
       }
     }
     return;
   }
-  const [x, , z] = player.get(Transform)!.position;
-  const level = levelActions(world);
   if (since === 0) {
     level.comeHome();
     const actor = playerActions(world);
-    actor.teleport(ARRIVAL, -0.33, 0.07);
-    actor.resize(0.64);
-    cameraActions(world).carry(player, ARRIVAL[0] - x, ARRIVAL[2] - z, -0.59);
+    actor.teleport(ARRIVAL, ARRIVAL_YAW, ARRIVAL_PITCH);
+    const shrink = player.get(Stature)!.scale - CHILD_SCALE;
+    actor.resize(CHILD_SCALE);
+    cameraActions(world).carry(player, ARRIVAL[0] - x, ARRIVAL[2] - z, -1.63 * shrink);
     world.set(Stepped, { x: ARRIVAL[0], z: ARRIVAL[2] });
     return;
   }

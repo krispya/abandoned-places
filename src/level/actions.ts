@@ -26,7 +26,7 @@ import {
 } from './catalog.ts';
 import { lightSeed } from './flicker.ts';
 import { floorFaces, floorIndices, MAX_DROP } from './floors.ts';
-import { anterooms, type Layout, type Room, type Threshold } from './layout.ts';
+import { anterooms, createLayout, hash, type Layout, type Room, type Threshold } from './layout.ts';
 import {
   CELL,
   CHUNK_CELLS,
@@ -40,14 +40,18 @@ import {
   TV,
   WALL_HEIGHT,
   WALL_THICKNESS,
-  createMaze,
   createSampler,
   isFailing,
   lightColor,
   type Cell,
 } from './maze.ts';
 import {
+  Bedroom,
   BedroomDoor,
+  DoorCycle,
+  Outage,
+  Chroma,
+  Revelation,
   DoorStop,
   Chunk,
   ChunkCells,
@@ -330,7 +334,7 @@ export const levelActions = createActions((world) => {
     /** Reapply the generator to the loaded area without resetting the visit. */
     rebuildRooms() {
       const previous = world.get(FloorPlan)!;
-      const plan = createMaze(previous.seed);
+      const plan = createLayout({ seed: previous.seed, returned: previous.returned });
       for (let i = 0; i < anterooms.indexOf(previous.anteroom); i++) plan.cycleAnteroom();
       if (previous.bedroom) return;
       if (previous.finalRoom) plan.repeat(previous.finalRoom);
@@ -360,7 +364,7 @@ export const levelActions = createActions((world) => {
       if (plan.bedroom) return;
       plan.comeHome();
       for (const chunk of Array.from(world.query(Chunk))) chunk.destroy();
-      const home = world.spawn();
+      const home = world.spawn(Bedroom);
       spawnProp('bedroom', { position: [0, 0, 0] }, home);
       spawnProp('bedroomDoor', { position: HINGE, solid: false }, home);
       world.spawn(
@@ -369,6 +373,18 @@ export const levelActions = createActions((world) => {
         BoxCollider({ halfExtents: [0.065, 1, 0.46] }),
         InChunk(home)
       );
+    },
+    /** The yellow light gives the office back, with a new maze beyond it. */
+    returnToOffice(elapsed: number) {
+      const previous = world.get(FloorPlan)!;
+      if (!previous.bedroom) return;
+      world.queryFirst(Bedroom)!.destroy();
+      const plan = createLayout({ seed: hash(previous, 0, 0, 975), returned: true });
+      world.set(FloorPlan, plan);
+      world.set(Revelation, { since: Infinity, glow: 0, returnedAt: elapsed });
+      world.set(DoorCycle, { locked: true, power: 1, spill: 1 });
+      world.set(Outage, { circuit: 0, power: 1, next: Infinity, cooldown: 0 });
+      world.set(Chroma, { strength: 0, changed: -1, turn: 0 });
     },
     /** Visit the dome directly in the development tools. */
     forget(room: Room) {

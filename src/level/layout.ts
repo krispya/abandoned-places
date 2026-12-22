@@ -9,7 +9,7 @@ export const CEILING_HEIGHT = 2.7;
 export const HALL_HEIGHT = 8.4;
 export const Edge = { open: 0, wall: 1, doorway: 2 } as const;
 export type Edge = (typeof Edge)[keyof typeof Edge];
-export type Maze = { seed: number };
+export type Maze = { seed: number; returned?: boolean };
 /** The row ahead of the office where the forgetting starts. */
 export const AHEAD = -3;
 export const cellKey = (x: number, z: number) => (x + 33554432) * 67108864 + (z + 33554432);
@@ -47,6 +47,7 @@ type Kind =
   | 'passage'
   | 'alcove'
   | 'anteroom'
+  | 'relay'
   | 'planter'
   | 'chroma'
   | 'television'
@@ -180,7 +181,7 @@ function buildWing(maze: Maze, sx: number, sz: number, anteroom: Anteroom, place
   const fill = (x: number, z: number, width: number, length: number, kind: Kind) => {
     // Use a separate roll so the floor plan and its circuits survive regeneration.
     const intermittent = kind !== 'office' && kind !== 'anteroom' && rand(maze, x, z, 801) < 0.25;
-    const circuit = intermittent ? cellKey(x, z) : 0;
+    const circuit = intermittent || kind === 'relay' ? cellKey(x, z) : 0;
     const room = {
       x,
       z,
@@ -209,10 +210,16 @@ function buildWing(maze: Maze, sx: number, sz: number, anteroom: Anteroom, place
   // Leave a recognizable place somewhere inside each wing. Which side
   // leads to it and how many other rooms you pass changes with the cuts.
   const size = kind === 'gallery' || kind === 'horizon' ? range(10, 14) : range(5, 8);
-  const w = kind === 'office' ? 3 : kind === 'tunnel' ? 7 : size;
-  const h = kind === 'office' ? 3 : kind === 'tunnel' ? 9 : range(5, Math.min(size + 1, 11));
+  // The office door stays on the original wall. The other three walls recede.
+  const officeSize = maze.returned ? 5 : 3;
+  const w = kind === 'office' ? officeSize : kind === 'tunnel' ? 7 : size;
+  const h = kind === 'office' ? officeSize : kind === 'tunnel' ? 9 : range(5, Math.min(size + 1, 11));
   const ax =
-    kind === 'office' ? -1 : kind === 'tunnel' ? sx * SPAN - 3 : left + range(3, SPAN - w - 3);
+    kind === 'office'
+      ? -Math.floor(w / 2)
+      : kind === 'tunnel'
+        ? sx * SPAN - 3
+        : left + range(3, SPAN - w - 3);
   const az =
     kind === 'office' ? -2 : kind === 'tunnel' ? sz * SPAN - 4 : back + range(3, SPAN - h - 3);
   const anchor = fill(ax, az, w, h, kind);
@@ -222,6 +229,11 @@ function buildWing(maze: Maze, sx: number, sz: number, anteroom: Anteroom, place
       short = Math.min(width, length);
     // The bay straight ahead needs two side aisles and at least four rows.
     const entrance = kind === 'office' && x === ax && z + length === az;
+    if (entrance && maze.returned) {
+      fill(x, az - 6, width, 6, 'relay');
+      fill(x, z, width, length - 6, 'passage');
+      return;
+    }
     if (long <= 4 || (long <= 8 && (short === 1 || width * length <= range(12, 34)))) {
       const type =
         short === 1 ? 'passage' : short > 2 && long < 6 && roll() < 0.34 ? 'alcove' : 'bay';
@@ -371,6 +383,14 @@ function buildWing(maze: Maze, sx: number, sz: number, anteroom: Anteroom, place
   for (const room of rooms) {
     const { x, z, width, length } = room;
     shapeRoom(room, at);
+    if (room.kind === 'relay') {
+      // A long framed view into the next passage, even when all the side bays go dark.
+      for (let col = x; col < x + width; col++)
+        at(col, z - 1).north = col === 0 ? Edge.doorway : Edge.wall;
+      for (let row = z; row < z + length - 1; row += 2) {
+        at(-1, row).pillar = at(0, row).pillar = true;
+      }
+    }
     if (room.kind === 'anteroom') {
       // Never cut the perimeter or consume a random number here. All four
       // interiors have the same exits and the same maze beyond them.
@@ -593,6 +613,7 @@ export function createLayout(maze: Maze) {
   const remembered = (x: number, z: number) => wing(sector(x), sector(z)).at(x, z);
   return {
     seed: maze.seed,
+    returned: !!maze.returned,
     wing,
     /** As it was before anything was forgotten. */
     remembered,

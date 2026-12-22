@@ -3,10 +3,18 @@ import { strict as assert } from 'node:assert';
 import { test } from 'node:test';
 import { Activity, MoveInput } from '../src/input/traits.ts';
 import { levelActions } from '../src/level/actions.ts';
-import { doorAhead, REST, SWING } from '../src/level/bedroom.ts';
+import { doorAhead, REST, SWING, CHILD_SCALE, YELLOW } from '../src/level/bedroom.ts';
 import { attemptRow, CELL, LAST, REPEAT } from '../src/level/config.ts';
 import { cellAt, createMaze, Edge } from '../src/level/maze.ts';
-import { BedroomDoor, Chunk, DoorStop, FloorPlan, Revelation } from '../src/level/traits.ts';
+import {
+  Bedroom,
+  BedroomDoor,
+  Outage,
+  Chunk,
+  DoorStop,
+  FloorPlan,
+  Revelation,
+} from '../src/level/traits.ts';
 import { createPhysics } from '../src/physics/context.ts';
 import { playerActions } from '../src/player/actions.ts';
 import { Head, IsPlayer, Stature } from '../src/player/traits.ts';
@@ -128,6 +136,80 @@ void test('the idle actor finds the light, waits in the bedroom and walks out on
     assert.ok(player.get(Transform)!.position[2] < 0.3);
     tick(SWING + 11);
     assert.ok(player.get(Transform)!.position[0] < -4);
+    tick(9);
+    assert.ok(world.get(FloorPlan)!.returned);
+    tick(24);
+    assert.ok(player.get(Transform)!.position[2] < -2 * CELL);
+  } finally {
+    world.destroy();
+  }
+});
+
+void test('the yellow window restores a larger office and the next room flashes independently', async () => {
+  const { world, player, plan, teleport, tick } = await visit();
+  try {
+    world.set(Activity, { held: true });
+    world.set(Revelation, { since: 0 });
+    tick(REST + SWING + 1);
+    teleport([-6.8, 0, YELLOW.z], Math.PI / 2);
+    tick(1);
+    assert.ok(plan.bedroom);
+    world.set(MoveInput, { y: 1 });
+    tick(1);
+    world.set(MoveInput, { y: 0 });
+    const returned = world.get(FloorPlan)!;
+    assert.ok(returned.returned && !returned.bedroom);
+    assert.equal(returned.finalRoom, undefined);
+    assert.equal(returned.blueDoor, undefined);
+    assert.equal(world.query(Bedroom).length, 0);
+    assert.equal(world.query(BedroomDoor).length, 0);
+    assert.ok(world.query(Chunk).length);
+    assert.equal(player.get(Stature)!.scale, CHILD_SCALE);
+    assert.ok(Math.abs(player.get(Head)!.position[1] - 1.04) < 0.06);
+    const office = returned.at(0, 0).room;
+    assert.equal(office.kind, 'office');
+    assert.equal(office.width, 5);
+    assert.equal(cellAt(returned, 0, 0).height, 4.5);
+    assert.equal(cellAt(returned, 0, 0).circuit, undefined);
+    assert.ok(cellAt(returned, -2, -2).props.some((p) => p.name === 'desk' && p.scale! > 1));
+    const hall = returned.at(0, -3).room;
+    assert.equal(hall.kind, 'relay');
+    assert.equal(cellAt(returned, 0, -4).circuit, hall.circuit);
+    let cuts = 0;
+    for (let i = 0; i < 120; i++) {
+      const was = world.get(Outage)!.power;
+      tick(0.05);
+      const outage = world.get(Outage)!;
+      assert.equal(outage.circuit, hall.circuit);
+      if (was > 0 && outage.power === 0) cuts++;
+    }
+    assert.equal(cuts, 2);
+    world.set(MoveInput, { y: 1, sprint: true });
+    tick(14);
+    assert.ok(player.get(Transform)!.position[2] < hall.z * CELL);
+    assert.equal(world.get(Outage)!.power, 1);
+  } finally {
+    world.destroy();
+  }
+});
+
+void test('a later visit to the bedroom can return again without shrinking twice', async () => {
+  const { world, player, teleport, tick } = await visit();
+  try {
+    world.set(Activity, { held: true });
+    for (let i = 0; i < 2; i++) {
+      world.set(Revelation, { since: 0 });
+      tick(0.2);
+      assert.equal(world.get(FloorPlan)!.bedroom, true);
+      assert.equal(world.query(BedroomDoor).length, 1);
+      assert.equal(world.query(DoorStop).length, 1);
+      tick(REST + SWING);
+      teleport([YELLOW.x + 0.7, 0, YELLOW.z], Math.PI / 2);
+      tick(0.3);
+      assert.equal(world.get(FloorPlan)!.returned, true);
+      assert.equal(world.query(BedroomDoor).length, 0);
+      assert.equal(player.get(Stature)!.scale, CHILD_SCALE);
+    }
   } finally {
     world.destroy();
   }

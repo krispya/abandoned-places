@@ -12,6 +12,25 @@ const furnitureRoll = (layout: Layout, x: number, z: number) => rand(layout, x, 
 
 /** Furniture is authored relative to the thresholds. Keep the centre of each doorway clear. */
 export function furnish(cell: Cell, room: Room, col: number, z: number, layout: Layout) {
+  // Keep the same six groups of furniture against the walls when the office grows.
+  if (room.kind === 'office' && room.width > 3) {
+    const dx = col - centre(room.x, room.width);
+    const dz = z - centre(room.z, room.length);
+    const edge = (room.width - 1) / 2;
+    if (Math.abs(dx) !== edge || (dz !== 0 && Math.abs(dz) !== edge)) return;
+    const ox = Math.sign(dx),
+      oz = Math.sign(dz);
+    furnish(cell, { ...room, x: -1, z: -2, width: 3, length: 3 }, ox, oz - 1, layout);
+    const scale = room.width / 3;
+    for (const prop of cell.props) {
+      prop.x = (prop.x + ox * CELL) * scale - dx * CELL;
+      prop.z = (prop.z + oz * CELL) * scale - dz * CELL;
+      prop.scale = (prop.scale ?? 1) * scale;
+      prop.y = (prop.y ?? 0) * scale;
+    }
+    if (cell.detail) cell.detailScale = scale;
+    return;
+  }
   const x = col - centre(room.x, room.width);
   const row = room.z + room.length - 1 - z;
   const last = z === room.z;

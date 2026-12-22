@@ -9,7 +9,7 @@ import { DoorCycle, Flicker, FloorPlan, Outage, RectLight, Revelation } from '..
 import { Gait, IsPlayer } from '../../player/traits.ts';
 import { Transform } from '../../spatial/traits.ts';
 import { Time } from '../../time/traits.ts';
-import { hearBedroom, loadRain } from './bedroom.ts';
+import { hearBedroom, leaveBedroom, loadRain } from './bedroom.ts';
 import { announce } from './announcements.ts';
 import { roomSound } from './acoustics.ts';
 import { playStep, selectFloor } from './footsteps.ts';
@@ -118,6 +118,7 @@ export const updateRoom = system((world) => {
     hearBedroom(rig, world.get(Revelation)!.since, world.get(Time)!.delta);
     return;
   }
+  if (rig.home) leaveBedroom(rig);
   if (plan.finalRoom) rig.rain ??= loadRain(rig.context);
   const now = rig.context.currentTime;
   const { breath } = world.get(Dream)!;

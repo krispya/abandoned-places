@@ -31,7 +31,9 @@ export const Passage = trait({
 });
 
 /** Seconds since crossing the blue threshold. Infinity before the crossing. */
-export const Revelation = trait({ since: Infinity, glow: 0 });
+export const Revelation = trait({ since: Infinity, glow: 0, returnedAt: -Infinity });
+/** Owns every model and collider that leaves with the bedroom. */
+export const Bedroom = trait();
 export const BedroomDoor = trait();
 export const DoorStop = trait();
 

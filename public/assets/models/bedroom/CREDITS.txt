@@ -6,8 +6,9 @@ Source model from Sketchfab, retrieved via Objaverse
 https://huggingface.co/datasets/allenai/objaverse
 
 Adapted for Abandoned Places in Blender. Enclosed the room and added a
-window, toys, books, a door and an upstairs landing. Reworked materials,
-baked night lighting, and repacked the geometry and textures for WebGPU.
+window, toys, books, drawings, a throw, a door and an upstairs landing.
+Reworked materials, baked night lighting and repacked the geometry and
+textures for WebGPU.
 
 Gentle Rain from Window.wav by YostPeter
 https://freesound.org/people/YostPeter/sounds/523405/

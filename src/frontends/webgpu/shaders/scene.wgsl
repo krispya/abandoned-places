@@ -59,7 +59,7 @@ struct Frame {
   lamps: array<vec4f, LAMPS>, // the nearest floor lamps: the bulb, and its power
   lampAxes: array<vec4f, LAMPS>, // which way each one's top points, and how much its shadows show
   lampGlows: array<vec4f, LAMPS>, // the light that comes through its shade
-  home: vec4f, // threshold xz, light or door swing, seconds in the bedroom (negative outside)
+  home: vec4f, // threshold xz, blue light / negative yellow afterglow or door swing, seconds in the bedroom (negative outside)
 };
 
 const LAMPS = 6;
@@ -300,7 +300,8 @@ fn motionVector(pixel: vec2f, old: vec4f) -> vec2f {
 }
 
 fn sceneOutput(in: VertexOut, color: vec3f) -> SceneOutput {
-  return SceneOutput(vec4f(color, 1.0 / in.clip.w), motionVector(in.clip.xy, in.previousClip));
+  let result = mix(color, YELLOW_LIGHT, smoothstep(0.0, 1.0, -frame.home.z));
+  return SceneOutput(vec4f(result, 1.0 / in.clip.w), motionVector(in.clip.xy, in.previousClip));
 }
 
 // Tangent frame from screen derivatives, so meshes need no tangents

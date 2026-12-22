@@ -25,8 +25,14 @@ export const thresholdPosition = ({ col, row }: Threshold) => ({
   z: (row + 1) * CELL,
 });
 export const ARRIVAL: Vector = [-1.32, 0, 2.2];
+export const ARRIVAL_YAW = -0.43;
+export const ARRIVAL_PITCH = -0.035;
 export const WINDOW: Vector = [-1.31, 1.62, -1.43];
 export const HINGE: Vector = [-2.35, 0, 2.04];
+/** The window at the end of the landing, and the light pooling below it. */
+export const YELLOW = { x: -8.47, z: 1.7, radius: 0.92 };
+export const CHILD_SCALE = 0.64;
+export const RETURN: Vector = [CELL / 2, 0, 5.2];
 export const REST = 12;
 export const SWING = 3.4;
 export function openFraction(seconds: number) {

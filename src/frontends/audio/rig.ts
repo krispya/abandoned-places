@@ -26,7 +26,7 @@ export type AudioRig = {
   steps?: number;
   airGain: GainNode;
   rain?: Promise<AudioBuffer | null>;
-  home?: boolean;
+  home?: { source?: AudioBufferSourceNode; taps?: GainNode };
   wind: GainNode;
   duct: BiquadFilterNode;
   draft: GainNode;

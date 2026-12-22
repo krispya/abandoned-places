@@ -11,6 +11,7 @@ export const IDLE_DELAY = 7_000;
 export function beginWalk(probes: Probes, here: Point, plan: Layout, first: boolean) {
   return {
     probes,
+    plan,
     path: [] as Point[],
     trail: [here],
     seen: [] as Point[],

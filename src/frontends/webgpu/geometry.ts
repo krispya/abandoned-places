@@ -418,6 +418,19 @@ export function buildChunkMesh(
         );
       }
     }
+    if (cell.detailScale) {
+      // Match the desks. Keep the blinds and corkboard flush against their walls.
+      const scale = cell.detailScale;
+      const left = x - half + t;
+      const back = z - half + t;
+      const originX = cell.detail === 'window' ? left : x - half;
+      const originZ = cell.detail === 'window' ? z : back;
+      for (let j = detailStart; j < vertices.length; j += VERTEX_FLOATS) {
+        vertices[j] = originX + (vertices[j]! - originX) * scale;
+        vertices[j + 1] = vertices[j + 1]! * scale;
+        vertices[j + 2] = originZ + (vertices[j + 2]! - originZ) * scale;
+      }
+    }
     // Turn the fittings about the centre of their cell, including the face normals.
     if (cell.turnDetail) {
       for (let j = detailStart; j < vertices.length; j += VERTEX_FLOATS) {

@@ -2,7 +2,7 @@ import type { UpscalerCore } from '../../../vendor/upscaler/index.ts';
 import { R, Self, type Entity, type World } from 'koota';
 import { vec3, type Mat4, type Vec3 } from 'math';
 import { IsActive, View } from '../../camera/traits.ts';
-import { openFraction, thresholdPosition } from '../../level/bedroom.ts';
+import { openFraction, thresholdPosition, YELLOW } from '../../level/bedroom.ts';
 import { Dream } from '../../dream/traits.ts';
 import {
   MODELS,
@@ -1125,10 +1125,12 @@ export function drawFrame(renderer: RendererContext, world: World) {
   frame.set(renderer.television.uniforms, TV_OFFSET);
   const plan = world.get(FloorPlan)!;
   const blue = plan.blueDoor && thresholdPosition(plan.blueDoor);
-  const { since, glow } = world.get(Revelation)!;
+  const { since, glow, returnedAt } = world.get(Revelation)!;
   const age = plan.bedroom ? since : -1;
+  const light = plan.bedroom ? YELLOW : blue;
+  const afterglow = Math.max(0, 1 - (time.elapsed - returnedAt) / 1.25);
   frame.set(
-    [blue?.x ?? 0, blue?.z ?? 0, plan.bedroom ? openFraction(age) : blue ? glow : 0, age],
+    [light?.x ?? 0, light?.z ?? 0, plan.bedroom ? openFraction(age) : blue ? glow : -afterglow, age],
     HOME_OFFSET
   );
   frame[49] = cycle.spill;
