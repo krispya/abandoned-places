@@ -714,6 +714,8 @@ export function createDome({ device, quality, color, velocity, depth }: Options)
               entryPoint: 'figureApartFragment',
               targets: [{ format: color }, { format: SHAPE }],
             },
+            // It leaves how far off it is where it fills a pixel, for the hall to be left out behind it.
+            depthStencil: { format: depth, depthWriteEnabled: true, depthCompare: 'always' },
             ...inside,
           })
         : pipeline('figure', ['figureVertex', 'figureFragment'], whole, {}, inside),
@@ -914,28 +916,31 @@ export function createDome({ device, quality, color, velocity, depth }: Options)
       pass.draw(36);
       pass.end();
       if (!laid) return;
+      // The figure goes first. None of the hall is worked out where the figure hides it.
+      const behind = laid.depth.createView();
+      pass = encoder.beginRenderPass({
+        label: 'dome figure',
+        colorAttachments: [clear(laid.figure), clear(laid.shape)],
+        depthStencilAttachment: {
+          view: behind,
+          depthClearValue: 1,
+          depthLoadOp: 'clear',
+          depthStoreOp: 'store',
+        },
+      });
+      pass.setBindGroup(0, group);
+      pass.setPipeline(ready.figure);
+      pass.draw(36);
+      pass.end();
       pass = encoder.beginRenderPass({
         label: 'dome hall',
         colorAttachments: [clear(laid.hall), clear(laid.facing)],
-        depthStencilAttachment: {
-          view: laid.depth.createView(),
-          depthClearValue: 1,
-          depthLoadOp: 'clear',
-          depthStoreOp: 'discard',
-        },
+        depthStencilAttachment: { view: behind, depthLoadOp: 'load', depthStoreOp: 'discard' },
       });
       pass.setBindGroup(0, group);
       pass.setVertexBuffer(0, ready.vertices);
       pass.setIndexBuffer(ready.indices, 'uint32');
       drawHall(pass, ready);
-      pass.end();
-      pass = encoder.beginRenderPass({
-        label: 'dome figure',
-        colorAttachments: [clear(laid.figure), clear(laid.shape)],
-      });
-      pass.setBindGroup(0, group);
-      pass.setPipeline(ready.figure);
-      pass.draw(36);
       pass.end();
     },
     /** Goes in with everything solid. It and the ground it stands on need no other bindings. */
@@ -951,11 +956,13 @@ export function createDome({ device, quality, color, velocity, depth }: Options)
         pass.setPipeline(ready.laid.hall);
         pass.drawIndexed(going ? ready.count : settled);
         pass.setPipeline(ready.laid.figure);
+        pass.draw(36);
       } else {
-        drawHall(pass, ready);
+        // The figure goes first here too, and the hall behind it is never worked out.
         pass.setPipeline(ready.figure);
+        pass.draw(36);
+        drawHall(pass, ready);
       }
-      pass.draw(36);
       pass.setBindGroup(0, screen.group);
       pass.setPipeline(ready.sky);
       pass.draw(36);

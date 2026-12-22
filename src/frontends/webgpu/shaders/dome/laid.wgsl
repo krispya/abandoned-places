@@ -58,12 +58,20 @@ fn hallLaidFragment(in: HallVertex) -> Drawn {
 struct FigureLaid {
   @location(0) color: vec4f,
   @location(1) shape: vec4f,
+  /** How far off it is where it fills the pixel, and as far as can be where it does not. */
+  @builtin(frag_depth) depth: f32,
 }
 
 @fragment
 fn figureApartFragment(in: FigureVertex) -> FigureLaid {
   let seen = figureSeen(in);
-  return FigureLaid(vec4f(seen.color, 1.0), vec4f(seen.away, f32(seen.samples & 0xfu), 0.0, 0.0));
+  // The hall is worked out after this, and only where this leaves it in sight. At the
+  // figure's edge some of a pixel is still the hall's.
+  let whole = (1u << u32(frame.viewport.w)) - 1u;
+  let p = frame.eye.xyz + normalize(in.world - frame.eye.xyz) * seen.away;
+  let clip = frame.viewProjection * vec4f(p, 1.0);
+  let depth = select(1.0, clip.z / clip.w, (seen.samples & whole) == whole);
+  return FigureLaid(vec4f(seen.color, 1.0), vec4f(seen.away, f32(seen.samples & 0xfu), 0.0, 0.0), depth);
 }
 
 @fragment

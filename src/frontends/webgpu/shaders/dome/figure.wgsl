@@ -153,8 +153,13 @@ fn figureSeen(in: FigureVertex) -> FigureSeen {
   // The nearest the ray came to the surface, as a share of a pixel, and where.
   var grazed = 1e3;
   var grazedAt = t;
+  // How much of the stone is the second form, where the walk ends and where it came nearest.
+  var second = 0.0;
+  var grazedSecond = 0.0;
   for (var i = 0; i < 150; i++) {
-    let d = figureDistance(origin + direction * t);
+    let surface = figureSurface(origin + direction * t);
+    let d = surface.x;
+    second = surface.y;
     let size = max(t * pixel, 1e-5);
     if (d < size * 0.5) {
       hit = true;
@@ -163,6 +168,7 @@ fn figureSeen(in: FigureVertex) -> FigureSeen {
     if (d / size < grazed) {
       grazed = d / size;
       grazedAt = t;
+      grazedSecond = second;
     }
     t += max(d * care, size * 0.25);
     if (t > span.y) {
@@ -193,6 +199,7 @@ fn figureSeen(in: FigureVertex) -> FigureSeen {
     }
     samples = (1u << count) - 1u;
     t = grazedAt;
+    second = grazedSecond;
   }
 
   let f = origin + direction * t;
@@ -200,7 +207,6 @@ fn figureSeen(in: FigureVertex) -> FigureSeen {
   let taken = max(takenAt(f), 0.0);
   let leg = min(u32(taken), FORMS - 2u);
   let w = changeAt(f, taken - f32(leg));
-  let second = figureSurface(f).y;
   let rose = select(0.0, 1.0 - second, leg == ROSE) + select(0.0, second, leg + 1u == ROSE);
   // Only the receding form softens. Freshly exposed stone keeps its carved surface.
   let wax = (1.0 - second) * smoothstep(0.02, 0.36, w) * (1.0 - smoothstep(0.68, 0.98, w));

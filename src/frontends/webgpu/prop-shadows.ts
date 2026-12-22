@@ -21,6 +21,9 @@ const tiles = Array.from({ length: VIEWS }, (_, id) => {
   return [u * TILE, v * TILE, TILE] as const;
 });
 
+/** How far the depth may drift from what the sun's map was drawn for. See `prepare`. */
+const SUN_STEP = 0.001;
+
 /** Track the lights and mesh transforms that determine the cached depth atlas. */
 export function createShadowPlan() {
   let data = new Float32Array(STRIDE * 512);
@@ -29,7 +32,8 @@ export function createShadowPlan() {
   const active: number[] = [];
   const lastSources = new Float32Array(SHADOW_FLOATS);
   const sizes: number[] = [];
-  let lastDepth = -1;
+  /** The depth the sun's map was last drawn for. */
+  let drawnDepth = -1;
 
   function gatherLights(world: World, x: number, z: number) {
     const cx = Math.floor((x / CELL - 0.5) / 2 + 0.5);
@@ -108,8 +112,10 @@ export function createShadowPlan() {
     // Cache the depth pass by its actual inputs. The player can turn, walk
     // within the neighbourhood and watch lights flicker without re-rendering
     // static meshes. Moving props, changed chunks and the sun still update.
-    let changed = skylight && lastDepth !== depth;
-    lastDepth = depth;
+    // The depth eases towards each room's own for many seconds after it is entered, and the
+    // sun leans with it. The map is only drawn again once that has moved a shadow by about
+    // a texel: SUN_STEP of depth carries the shadow of something two metres tall that far.
+    let changed = skylight && Math.abs(depth - drawnDepth) > SUN_STEP;
     if (total * STRIDE > data.length) {
       data = new Float32Array(total * STRIDE * 2);
       changed = true;
@@ -136,7 +142,10 @@ export function createShadowPlan() {
       }
     }
     changed ||= !lastSources.every((v, i) => v === sources[i]);
-    if (changed) lastSources.set(sources);
+    if (changed) {
+      lastSources.set(sources);
+      drawnDepth = depth;
+    }
     return { sources, sizes, data, upload: changed ? cursor * STRIDE : 0 };
   };
 }
@@ -189,6 +198,7 @@ function createCover(device: GPUDevice, code: string, atlas: GPUTextureView, tex
     draw(encoder: GPUCommandEncoder) {
       for (const { pipeline, target, group } of steps) {
         const pass = encoder.beginRenderPass({
+          label: 'Prop shadow cover',
           colorAttachments: [],
           depthStencilAttachment: {
             view: target,
@@ -288,6 +298,7 @@ export function createPropShadows(
       }
       device.queue.writeBuffer(buffer, 0, data, 0, upload);
       const pass = encoder.beginRenderPass({
+        label: 'Prop shadows',
         colorAttachments: [],
         depthStencilAttachment: {
           view: atlas,
