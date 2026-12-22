@@ -6,7 +6,7 @@ import { EveryTexelExposure } from './internal/EveryTexelExposure.ts';
 import { GpuTimer } from './internal/GpuTimer.ts';
 import { JitterSequence } from './math/jitter.ts';
 import { getQualityModeRatio, getRenderResolution } from './math/resolution.ts';
-import { ACCUMULATE_SHADER } from './shaders/accumulate.ts';
+import { ACCUMULATE_HALF_SHADER, ACCUMULATE_SHADER } from './shaders/accumulate.ts';
 import { BLIT_SHADER } from './shaders/blit.ts';
 import {
     FLAG_AUTO_EXPOSURE,
@@ -631,6 +631,9 @@ export class UpscalerCore<THandle = GPUTexture> {
         }
         const existing = this._requests.get(name);
         if (existing) return existing;
+        // 16-bit arithmetic is optional in WebGPU, and the app has to have asked for
+        // it with the device (local change).
+        const f16 = this._device.features.has('shader-f16');
         const shaders: Record<string, [string, string]> = {
             blit: ['blit', BLIT_SHADER], easu: ['easu', EASU_SHADER],
             rcas: ['rcas', this._rcasShader],
@@ -638,7 +641,7 @@ export class UpscalerCore<THandle = GPUTexture> {
             reconstruct: ['reconstruct', this._crossFrameReconstruct?.shader ?? RECONSTRUCT_SHADER],
             reconstructLinear: ['reconstruct-linear', RECONSTRUCT_LINEAR_SHADER],
             depthClip: ['depth-clip', this._depthClipShader ?? DEPTH_CLIP_SHADER],
-            accumulate: ['accumulate', this._accumulateShader ?? ACCUMULATE_SHADER],
+            accumulate: ['accumulate', this._accumulateShader ?? (f16 ? ACCUMULATE_HALF_SHADER : ACCUMULATE_SHADER)],
             exposure: ['exposure', this._exposureShader ?? LUMINANCE_PYRAMID_SHADER],
             generateReactive: ['gen-reactive', GENERATE_REACTIVE_SHADER],
             shadingChange: ['shading-change', this._shadingChangeShader ?? SHADING_CHANGE_SHADER],

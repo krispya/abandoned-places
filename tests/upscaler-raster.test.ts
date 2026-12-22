@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
 
-import { ACCUMULATE_SHADER } from '../vendor/upscaler/shaders/accumulate.ts';
+import { ACCUMULATE_HALF_SHADER, ACCUMULATE_SHADER } from '../vendor/upscaler/shaders/accumulate.ts';
 import { BLIT_SHADER } from '../vendor/upscaler/shaders/blit.ts';
 import { DEBUG_SHADER } from '../vendor/upscaler/shaders/debug.ts';
 import { EASU_SHADER } from '../vendor/upscaler/shaders/easu.ts';
@@ -11,6 +11,7 @@ import { RECONSTRUCT_SHADER } from '../vendor/upscaler/shaders/reconstruct.ts';
 
 const DISPLAY_PASSES = {
   accumulate: [ACCUMULATE_SHADER, ['historyOut', 'locksOut']],
+  accumulateHalf: [ACCUMULATE_HALF_SHADER, ['historyOut', 'locksOut']],
   rcas: [RCAS_SHADER, ['outputColor']],
   blit: [BLIT_SHADER, ['outputColor']],
   easu: [EASU_SHADER, ['outputColor']],
@@ -55,4 +56,12 @@ await test('a pass that does not fit the rewrite is refused', () => {
     () => toRasterShader(BLIT_SHADER.replace('textureStore(outputColor', 'textureStore(other')),
     /raster form/
   );
+});
+
+await test('only the 16-bit form of accumulate asks for 16-bit floats', () => {
+  // The directive has to come before everything else, in the render form too.
+  assert.ok(ACCUMULATE_HALF_SHADER.startsWith('enable f16;'));
+  assert.ok(toRasterShader(ACCUMULATE_HALF_SHADER).code.startsWith('enable f16;'));
+  // A device without the feature refuses a shader that so much as names the type.
+  assert.ok(!/\bf16\b/.test(ACCUMULATE_SHADER));
 });

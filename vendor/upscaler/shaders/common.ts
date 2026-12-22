@@ -77,6 +77,18 @@ fn rn16(v : vec4f) -> vec4f {
 }
 `;
 
+/**
+ * `half` arithmetic (local addition): 16 bits where the device has `shader-f16`,
+ * 32 where it does not, from one body of WGSL. `enable` has to come first in a
+ * module, so this is the first chunk of a shader that uses it.
+ */
+export const wgslHalf = (f16: boolean): string => {
+    const type = f16 ? 'f16' : 'f32';
+    return /* wgsl */ `${f16 ? 'enable f16;\n' : ''}alias half = ${type};
+alias half3 = vec3<${type}>;
+`;
+};
+
 /** Luma + YCoCg color space helpers (YCoCg gives tighter AABBs for history clamping). */
 export const WGSL_COLOR = /* wgsl */ `
 fn luma(c : vec3f) -> f32 {
