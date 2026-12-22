@@ -3,7 +3,7 @@ import { strict as assert } from 'node:assert';
 import { test } from 'node:test';
 import { IsActive, View } from '../src/camera/traits.ts';
 import { Dream } from '../src/dream/traits.ts';
-import { MoveInput } from '../src/input/traits.ts';
+import { Activity, MoveInput } from '../src/input/traits.ts';
 import { levelActions } from '../src/level/actions.ts';
 import { MAX_DROP } from '../src/level/floors.ts';
 import { anterooms, centre, Edge, SPAN, type Layout } from '../src/level/layout.ts';
@@ -113,6 +113,8 @@ await test('only the garden loses a single ceiling panel across the seven landma
 
 async function walkTest(seed: number) {
   const world = createWorld(await createPhysics(), seed);
+  // Keep control while standing still to observe room changes.
+  world.set(Activity, { held: true });
   const player = world.queryFirst(IsPlayer)!;
   let frame = 0;
   const step = (dx: number, dz: number) => {

@@ -11,7 +11,9 @@ import { Transform } from '../spatial/traits.ts';
 import { Time } from '../time/traits.ts';
 import { lookAround } from './attention.ts';
 import { ahead, bearing, distance, followRoute, wrap, type Position } from './route.ts';
-import { beginWalk, Idle, IDLE_DELAY, type Walk } from './traits.ts';
+import { beginWalk, FIRST_IDLE_DELAY, Idle, IDLE_DELAY, type Walk } from './traits.ts';
+
+const WARMUP_SECONDS = 2.5;
 
 /** Ease the head into a turn as well as out of it. Rates are in radians per second. */
 function turn(rate: number, error: number, limit: number, dt: number) {
@@ -33,7 +35,12 @@ function wander(
   const col = Math.floor(eye.x / CELL),
     row = Math.floor(eye.z / CELL);
   const roll = () => rand(plan, col, row, 1700 + walk.sequence++);
-  const focus = lookAround(world, walk, eye, look.yaw, roll, direction, time);
+  // The eyes lead the first steps. Give the opening glance time to finish at the slower tempo.
+  walk.warmup = Math.min(1, walk.warmup + delta / WARMUP_SECONDS);
+  const t = walk.warmup;
+  const stride = t * t * (3 - 2 * t);
+  const lookDelta = delta * (0.12 + 0.88 * stride);
+  const focus = lookAround(world, walk, eye, look.yaw, roll, direction, lookDelta);
   const stop = focus?.stop;
   followRoute(walk, plan, eye, look.yaw, mystery, roll, time);
 
@@ -58,14 +65,14 @@ function wander(
   if (!stop) {
     speed *= Math.max(0, Math.cos(wrap(heading - look.yaw) * 0.86));
   }
-  speed *= Math.min(1, distance(eye, step) / 0.48);
-  walk.yawRate = turn(walk.yawRate, wrap(yaw - look.yaw), 1.65 + tension * 0.72, delta);
-  walk.pitchRate = turn(walk.pitchRate, pitch - look.pitch, 0.95, delta);
+  speed *= stride * Math.min(1, distance(eye, step) / 0.48);
+  walk.yawRate = turn(walk.yawRate, wrap(yaw - look.yaw), 1.65 + tension * 0.72, lookDelta);
+  walk.pitchRate = turn(walk.pitchRate, pitch - look.pitch, 0.95, lookDelta);
   world.set(Guidance, {
     x: -Math.sin(heading) * speed,
     z: -Math.cos(heading) * speed,
-    yaw: walk.yawRate * delta,
-    pitch: walk.pitchRate * delta,
+    yaw: walk.yawRate * lookDelta,
+    pitch: walk.pitchRate * lookDelta,
   });
 }
 
@@ -87,6 +94,7 @@ export const updateActor = system((world) => {
     look.turnRate
   ) {
     if (activity.changed) world.set(Activity, { changed: false });
+    idle.first = false;
     idle.lastInput = now;
     if (idle.walk) {
       idle.walk = undefined;
@@ -96,13 +104,18 @@ export const updateActor = system((world) => {
   }
   // Count time on the input clock even on devices too slow for a full simulation step.
   if (idle.lastInput < 0) idle.lastInput = now;
-  if (now - idle.lastInput < IDLE_DELAY) return;
+  if (now - idle.lastInput < (idle.first ? FIRST_IDLE_DELAY : IDLE_DELAY)) return;
 
   const player = world.queryFirst(IsPlayer)!;
   const [x, y, z] = player.get(Transform)!.position;
   const plan = world.get(FloorPlan)!;
   if (!idle.walk) {
-    idle.walk = beginWalk(createProbes(world.get(Physics)!, player.get(Character)!), { x, z }, plan);
+    idle.walk = beginWalk(
+      createProbes(world.get(Physics)!, player.get(Character)!),
+      { x, z },
+      plan,
+      idle.first
+    );
     world.add(Guidance);
   }
   const eye = { x, y: y + NECK_HEIGHT + EYE_UP, z };

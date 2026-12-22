@@ -12,7 +12,9 @@ Each visit generates a new layout. Share a route by adding a seed to the URL, li
 
 ## Idle walks
 
-The character starts exploring 7 seconds after the loading screen clears, even if you haven't touched the controls. They glance at some objects in passing, often leaving them off-center, and step aside to study others from a different angle. Click, touch the screen, move or look to take over where they are. The next walk starts after another 7 seconds of inactivity.
+Leave the controls alone for 2 seconds after the loading screen clears and the character starts looking around. Their gaze moves slowly at first, then their turns and footsteps ease up to full speed over 2.5 seconds. They glance at some objects in passing, often leaving them off-center, and step aside to study others from a different angle.
+
+Click, touch the screen, move or look to take over where they are. After you've used the controls, the character waits for 7 seconds of inactivity and resumes exploring at their usual pace.
 
 The director responds to the rooms and the lights. Tension slows the walk and sharpens turns. Interest draws the character closer to objects and holds their gaze. Mystery encourages detours and longer looks into adjoining spaces.
 

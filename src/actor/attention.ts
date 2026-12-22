@@ -1,4 +1,4 @@
-import { R, Self, type Entity, type TraitRecord, type World } from 'koota';
+import { R, Self, type Entity, type World } from 'koota';
 import { vec3 } from 'math';
 import type { Direction } from '../director/traits.ts';
 import { modelId } from '../level/catalog.ts';
@@ -6,7 +6,6 @@ import { BULB_HEIGHT } from '../level/lamps.ts';
 import { Model } from '../level/traits.ts';
 import type { Probes } from '../physics/queries.ts';
 import { Transform } from '../spatial/traits.ts';
-import type { Time } from '../time/traits.ts';
 import type { Walk } from './traits.ts';
 import { bearing, clear, distance, wrap, type Point, type Position } from './route.ts';
 
@@ -127,8 +126,11 @@ export function lookAround(
   yaw: number,
   roll: () => number,
   direction: Direction,
-  { elapsed, delta }: TraitRecord<typeof Time>
+  delta: number
 ) {
+  // A slower opening look should leave the same pause before the next one.
+  walk.lookTime += delta;
+  const elapsed = walk.lookTime;
   if (elapsed >= walk.nextLook && !walk.focus) {
     walk.focus = notice(world, walk, eye, yaw, roll, direction, elapsed >= walk.nextGlance);
     // Let a new sight catch the eye between the less frequent looks down side aisles.

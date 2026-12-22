@@ -1,7 +1,7 @@
 /// <reference types="node" />
 import { strict as assert } from 'node:assert';
 import { test, type TestContext } from 'node:test';
-import { IDLE_DELAY, Idle } from '../src/actor/traits.ts';
+import { FIRST_IDLE_DELAY, IDLE_DELAY, Idle } from '../src/actor/traits.ts';
 import { directorActions } from '../src/director/actions.ts';
 import { Direction } from '../src/director/traits.ts';
 import { Activity, Guidance, LookInput, MoveInput } from '../src/input/traits.ts';
@@ -24,14 +24,41 @@ async function scene(t: TestContext, seed = 47) {
   return { world, player, step };
 }
 
-await test('the idle countdown includes time between loading and the first frame', async (t) => {
+await test('the first look starts two seconds after loading, even with a late first frame', async (t) => {
   const world = createWorld(await createPhysics(), 47);
   t.after(() => world.destroy());
   world.get(Idle)!.lastInput = 1200;
-  runSchedule(world, 8199);
+  runSchedule(world, 3199);
   assert.ok(!world.has(Guidance));
-  runSchedule(world, 8200);
+  runSchedule(world, 3200);
   assert.ok(world.has(Guidance));
+});
+
+await test('the first turn starts slowly and gathers speed ahead of the footsteps', async (t) => {
+  const { world, step } = await scene(t, 8);
+  const sample = (frames: number) => {
+    for (let i = 0; i < frames; i++) step();
+    const { yaw, pitch, x, z } = world.get(Guidance)!;
+    return { turn: Math.hypot(yaw, pitch) / 0.05, speed: Math.hypot(x, z) };
+  };
+  const early = sample(FIRST_IDLE_DELAY / 50 + 5);
+  const middle = sample(15);
+  const ready = sample(30);
+  assert.ok(early.turn > 0 && early.turn < 0.2);
+  assert.ok(early.speed < 0.02);
+  assert.ok(middle.turn > 3 * early.turn && middle.speed > early.speed);
+  assert.ok(ready.speed > middle.speed);
+  assert.equal(world.get(Idle)!.walk!.warmup, 1);
+});
+
+await test('using the controls before the first look skips the entire warm-up', async (t) => {
+  const { world, step } = await scene(t);
+  world.set(Activity, { changed: true });
+  step(500);
+  step(6_999);
+  assert.ok(!world.has(Guidance));
+  step(1);
+  assert.equal(world.get(Idle)!.walk!.warmup, 1);
 });
 
 await test('a gesture takes the very next frame and restarts the 7-second idle delay', async (t) => {
@@ -44,7 +71,8 @@ await test('a gesture takes the very next frame and restarts the 7-second idle d
     assert.deepEqual(world.get(MoveInput), { x: 0, y: 0, sprint: false });
     assert.deepEqual(world.get(LookInput), { dx: 0, dy: 0, turnRate: 0 });
   };
-  wait();
+  step(FIRST_IDLE_DELAY);
+  assert.ok(world.has(Guidance));
   const before = player.get(Look)!;
   world.set(LookInput, { dx: -35, dy: 12 });
   step();
@@ -107,6 +135,8 @@ await test('the director follows power cuts and blends timed and held cues back 
 await test('a passing glance falls short of the subject and returns to the path mid-stride', async (t) => {
   const { world, player, step } = await scene(t, 8);
   const start = player.get(Transform)!.position[2];
+  world.set(Activity, { changed: true });
+  step(0);
   for (let i = 0; i < IDLE_DELAY / 50; i++) step();
   const walk = world.get(Idle)!.walk!;
   const glance = walk.focus;
@@ -135,9 +165,9 @@ await test('the idle actor studies a visible object, rounds corners and keeps fi
   let watched = 0,
     travel = 0;
   const frame = 50;
-  for (let i = 1; i <= (IDLE_DELAY + 120_000) / frame; i++) {
+  for (let i = 1; i <= (FIRST_IDLE_DELAY + 120_000) / frame; i++) {
     step(frame);
-    if (i * frame < IDLE_DELAY) continue;
+    if (i * frame < FIRST_IDLE_DELAY) continue;
     const [px, , pz] = player.get(Transform)!.position;
     const guide = world.get(Guidance)!;
     const focus = world.get(Idle)!.walk!.focus;
@@ -168,6 +198,8 @@ await test('tension changes the pace of the actor and leaves manual walking alon
   async function pace(tension: number) {
     const { world, step, player } = await scene(t);
     directorActions(world).direct({ tension, interest: 0, mystery: 0 });
+    world.set(Activity, { changed: true });
+    step(0);
     for (let i = 0; i < IDLE_DELAY / 50; i++) step();
     const { x, z } = world.get(Guidance)!;
     world.set(MoveInput, { y: 1 });
