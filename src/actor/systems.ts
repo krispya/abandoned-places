@@ -2,7 +2,7 @@ import { system, type TraitRecord, type World } from 'koota';
 import { Direction } from '../director/traits.ts';
 import { Activity, Guidance, LookInput, MoveInput } from '../input/traits.ts';
 import { CELL, rand, type Layout } from '../level/layout.ts';
-import { inHome, ARRIVAL_YAW, WINDOW, REST, YELLOW } from '../level/bedroom.ts';
+import { inHome, fromHome, CLOCK, DOOR, WINDOW, REST, YELLOW } from '../level/bedroom.ts';
 import { Bedroom, FloorPlan, Revelation } from '../level/traits.ts';
 import { createProbes } from '../physics/queries.ts';
 import { Character, Physics } from '../physics/traits.ts';
@@ -128,55 +128,46 @@ function wander(
   });
 }
 
-/** Let the rain hold the child's attention. The sound of the latch draws their
- * eyes to the other wall, then they follow the runner to the light on the landing. */
+/** Let the room register, then stay with the rain until the latch clicks. */
 function observeHome(world: World, walk: Walk, position: Position, look: TraitRecord<typeof Look>) {
   const pose = world.queryFirst(Bedroom)!.get(Bedroom)!;
   const eye = { ...inHome(pose, position.x, position.z), y: position.y };
   const { delta, elapsed } = world.get(Time)!;
   const age = world.get(Revelation)!.since;
-  const window = { x: WINDOW[0], z: WINDOW[2] };
-  const door = { x: -2.35, z: 1.58 };
   const landing = eye.x < -2.5;
-  const nearWindow = age < REST;
-  const watch = nearWindow ? window : landing ? YELLOW : door;
+  const listening = age < REST;
+  const watchingRain = listening && age >= 2.6;
   let goal = landing
     ? { x: YELLOW.x - 1.65, z: YELLOW.z }
-    : nearWindow
-      ? { x: -1.36, z: -0.38 }
-      : eye.z < 1.38 || eye.z > 1.86
-        ? { x: -1.35, z: 1.59 }
-        : { x: -3.8, z: 1.58 };
-  if (!landing && eye.x > -0.7) goal = eye.z < 1.36 ? { x: eye.x, z: 1.56 } : { x: -1.31, z: 1.57 };
+    : listening
+      ? { x: WINDOW[0] + 0.19, z: WINDOW[2] - 1.02 }
+      : Math.abs(eye.z - DOOR.z) > 0.22
+        ? { x: -0.49, z: DOOR.z }
+        : { x: -3.8, z: DOOR.z };
+  // If control was handed back by the head of the bed, round its foot
+  // before cutting across to the window or the doorway.
+  if (eye.x > 1.35 && eye.z < 1.46) goal = { x: 1.64, z: DOOR.z };
   const heading = bearing(eye, goal) + pose.yaw;
-  const move = age > 3 && (nearWindow || age > REST + 2.7);
+  const move = (listening && age > 3.6) || age > REST + 2.7;
   const speed = move
     ? Math.min(0.63, distance(eye, goal)) * Math.max(0, Math.cos(heading - look.yaw))
     : 0;
   const explore = landing
     ? 0.42 * Math.exp(-(((eye.x + 4.3) / 0.56) ** 2)) -
       0.28 * Math.exp(-(((eye.x + 5.6) / 0.52) ** 2))
-    : 0.09 * Math.sin(elapsed * 0.74);
-  let yaw = move && distance(eye, goal) > 0.56 ? bearing(eye, goal) : bearing(eye, watch);
-  let pitch = landing
-    ? Math.atan2(0.36, distance(eye, goal))
-    : 0.05 + 0.09 * Math.sin(0.63 * elapsed);
-  if (nearWindow) {
-    // Pause on the bear, glance down at the open book in passing, then
-    // pick out the drawings on the way from the window to the door.
-    if (age < 3.4) {
-      yaw = ARRIVAL_YAW;
-      pitch = -0.045;
-    } else {
-      const book = age < 6.1 && eye.z > 0.25;
-      const drawing = age > REST - 1.7 && distance(eye, window) < 1.65;
-      const point = book
-        ? { x: -0.22, y: 0.72, z: 0.12 }
-        : drawing
-          ? { x: -2.28, y: 1.33, z: -0.78 }
-          : { ...window, y: 1.53 };
+    : (watchingRain ? 0.045 : 0.09) * Math.sin(elapsed * 0.74);
+  let yaw = bearing(eye, move || landing ? goal : DOOR);
+  let pitch = landing ? Math.atan2(0.36, distance(eye, goal)) : 0.04 * Math.sin(0.63 * elapsed);
+  if (listening && age > 1.3) {
+    const [centre, y, z] = watchingRain ? WINDOW : CLOCK;
+    // Look past the centre bar and follow a drop down the glass.
+    const x = watchingRain ? centre + 0.13 : centre;
+    const drop = watchingRain ? 0.22 * Math.exp(-(((age - 9.8) / 1.3) ** 2)) : 0;
+    const target = fromHome(pose, [x, y - drop, z]);
+    if (walk.probes.visible([position.x, position.y, position.z], target)) {
+      const point = { x, z };
       yaw = bearing(eye, point);
-      pitch = Math.atan2(point.y - eye.y, distance(eye, point));
+      pitch = Math.atan2(target[1] - eye.y, distance(eye, point));
     }
   }
   walk.yawRate = turn(walk.yawRate, wrap(pose.yaw + yaw + explore - look.yaw), 1.5, delta);

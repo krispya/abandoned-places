@@ -82,8 +82,8 @@ fn homeSurface(world: vec3f, normal: vec3f, base: vec3f, kind: f32) -> vec3f {
   // The maze supplies the jambs. Keep the baked back wall intact for
   // when the player turns around, and reveal only the room facing the copies.
   if (frame.home.w < 0.0) {
-    if (p.x < -2.49 || p.z > entry.y + 0.06) { discard; }
-    if (p.z > entry.y-0.21 && abs(p.x-entry.x)<DOOR_WIDTH*0.5+0.02 && p.y<DOOR_HEIGHT+0.02 && p.y>0.005) { discard; }
+    if (p.x < -2.49 || p.x > entry.x + 0.06) { discard; }
+    if (p.x > entry.x-0.21 && abs(p.z-entry.y)<DOOR_WIDTH*0.5+0.02 && p.y<DOOR_HEIGHT+0.02 && p.y>0.005) { discard; }
   }
   if (p.x < landing.x+0.15 && abs(p.z-landing.y)<0.58 && p.y<2.39 && p.y>0.005) { discard; }
   let open = frame.home.z;

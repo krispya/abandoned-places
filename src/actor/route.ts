@@ -15,6 +15,7 @@ export const wrap = (angle: number) => Math.atan2(Math.sin(angle), Math.cos(angl
 // Every threshold is at the common floor height. The treads and ramps dip below it.
 // Leave a shoulder's breadth at walls, except when starting up against one.
 const CLEARANCE = 1.65;
+const TIGHT_CLEARANCE = 1.1;
 export function clear(probes: Probes, a: Point, b: Point, scale = CLEARANCE) {
   return probes.clear([a.x, 0.05, a.z], [b.x, 0.05, b.z], scale);
 }
@@ -34,6 +35,17 @@ function route(
 ) {
   const { probes, trail } = walk;
   const turn = walk.sequence++;
+  const door = plan.blueDoor && thresholdPosition(plan.blueDoor);
+  const through = door && { x: door.x, z: door.z + plan.entrance!.direction * STEP };
+  // The bed is close enough to the sill to catch the wider sweep used for turns.
+  // Walk straight through once the body fits.
+  if (
+    through &&
+    distance(start, through) < 2 * CELL &&
+    clear(probes, start, through, TIGHT_CLEARANCE)
+  )
+    return [through];
+
   const queue: Step[] = [];
   const reached = new Set<number>();
   const col = Math.round(start.x / STEP);
@@ -62,8 +74,6 @@ function route(
   let best: Step | undefined;
   let most = -Infinity;
   const room = plan.at(Math.floor(start.x / CELL), Math.floor(start.z / CELL)).room;
-  const door = plan.blueDoor && thresholdPosition(plan.blueDoor);
-  const through = door && { x: door.x, z: door.z + (plan.entrance!.direction * CELL) / 2 };
   for (const step of queue) {
     const i = Math.round(step.x / STEP),
       j = Math.round(step.z / STEP);
@@ -159,7 +169,7 @@ export function followRoute(
   const nearEnd = !path.length || (path.length === 1 && distance(eye, path[0]!) < 2);
   const extend = nearEnd && elapsed >= walk.nextRoute;
   if (!blocked && !extend && walk.anteroom === plan.anteroom) return;
-  walk.path = route(walk, plan, eye, yaw, mystery, blocked ? 1.1 : undefined);
+  walk.path = route(walk, plan, eye, yaw, mystery, blocked ? TIGHT_CLEARANCE : undefined);
   walk.anteroom = plan.anteroom;
   walk.nextRoute = elapsed + 1;
   if (blocked) walk.stalled = 0;

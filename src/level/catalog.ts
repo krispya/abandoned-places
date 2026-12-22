@@ -238,7 +238,7 @@ const shapes = Object.fromEntries(
 ) as unknown as Record<ShapeName, ModelDescription>;
 
 export const MODELS = {
-  bedroom: { url: 'models/bedroom/bedroom.gltf', proxies: bedroomSolids, footprint: 0 },
+  bedroom: { url: 'models/bedroom/childhood.gltf', proxies: bedroomSolids, footprint: 0 },
   bedroomDoor: { url: 'models/bedroom/door.gltf', proxies: [], footprint: 0 },
   foldingStool: {
     url: 'models/everyday/stool.gltf',

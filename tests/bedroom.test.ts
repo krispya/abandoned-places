@@ -4,6 +4,15 @@ import { test } from 'node:test';
 import { Activity, MoveInput } from '../src/input/traits.ts';
 import { levelActions } from '../src/level/actions.ts';
 import {
+  ARRIVAL,
+  ARRIVAL_YAW,
+  CHAIR,
+  CLOCK,
+  DESK,
+  ENTRY,
+  WINDOW,
+  DOOR,
+  thresholdPosition,
   fromHome,
   inHome,
   LANDING,
@@ -14,6 +23,7 @@ import {
   CHILD_SCALE,
   YELLOW,
 } from '../src/level/bedroom.ts';
+import type { Vector } from '../src/level/catalog.ts';
 import { attemptRow, CELL, LAST, REPEAT } from '../src/level/config.ts';
 import { cellAt, createMaze, Edge } from '../src/level/maze.ts';
 import {
@@ -73,7 +83,12 @@ void test('the last room repeats in all directions, with a single fixed way out'
         if (cellAt(plan, x, z).blueDoor) lit.push({ col: x, row: z });
       }
     assert.deepEqual(lit, [door]);
-    const { room: bedroom, direction } = plan.entrance!;
+    const { room: bedroom, direction, pose } = plan.entrance!;
+    const centre = thresholdPosition(door);
+    const [x, , z] = fromHome(pose, [ENTRY.x, 0, ENTRY.z]);
+    assert.ok(Math.hypot(x - centre.x, z - centre.z) < 1e-6);
+    const [face, , front] = fromHome(pose, [DOOR.x, 0, DOOR.z]);
+    assert.ok(Math.abs(face - x) < 1e-6 && (front - z) * direction > 4);
     assert.equal(plan.at(door.col, door.row).north, Edge.doorway);
     assert.equal(plan.at(door.col, door.row + direction * bedroom.length).north, Edge.wall);
     assert.equal(cellAt(plan, door.col, bedroom.z + 1).floor, null);
@@ -81,8 +96,25 @@ void test('the last room repeats in all directions, with a single fixed way out'
   }
 });
 
-async function visit() {
-  const world = createWorld(await createPhysics(), 47);
+void test('the childhood room echoes the view from the starting office', () => {
+  const office = createMaze(47);
+  // Compare angles from the two starting spots, since the rooms and eyes differ in size.
+  const angle = ([x, , z]: Vector) => ARRIVAL_YAW - Math.atan2(ARRIVAL[0] - x, ARRIVAL[2] - z);
+  const clock = cellAt(office, 1, -2).props.find((p) => p.name === 'wallClock')!;
+  const workstation = cellAt(office, -1, -2).props;
+  const desk = workstation.find((p) => p.name === 'desk')!;
+  const chair = workstation.find((p) => p.name === 'chair')!;
+  const window = cellAt(office, -1, -1);
+  assert.equal(window.detail, 'window');
+  assert.ok(Math.abs(angle([DOOR.x, 0, DOOR.z])) < 0.01);
+  assert.ok(Math.abs(angle(CHAIR) - Math.atan2(-CELL + chair.x, 2 * CELL - chair.z)) < 0.06);
+  assert.ok(Math.abs(angle(DESK) - Math.atan2(-CELL + desk.x, 2 * CELL - desk.z)) < 0.06);
+  assert.ok(Math.abs(angle(CLOCK) - Math.atan2(CELL + clock.x, 2 * CELL - clock.z)) < 0.06);
+  assert.ok(Math.abs(angle(WINDOW) - Math.atan2(-1.5 * CELL, CELL)) < 0.06);
+});
+
+async function visit(seed = 47) {
+  const world = createWorld(await createPhysics(), seed);
   const player = world.queryFirst(IsPlayer)!;
   const plan = world.get(FloorPlan)!;
   const { teleport } = playerActions(world);
@@ -176,14 +208,40 @@ void test('walk into the visible blue bedroom and wait for the door to open', as
   }
 });
 
-void test('the idle actor finds the light, waits in the bedroom and walks out onto the landing', async () => {
+void test('the bed leaves the actor a direct approach through the blue door', async () => {
+  const { world, plan, local, tick } = await visit(3);
+  try {
+    for (let i = 0; i < 45 && !plan.bedroom; i++) tick(1);
+    assert.ok(plan.bedroom);
+    assert.ok(Math.abs(local().z - ENTRY.z) < 0.18);
+    tick(3);
+    assert.ok(Math.abs(local().z - ENTRY.z) < 0.18);
+  } finally {
+    world.destroy();
+  }
+});
+
+void test('the idle actor finds the light, watches the rain and walks out onto the landing', async () => {
   const { world, player, plan, tick, local } = await visit();
   try {
     for (let i = 0; i < 65 && !plan.bedroom; i++) tick(1);
     assert.equal(plan.bedroom, true);
     assert.ok(world.get(Revelation)!.since < 1);
-    tick(REST - 2);
-    assert.ok(local().z < 0.3);
+    // The line of sight stays on the glass on the way over and as the landing loads.
+    tick(4);
+    while (world.get(Revelation)!.since < REST - 0.5) {
+      const pose = world.queryFirst(Bedroom)!.get(Bedroom)!;
+      const { yaw, pitch } = player.get(Look)!;
+      const { x, z } = local();
+      const angle = yaw - pose.yaw;
+      const reach = (z - WINDOW[2]) / Math.cos(angle);
+      assert.ok(reach > 0);
+      assert.ok(Math.abs(x - reach * Math.sin(angle) - WINDOW[0]) < 0.6);
+      const height = player.get(Head)!.position[1] + reach * Math.tan(pitch);
+      assert.ok(height > 1.1 && height < 2.34);
+      tick(0.25);
+    }
+    assert.ok(local().z > ENTRY.z + 1 && local().z < WINDOW[2]);
     tick(SWING + 11);
     assert.ok(local().x < -4);
     tick(10);

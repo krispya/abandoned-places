@@ -387,8 +387,8 @@ export const updateRevelation = system((world) => {
     if (glow < 1) world.set(Revelation, { glow: Math.min(1, glow + delta / 0.95) });
     const { pose, room: bedroom } = plan.entrance!;
     const local = inHome(pose, x, z);
-    const depth = ENTRY.z - local.z;
-    const lateral = Math.abs(local.x - ENTRY.x);
+    const depth = ENTRY.x - local.x;
+    const lateral = Math.abs(local.z - ENTRY.z);
     const inside = room.x === bedroom.x && room.z === bedroom.z;
     if (player.get(Stature)!.scale > CHILD_SCALE) {
       const gap = Math.hypot(Math.max(0, lateral - DOOR_WIDTH / 2), depth);

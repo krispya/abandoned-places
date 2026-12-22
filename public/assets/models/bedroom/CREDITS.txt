@@ -7,8 +7,10 @@ https://huggingface.co/datasets/allenai/objaverse
 
 Adapted for Abandoned Places in Blender. Enclosed the room and added a
 window, toys, books, drawings, a throw, a door and an upstairs landing.
-Reworked materials, baked night lighting and repacked the geometry and
-textures for WebGPU.
+Rebuilt the bedroom around the starting office layout, with its school
+chair and wall clock, a writing desk, corkboard, plant and night-light.
+Repositioned the window and furniture, reworked materials, baked the night
+lighting and repacked the geometry and textures for WebGPU.
 
 Gentle Rain from Window.wav by YostPeter
 https://freesound.org/people/YostPeter/sounds/523405/
