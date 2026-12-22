@@ -50,11 +50,15 @@ function target({ entity, height }: Subject) {
 
 function visible({ plan, probes }: Walk, eye: Position, point: Position, subject?: Subject) {
   if (subject) {
-    const room = plan.at(Math.floor(eye.x / CELL), Math.floor(eye.z / CELL)).room;
-    const other = plan.at(Math.floor(point.x / CELL), Math.floor(point.z / CELL)).room;
+    const here = plan.at(Math.floor(eye.x / CELL), Math.floor(eye.z / CELL));
+    const other = plan.at(Math.floor(point.x / CELL), Math.floor(point.z / CELL));
+    const { room } = here;
+    // Under the dome the old room boundaries are gone. Its columns still block the ray.
+    if (room !== other.room && !(here.clear && other.clear && subject.entity.get(Stand)?.dome))
+      return false;
     // Step clear of the jamb before inspecting a copy of the office. The
     // passage is for finding the next door, even with the chair in full view.
-    if (room !== other || (room.attempt !== undefined && room.kind === 'passage')) return false;
+    if (room.attempt !== undefined && room.kind === 'passage') return false;
     if (
       room.kind === 'memory' &&
       Math.min(eye.z - room.z * CELL, (room.z + room.length) * CELL - eye.z) < 0.65
@@ -85,19 +89,25 @@ function notice(
   const { probes, seen } = walk;
   let best: Subject | undefined;
   let most = -Infinity;
-  world.query(R(Transform, Model), Self).each(({ position }, { id }, entity) => {
-    if (Math.abs(position.$0 - eye.x) > 9 || Math.abs(position.$2 - eye.z) > 9) return;
-    const details = entity.has(Stand) ? { height: 0, priority: 6 } : subjects.get(id);
-    const subject = { entity, ...(details ?? { height: 0.2, priority: 0.6 }) };
+  function consider(subject: Subject, reach: number) {
     const p = target(subject)!;
     const d = distance(eye, p);
-    if (d < 1.6 || d > 7.5 || seen.some((other) => distance(other, p) < 3)) return;
+    if (d < 1.6 || d > reach || seen.some((other) => distance(other, p) < 3)) return;
     const facing = Math.cos(bearing(eye, p) - yaw);
     if (facing < 0.22 || Math.abs(p.y - eye.y) > d) return;
     const score = subject.priority + (p.y > 2.2 ? 2 : 0) + facing - Math.abs(d - 4) * 0.24 + roll();
     if (score <= most || !visible(walk, eye, p, subject)) return;
     most = score;
     best = subject;
+  }
+  world.query(R(Transform, Model), Self).each(({ position }, { id }, entity) => {
+    if (Math.abs(position.$0 - eye.x) > 9 || Math.abs(position.$2 - eye.z) > 9) return;
+    const details = entity.has(Stand) ? { height: 0, priority: 6 } : subjects.get(id);
+    consider({ entity, ...(details ?? { height: 0.2, priority: 0.6 }) }, 7.5);
+  });
+  // The plinth is built into the dome, so it has no separate furniture model.
+  world.query(R(Stand), Self).each(({ dome }, entity) => {
+    if (dome) consider({ entity, height: 0, priority: 7 }, 12);
   });
 
   const side = roll() < 0.5 ? -1 : 1;

@@ -812,7 +812,7 @@ export function createDome({ device, quality, color, velocity, depth }: Options)
     /** Writes this frame's dome. Returns whether there is one to draw. */
     update(world: World, view: DomeView) {
       active = false;
-      if (!started && (world.get(Passage)!.attempt >= 3 || world.get(FloorPlan)!.forgets)) {
+      if (!started && (world.get(Passage)!.attempt >= 3 || world.get(FloorPlan)!.hasDomes)) {
         started = true;
         load().catch((error: unknown) => console.warn('The dome is unavailable.', error));
       }

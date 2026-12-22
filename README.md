@@ -10,6 +10,14 @@ To sprint, slide your movement thumb toward the dot above the stick. It expands 
 
 Each visit generates a new layout. Share a route by adding a seed to the URL, like [this office](https://krispya.github.io/abandoned-places/?seed=47). Add `&memory=1` to start at the first copy of the office or `&memory=14` to start where only the chair and clock remain.
 
+## Finding the wings
+
+Follow the brighter white ceiling panels beyond the first few rooms. They lead toward a large waiting room and then to the first attempts at remembering the office. The idle actor follows the same route, with stops to look around.
+
+Try [the waiting room](https://krispya.github.io/abandoned-places/?seed=47&wing=waiting) and walk forward. A second floor of columns and ceiling lights briefly shows through the room. Crossing new ground brings the visions back, especially in open spaces. Standing still or pacing over the same patch lets them fade.
+
+After the yellow doorway, keep going past the room with the flashing lights. The maze opens into high halls on the way to [the dome](https://krispya.github.io/abandoned-places/?seed=47&wing=dome). Watch the figure as you walk around it.
+
 ## The blue doorway
 
 Once you enter the last copy, the same room stretches away in every direction. Blue light spills from one doorway onto the white carpet. Through it you can see a child’s desk on the left and a familiar clock on the right. Walk through or leave the controls alone for the idle actor to find it. Once you’re inside, a wall takes the place of the entrance. Turn left to see the rain on the window.

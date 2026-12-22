@@ -230,7 +230,7 @@ export function createFigure(options: Options) {
     /** Writes this frame's figure. `pixel` is the angle one pixel of the scene covers. */
     update(world: World, pixel: number, { visible: inView }: Pick<Visibility, 'visible'>) {
       visible = shaded = false;
-      if (!started && (world.get(Passage)!.attempt >= 3 || world.get(FloorPlan)!.forgets)) {
+      if (!started && (world.get(Passage)!.attempt >= 3 || world.get(FloorPlan)!.hasDomes)) {
         started = true;
         load().catch((error: unknown) => console.warn('The figure is unavailable.', error));
       }

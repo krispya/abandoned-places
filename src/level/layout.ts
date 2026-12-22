@@ -10,6 +10,12 @@ export const CEILING_HEIGHT = 2.7;
 export const HALL_HEIGHT = 8.4;
 export const Edge = { open: 0, wall: 1, doorway: 2 } as const;
 export type Edge = (typeof Edge)[keyof typeof Edge];
+export const SIDES = [
+  [-1, 0],
+  [1, 0],
+  [0, -1],
+  [0, 1],
+] as const;
 export type Maze = { seed: number; returned?: boolean };
 /** The row ahead of the office where the forgetting starts. */
 export const AHEAD = -3;
@@ -674,7 +680,9 @@ export function createLayout(maze: Maze) {
           };
         if (x === 0 && z === OFFICE_BACK - 1) return { ...site, north: Edge.doorway };
       }
-      if (!forgets) return site;
+      // Beyond the relay the returned maze opens up toward the dome. Leave
+      // the other side intact so the remembering rooms can be found again.
+      if (!forgets && (!maze.returned || finalRoom || z >= -SPAN / 2)) return site;
       // Whoever compares two answers about a place has to be given the same one.
       const key = cellKey(x, z);
       let left = forgotten.get(key);
@@ -697,6 +705,9 @@ export function createLayout(maze: Maze) {
     /** Whether the place has begun to forget. */
     get forgets() {
       return forgets;
+    },
+    get hasDomes() {
+      return forgets || (!!maze.returned && !finalRoom);
     },
     forget() {
       if (finalRoom) {

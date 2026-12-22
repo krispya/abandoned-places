@@ -6,7 +6,7 @@ import { playerActions } from '../../player/actions.ts';
 import { Idle } from '../../actor/traits.ts';
 import { materialList, modelList } from '../../level/catalog.ts';
 import { createPhysics } from '../../physics/context.ts';
-import { createWorld, startInBedroom } from '../../world.ts';
+import { createWorld, startInBedroom, startInWing } from '../../world.ts';
 import { createAudioRig } from '../audio/rig.ts';
 import { Audio } from '../audio/traits.ts';
 import { attachControls } from '../controls.ts';
@@ -46,8 +46,12 @@ async function start() {
     seed && /^\d+$/.test(seed) && Number(seed) <= 0xffffffff ? Number(seed) : undefined
   );
   const memory = Number(params.get('memory'));
+  const wing = params.get('wing');
   if (params.has('bedroom')) {
     startInBedroom(world);
+    world.set(Dream, { wake: 1 });
+  } else if (wing === 'waiting' || wing === 'dome') {
+    startInWing(world, wing);
     world.set(Dream, { wake: 1 });
   } else if (Number.isInteger(memory) && memory > 0 && memory <= LAST + 1) {
     const z = attemptRow(memory - 1) * CELL - 1.2;

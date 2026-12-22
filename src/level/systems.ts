@@ -23,7 +23,7 @@ import { LAST, LOAD_RADIUS } from './config.ts';
 import { chairsOf } from './lamps.ts';
 import { leadsTo } from './loops.ts';
 import { CELL, cellAt, CHUNK_SIZE, DOOR_WIDTH } from './maze.ts';
-import { centre, rand, type Layout, type Room } from './layout.ts';
+import { cellKey, centre, rand, type Layout, type Room } from './layout.ts';
 import { forgottenAt } from './forgotten.ts';
 import {
   Bedroom,
@@ -35,6 +35,7 @@ import {
   Chunk,
   ChunkCells,
   DoorCycle,
+  Exploration,
   Drift,
   IsChunkLoader,
   Outage,
@@ -452,15 +453,51 @@ function forgetting(gone: number) {
 /** How far into the dream each stage of the maze is. */
 const DEPTHS = [0, 0.045, 0.13, 0.27, 0.49, 0.73, 1];
 
-/** A change of scenery is tied to a place. Loops and backtracking never advance a timer. */
+/** The other floor comes through in glimpses. Crossing a wide space brings
+ * it closer quickly. Keep walking down side passages and it finds you there too. */
+function glimpse(
+  walk: TraitRecord<typeof Exploration>,
+  room: Room,
+  col: number,
+  row: number,
+  elapsed: number
+) {
+  if (room.attempt !== undefined || (room.stage === 0 && room.crossings <= 2)) {
+    walk.strength = 0;
+    return 0;
+  }
+  const key = cellKey(col, row);
+  if (!walk.seen.has(key)) {
+    // Keep only the recent walk, even on a maze that runs forever.
+    if (walk.seen.size >= 512) walk.seen.delete(walk.seen.values().next().value!);
+    walk.seen.add(key);
+    const open = room.crossings === 0 || Math.min(room.width, room.length) >= 4;
+    walk.progress += open ? 3 : 1;
+    if (walk.progress >= 6 && elapsed - walk.last >= 8) {
+      walk.last = elapsed;
+      walk.strength = Math.min(1, 0.68 + 0.06 * walk.glimpses + (open ? 0.14 : 0));
+      walk.glimpses++;
+      walk.progress = 0;
+    }
+  }
+  // The dream softens the rise and leaves a longer trace after this pulse.
+  return elapsed - walk.last < 1.35 ? walk.strength : 0;
+}
+
+/** Only new ground can start a vision. Once the maze itself changes, follow its geography. */
 export const updatePassage = system((world) => {
   world
-    .query(Global(Passage), R(Transform, Global(FloorPlan)), IsPlayer)
-    .each((passage, transform, layout) => {
-      const { room } = layout.at(
-        Math.floor(transform.position.$0 / CELL),
-        Math.floor(transform.position.$2 / CELL)
-      );
+    .query(Global(Passage, Exploration), R(Transform, Global(FloorPlan, Time)), IsPlayer)
+    .each((passage, walk, transform, layout, time) => {
+      const col = Math.floor(transform.position.$0 / CELL);
+      const row = Math.floor(transform.position.$2 / CELL);
+      const { room, clear } = layout.at(col, row);
+      if (walk.seed !== layout.seed) {
+        walk.seed = layout.seed;
+        walk.seen.clear();
+        walk.progress = walk.glimpses = walk.strength = 0;
+        walk.last = -Infinity;
+      }
       if (layout.bedroom) {
         passage.room = 0;
         passage.depth = passage.forgetting = 0;
@@ -474,7 +511,9 @@ export const updatePassage = system((world) => {
         ? forgetting(
             forgottenAt(transform.position.$0 / CELL - 0.5, transform.position.$2 / CELL - 0.5)
           )
-        : 0;
+        : clear
+          ? 0
+          : glimpse(walk, room, col, row, time.elapsed);
     });
 });
 

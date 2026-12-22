@@ -10,9 +10,12 @@ import { Activity, LookInput, MoveInput } from './input/traits.ts';
 import { levelActions } from './level/actions.ts';
 import { ARRIVAL, ARRIVAL_YAW, ARRIVAL_PITCH, CHILD_SCALE } from './level/bedroom.ts';
 import { CELL, createMaze } from './level/maze.ts';
+import { centre } from './level/layout.ts';
+import { approaches } from './level/paths.ts';
 import {
   Chroma,
   DoorCycle,
+  Exploration,
   IsChunkLoader,
   Passage,
   FloorPlan,
@@ -38,6 +41,7 @@ export function createWorld(physics: PhysicsContext, seed?: number) {
     Director,
     Dream,
     Passage,
+    Exploration,
     Revelation,
     Stepped,
     DoorCycle,
@@ -66,4 +70,19 @@ export function startInBedroom(world: World) {
   const player = playerActions(world);
   player.teleport(ARRIVAL, ARRIVAL_YAW, ARRIVAL_PITCH);
   player.resize(CHILD_SCALE);
+}
+
+/** Preview the same waiting room or dome a walk from this seed would reach. */
+export function startInWing(world: World, wing: 'waiting' | 'dome') {
+  const level = levelActions(world);
+  if (wing === 'dome') {
+    startInBedroom(world);
+    level.joinLanding(0);
+    level.returnToOffice();
+  }
+  const { hall, dome } = approaches(world.get(FloorPlan)!);
+  const x = dome ? dome.x : (centre(hall.x, hall.width) + 0.5) * CELL;
+  const z = dome ? dome.z + 12 : (hall.z + hall.length - 0.5) * CELL;
+  level.loadAround(x, z, 1);
+  playerActions(world).teleport([x, 0, z], 0);
 }

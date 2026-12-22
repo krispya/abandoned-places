@@ -29,6 +29,8 @@ export function beginWalk(probes: Probes, here: Point, plan: Layout, first: bool
     progress: here,
     stalled: 0,
     followingLight: false,
+    passedHall: false,
+    reachedDome: false,
     alarm: 0,
     flight: 0,
     recover: 0,

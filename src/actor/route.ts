@@ -2,6 +2,7 @@ import type { TraitRecord } from 'koota';
 import { thresholdPosition } from '../level/bedroom.ts';
 import { CELL, cellKey, rand, type Layout } from '../level/layout.ts';
 import { SIDES } from '../level/maze.ts';
+import { approaches } from '../level/paths.ts';
 import type { Probes } from '../physics/queries.ts';
 import type { Time } from '../time/traits.ts';
 import type { Walk } from './traits.ts';
@@ -74,6 +75,19 @@ function route(
   let best: Step | undefined;
   let most = -Infinity;
   const room = plan.at(Math.floor(start.x / CELL), Math.floor(start.z / CELL)).room;
+  let distances: Map<number, number> | undefined;
+  const origin = cellKey(Math.floor(start.x / CELL), Math.floor(start.z / CELL));
+  if (!plan.forgets && room.attempt === undefined && !walk.reachedDome) {
+    const { hall, near, far } = approaches(plan);
+    if (
+      (room.x === hall.x && room.z === hall.z) ||
+      (far.get(origin) ?? Infinity) < (near.get(origin) ?? 0)
+    )
+      walk.passedHall = true;
+    distances = walk.passedHall ? far : near;
+    if (plan.returned && (far.get(origin) ?? Infinity) <= 2) walk.reachedDome = true;
+  }
+  const remaining = distances?.get(origin);
   for (const step of queue) {
     const i = Math.round(step.x / STEP),
       j = Math.round(step.z / STEP);
@@ -91,9 +105,12 @@ function route(
           1.2 * Math.abs(step.x - start.x) +
           (next.kind === 'memory' ? 4 : 0)
         : 0;
+    const steps = distances?.get(cellKey(Math.floor(i / 2), Math.floor(j / 2)));
+    const closer = remaining === undefined ? 0 : remaining - (steps ?? remaining + 3);
     const score = through
       ? -distance(through, step) * 10 - step.depth * 0.1
       : remembered +
+        3.8 * closer +
         away +
         0.45 * step.depth +
         (4 - 2 * mystery) * forward +

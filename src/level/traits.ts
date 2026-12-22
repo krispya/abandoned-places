@@ -31,6 +31,16 @@ export const Passage = trait({
   attempt: -1,
 });
 
+/** Ground covered since waking up. A doorway crossed twice is still one place. */
+export const Exploration = trait(() => ({
+  seed: -1,
+  seen: new Set<number>(),
+  progress: 0,
+  glimpses: 0,
+  last: -Infinity,
+  strength: 0,
+}));
+
 /** Seconds since crossing the blue threshold. Infinity before the crossing. */
 export const Revelation = trait({ since: Infinity, glow: 0, returnedAt: -Infinity });
 /** Owns every model and collider that leaves with the bedroom. */

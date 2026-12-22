@@ -3,6 +3,7 @@ import type { Color, MaterialName, ModelName } from './catalog.ts';
 import type { Descent } from './floors.ts';
 import type { Place } from '../dome/plan.ts';
 import { lampsOf } from './lamps.ts';
+import { approaches } from './paths.ts';
 import { HALL, lightLeft } from './forgotten.ts';
 import { pieceNear } from './stands.ts';
 import { furnish } from './furnishings.ts';
@@ -22,7 +23,7 @@ import {
   CEILING_HEIGHT,
   HALL_HEIGHT,
 } from './layout.ts';
-export { CEILING_HEIGHT, CELL, Edge, HALL_HEIGHT, hash, rand, type Maze } from './layout.ts';
+export { CEILING_HEIGHT, CELL, Edge, HALL_HEIGHT, SIDES, hash, rand, type Maze } from './layout.ts';
 
 export const WALL_THICKNESS = 0.16;
 /** Ordinary wall height, also the guaranteed occluding height below taller ceilings. */
@@ -129,12 +130,6 @@ export type Way = { x: number; z: number; dx: number; dz: number };
 /** A side of a cell: the way to the next one west, east, south or north of it. */
 export const Side = { west: 0, east: 1, south: 2, north: 3 } as const;
 export type Side = (typeof Side)[keyof typeof Side];
-export const SIDES: readonly (readonly [dx: number, dz: number])[] = [
-  [-1, 0],
-  [1, 0],
-  [0, -1],
-  [0, 1],
-];
 
 /** A stretch of the trail of vines, in one cell. */
 export type Vine = {
@@ -547,6 +542,15 @@ function buildCell(layout: Layout, x: number, z: number): Cell {
     lightPanel(cell, room, x, z, layout);
     // A longer throw to the low landing needs a stronger pool of light.
     if (cell.descent) cell.intensity *= 1 + 0.24 * cell.descent.depth;
+    if (
+      cell.light > 0 &&
+      !layout.forgets &&
+      (room.kind === 'bay' || room.kind === 'passage' || room.kind === 'waiting') &&
+      approaches(layout).lamps.has(cellKey(x, z))
+    ) {
+      cell.hue = WHITE_LIGHT;
+      cell.intensity = Math.max(1.35, cell.intensity);
+    }
     if (cell.light > 0 && room.circuit) cell.circuit = room.circuit;
     if (cell.light > 0 && site.reserve) cell.reserve = site.reserve;
     const lamp = lampsOf(layout, room, cell.wear).find(({ col, row }) => col === x && row === z);

@@ -98,7 +98,7 @@ function turned(prop: Prop, quarters: number): Prop {
 
 /** What has been put in a wing for it to stand on. A wing with a dome in it has nothing else. */
 export function pieceIn(layout: Layout, sx: number, sz: number): Piece | undefined {
-  if (!layout.forgets || sz > -1) return undefined;
+  if (!layout.hasDomes || sz > -1) return undefined;
   let kept = pieces.get(layout);
   if (!kept) pieces.set(layout, (kept = new Map()));
   const key = `${sx},${sz}`;
