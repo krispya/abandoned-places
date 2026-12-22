@@ -42,6 +42,8 @@ import {
 } from '../../level/traits.ts';
 import { WorldMatrix } from '../../spatial/traits.ts';
 import { Time } from '../../time/traits.ts';
+import { createDome } from './dome/dome.ts';
+import { createFigure } from './figure.ts';
 import { createContacts } from './contact.ts';
 import { CHUNK_OVERHANG, buildChunkMesh, type Batch } from './geometry.ts';
 import { loadGltf } from './gltf.ts';
@@ -187,6 +189,8 @@ export type RendererContext = {
   models: LoadedModel[];
   drawModels?: ReturnType<typeof createModelBatches>;
   contacts?: ReturnType<typeof createContacts>;
+  figure: ReturnType<typeof createFigure>;
+  dome: ReturnType<typeof createDome>;
   propShadows: ReturnType<typeof createPropShadows>;
   lighting: ReturnType<typeof createLighting>;
   /** The panels that light each cell and the walls in their way, worked out as chunks load. */
@@ -339,6 +343,12 @@ export async function createRenderer(
     WALL_HEIGHT,
     WALL_THICKNESS,
   };
+  const surfaceConstants = {
+    ...lightConstants,
+    PILLAR_HALF_SIZE,
+    HALL_COLUMN,
+    SURFACE_CACHE: Number(!!quality.surfaceCache),
+  };
   const scenePipeline = (singleSided: boolean) =>
     device.createRenderPipeline({
       layout: device.createPipelineLayout({ bindGroupLayouts: [frameLayout, materialLayout] }),
@@ -352,13 +362,10 @@ export async function createRenderer(
         module: sceneModule,
         entryPoint: 'fs',
         constants: {
-          ...lightConstants,
+          ...surfaceConstants,
           WING_SPAN: SPAN,
-          PILLAR_HALF_SIZE,
-          HALL_COLUMN,
           BLOCKER_TAPS: quality.blockerTaps,
           FILTER_TAPS: quality.filterTaps,
-          SURFACE_CACHE: Number(!!quality.surfaceCache),
         },
         targets: sceneTargets,
       },
@@ -455,6 +462,22 @@ export async function createRenderer(
     lamps: createLampTracker(),
     lampShadows,
     propShadows,
+    dome: createDome({
+      device,
+      quality,
+      color: HDR_FORMAT,
+      velocity: VELOCITY_FORMAT,
+      depth: DEPTH_FORMAT,
+    }),
+    figure: createFigure({
+      device,
+      quality,
+      frameLayout,
+      constants: surfaceConstants,
+      color: HDR_FORMAT,
+      velocity: VELOCITY_FORMAT,
+      depth: DEPTH_FORMAT,
+    }),
     television,
     textures,
     createMaterial: createMaterialFactory(device, materialLayout, textures, quality.anisotropy),
@@ -1140,6 +1163,15 @@ export function drawFrame(renderer: RendererContext, world: World) {
   post[13] = cycle.power === 1 && outage.power === 1 ? Math.max(0, time.delta) : 0;
   device.queue.writeBuffer(buffers.post[COMPOSITE]!, 0, post);
 
+  const domed = renderer.dome.update(world, {
+    viewProjection: frame.subarray(0, 16),
+    previousViewProjection: frame.subarray(24, 40),
+    eye: _cameraPosition,
+    screen: [jitterX, jitterY, renderWidth, renderHeight],
+    pixel: (2 * Math.tan(view.fov / 2)) / renderHeight,
+  });
+  renderer.figure.update(world, (2 * Math.tan(view.fov / 2)) / renderHeight, visibility);
+
   const encoder = device.createCommandEncoder();
   frame.set(
     renderer.propShadows.draw(
@@ -1152,6 +1184,7 @@ export function drawFrame(renderer: RendererContext, world: World) {
     ),
     SHADOW_OFFSET
   );
+  if (domed && !settings.debug) renderer.dome.prepare(encoder);
   const lampsNear = gatherLamps(renderer, world);
   renderer.lampShadows.draw(encoder, world, renderer.models, lampsNear);
   if (frame[50] || frame[51]) {
@@ -1217,8 +1250,16 @@ export function drawFrame(renderer: RendererContext, world: World) {
       INSTANCE_FLOATS,
       count * INSTANCE_FLOATS
     );
-  // Draw at the clear depth, after opaque surfaces and alpha-tested leaves.
   if (!settings.debug) {
+    renderer.figure.drawShadow(pass);
+    renderer.figure.draw(pass);
+  }
+  // Draw at the clear depth, after opaque surfaces and alpha-tested leaves. Near a dome its night
+  // is what there is outside of everything.
+  if (domed && !settings.debug) {
+    renderer.dome.draw(pass);
+    pass.setBindGroup(0, renderer.frameBindGroup);
+  } else if (!settings.debug) {
     pass.setPipeline(pipelines.sky);
     pass.setBindGroup(1, renderer.materials[0]!.bindGroup);
     drawFullscreen(pass);

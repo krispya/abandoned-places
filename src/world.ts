@@ -3,11 +3,22 @@ import { Idle } from './actor/traits.ts';
 import { cameraActions } from './camera/actions.ts';
 import { Viewport } from './camera/traits.ts';
 import { Direction, Director } from './director/traits.ts';
+import { Dome } from './dome/traits.ts';
 import { Dream } from './dream/traits.ts';
+import { Figure, Wake } from './figure/traits.ts';
 import { Activity, LookInput, MoveInput } from './input/traits.ts';
 import { levelActions } from './level/actions.ts';
 import { CELL, createMaze } from './level/maze.ts';
-import { Chroma, DoorCycle, IsChunkLoader, Passage, FloorPlan, Outage } from './level/traits.ts';
+import {
+  Chroma,
+  DoorCycle,
+  IsChunkLoader,
+  Passage,
+  FloorPlan,
+  Outage,
+  Revelation,
+  Stepped,
+} from './level/traits.ts';
 import { physicsActions } from './physics/actions.ts';
 import type { PhysicsContext } from './physics/context.ts';
 import { playerActions } from './player/actions.ts';
@@ -26,9 +37,14 @@ export function createWorld(physics: PhysicsContext, seed?: number) {
     Director,
     Dream,
     Passage,
+    Revelation,
+    Stepped,
     DoorCycle,
     Outage,
     Chroma,
+    Figure,
+    Wake,
+    Dome,
     FloorPlan(createMaze(seed))
   );
   world.add(Viewport);

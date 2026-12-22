@@ -1,4 +1,5 @@
 import type { Site } from '../../level/layout.ts';
+import { createAnnouncements, type Announcements } from './announcements.ts';
 import { createRoomSound } from './acoustics.ts';
 import type { Footsteps } from './footsteps.ts';
 
@@ -18,6 +19,7 @@ export type AudioRig = {
   room: ReturnType<typeof createRoomSound>;
   site?: Site;
   footsteps: Footsteps;
+  announcements: Announcements;
   /** One per light, made the first time the world is heard. */
   hums: Hum[] | null;
   /** Footfalls already played. */
@@ -88,6 +90,7 @@ export function createAudioRig(): AudioRig {
     noise,
     room,
     footsteps: { recordings: {}, previous: -1 },
+    announcements: createAnnouncements(),
     duct,
     draft,
     hums: null,

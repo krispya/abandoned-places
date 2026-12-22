@@ -49,6 +49,13 @@ export const cameraActions = createActions((world) => ({
    * Carries every camera that follows target through a half turn about the upright line at x, z,
    * along with its momentum. For when the target is moved that way and nobody should see it.
    */
+  /** Carries the cameras that follow a target along with it, with nothing in between. */
+  carry: (target: Entity, dx: number, dz: number) => {
+    world.query(LagState, Following(target)).each((state) => {
+      state.x.value += dx;
+      state.z.value += dz;
+    });
+  },
   halfTurn: (target: Entity, x: number, z: number) => {
     world.query(Shot, Following(target)).each((shot) => {
       quat.multiply(shot.quaternion, HALF_TURN, shot.quaternion);

@@ -1,4 +1,17 @@
 import common from './common.wgsl?raw';
+import domeCommon from './dome/common.wgsl?raw';
+import domeFigure from './dome/figure.wgsl?raw';
+import domeHall from './dome/hall.wgsl?raw';
+import domeLaid from './dome/laid.wgsl?raw';
+import domeLantern from './dome/lantern.wgsl?raw';
+import domeMotes from './dome/motes.wgsl?raw';
+import domeRose from './dome/rose.wgsl?raw';
+import domeSky from './dome/sky.wgsl?raw';
+import domeUnveil from './dome/unveil.wgsl?raw';
+import field from './figure/field.wgsl?raw';
+import rose from './figure/rose.wgsl?raw';
+import figureSurface from './figure/surface.wgsl?raw';
+import unveil from './figure/unveil.wgsl?raw';
 import forgetting from './forgetting.wgsl?raw';
 import irradiance from './irradiance.wgsl?raw';
 import lampShadows from './lamp-shadows.wgsl?raw';
@@ -25,6 +38,20 @@ export const scene = [
   surfaceCache,
   television,
   volume,
+].join('\n');
+/** The figure is lit as the scene is, and is a program of its own so that nobody waits for it. */
+export const figure = [scene, field, rose, unveil, figureSurface].join('\n');
+/** The dome, its night and the figure under it. The plan goes in ahead of them. */
+export const dome = [
+  domeCommon,
+  domeRose,
+  domeUnveil,
+  domeSky,
+  domeLantern,
+  domeHall,
+  domeFigure,
+  domeLaid,
+  domeMotes,
 ].join('\n');
 export { default as post } from './post.wgsl?raw';
 export { default as cover } from './cover.wgsl?raw';

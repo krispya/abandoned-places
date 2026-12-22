@@ -5,6 +5,7 @@
 //
 // One chair is never wrong. In the last room there is nothing else.
 
+import { LAST } from './config.ts';
 import { quat, vec3, type Quat } from 'math';
 import { type MaterialName, type ModelName, type Tone, type Vector } from './catalog.ts';
 import { CELL, cellKey, hash, rand, type Layout, type Maze, type Room } from './layout.ts';
@@ -17,8 +18,7 @@ const PLAIN = 7;
 const GROWS = 9;
 /** The attempt on which every colour is suddenly the same wrong one. */
 export const WRONG = 10;
-/** The attempt that comes down to the chair. Every one past it is the same. */
-export const LAST = 13;
+export { LAST };
 
 type Finish = { floor: MaterialName; wall: MaterialName; ceiling: MaterialName };
 
@@ -112,7 +112,7 @@ const turned = (prop: Prop): Quat => {
  * The chair at the desk, which it always has right. Of the two it is the one ahead of whoever
  * comes in, measured from the middle of the room.
  */
-const isConstant = (prop: Prop) => prop.name === 'chair' && prop.x > 0;
+export const isConstant = (prop: Prop) => prop.name === 'chair' && prop.x > 0;
 
 /** The drum of a file stands on end. The object's own space has a clock on its back. */
 const UPRIGHT = quat.setAxisAngle(quat.create(), [1, 0, 0], pi / 2);
@@ -349,6 +349,8 @@ export function propsOf(
   row: number,
   office: readonly Kept[]
 ) {
+  // The chair in the last room is gone with the lights.
+  if (layout.revealed && room.attempt! >= LAST) return [];
   let known = recalled.get(room);
   if (!known) recalled.set(room, (known = recall(layout, room, office)));
   const [dx, dz] = [col - room.x - 1, row - room.z - 1];

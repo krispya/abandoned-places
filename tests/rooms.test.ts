@@ -677,33 +677,28 @@ await test('wandering into another wing and returning restores the original drea
   }
 });
 
-await test('the first turn beyond the anteroom starts the abstraction and backtracking restores it', async () => {
+await test('nothing is forgotten until the chair has been reached, and then more the further out you go', async () => {
   const { world, plan, walk, step } = await walkTest(47);
   try {
-    // Out of the office and right, alongside the wall of the next bay.
     for (let row = 0; row >= -3; row--) walk(0, row);
     walk(1, -3);
-    assert.equal(plan.at(2, -3).room.crossings, 2);
-    assert.equal(world.get(Dream)!.forgetting, 0);
-
     walk(2, -3);
-    const target = world.get(Passage)!.forgetting;
-    const entering = world.get(Dream)!;
-    assert.ok(target > 0 && entering.forgetting < target);
-    assert.ok(entering.forgetting > entering.trace && entering.trace > 0);
-    assert.equal(entering.depth, 0);
-    for (let i = 0; i < 300; i++) step(0, 0);
-    const settled = world.get(Dream)!;
-    assert.ok(Math.abs(settled.forgetting - target) < 0.001);
-    assert.ok(Math.abs(settled.trace - target) < 0.003);
-
-    walk(1, -3);
     assert.equal(world.get(Passage)!.forgetting, 0);
-    assert.ok(world.get(Dream)!.forgetting < target);
-    for (let i = 0; i < 150; i++) step(0, 0);
+    const before = cellAt(plan, 4, -52);
+    levelActions(world).forget(plan.at(0, 83).room);
+    assert.notDeepEqual(cellAt(plan, 4, -52), before);
+    // The office is what it holds on to.
+    for (let z = -2; z <= 0; z++)
+      for (let x = -1; x <= 1; x++) assert.equal(plan.at(x, z).forgotten, undefined);
+    playerActions(world).teleport([1.2, 0, -12 * CELL], 0);
+    for (let i = 0; i < 300; i++) step(0, 0);
+    const near = world.get(Passage)!.forgetting;
+    assert.ok(near > 0);
+    assert.ok(Math.abs(world.get(Dream)!.forgetting - near) < 0.01);
+    playerActions(world).teleport([1.2, 0, 1.2], 0);
+    for (let i = 0; i < 300; i++) step(0, 0);
+    assert.equal(world.get(Passage)!.forgetting, 0);
     assert.ok(world.get(Dream)!.forgetting < 0.001);
-    walk(2, -3);
-    assert.equal(world.get(Passage)!.forgetting, target);
   } finally {
     world.destroy();
   }

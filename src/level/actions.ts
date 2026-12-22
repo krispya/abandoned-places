@@ -1,5 +1,17 @@
+import {
+  FIGURE_BASE,
+  FIGURE_HEIGHT,
+  fromDome,
+  ROOM_SOLIDS,
+  SOLIDS,
+  type Place,
+  type Solid,
+} from '../dome/plan.ts';
+import { IsShut } from '../dome/traits.ts';
+import { FIRST_DOME } from './domes.ts';
 import { createActions, Self, type Entity } from 'koota';
 import { quat, vec3, type Quat } from 'math';
+import { Stand } from '../figure/traits.ts';
 import { BoxCollider, DynamicCollider, MeshCollider } from '../physics/traits.ts';
 import { Transform, WorldMatrix } from '../spatial/traits.ts';
 import { BOUNCE_REACH, bounceLight } from './bounce.ts';
@@ -13,7 +25,7 @@ import {
 } from './catalog.ts';
 import { lightSeed } from './flicker.ts';
 import { floorFaces, floorIndices, MAX_DROP } from './floors.ts';
-import { anterooms, type Layout } from './layout.ts';
+import { anterooms, type Layout, type Room } from './layout.ts';
 import {
   CELL,
   CHUNK_CELLS,
@@ -57,6 +69,7 @@ export type PropOptions = {
   drift?: number;
   yaw?: number;
   tips?: boolean;
+  figure?: { top: number; facing: number };
 };
 
 const UP = [0, 1, 0] as const;
@@ -90,12 +103,13 @@ const SAMPLER_LOADS = 96;
 export const levelActions = createActions((world) => {
   // Neighbouring chunks flood their light through the same cells, so one sampler serves
   // every load for as long as the layout stays as it is.
-  let kept: { plan: Layout; anteroom: string; sample: (x: number, z: number) => Cell } | undefined;
+  let kept: { plan: Layout; state: string; sample: (x: number, z: number) => Cell } | undefined;
   let loads = 0;
   function sampler() {
     const plan = world.get(FloorPlan)!;
-    if (kept?.plan !== plan || kept.anteroom !== plan.anteroom || loads >= SAMPLER_LOADS) {
-      kept = { plan, anteroom: plan.anteroom, sample: createSampler(plan) };
+    const state = `${plan.anteroom} ${!!plan.revealed} ${plan.forgets}`;
+    if (kept?.plan !== plan || kept.state !== state || loads >= SAMPLER_LOADS) {
+      kept = { plan, state, sample: createSampler(plan) };
       loads = 0;
     }
     return kept.sample;
@@ -122,6 +136,10 @@ export const levelActions = createActions((world) => {
       );
     if (description.lamp) model.add(FloorLamp);
     if (options.tips) model.add(Topple({ x: position[0], z: position[2], yaw: options.yaw ?? 0 }));
+    if (options.figure) {
+      const { top, facing } = options.figure;
+      model.add(Stand({ position: [position[0], top, position[2]], facing }));
+    }
     if (!solid) return;
     if (description.mass) {
       model.add(DynamicCollider({ mass: description.mass, boxes: description.proxies }));
@@ -141,6 +159,26 @@ export const levelActions = createActions((world) => {
     }
   }
 
+  function spawnSolids(place: Place, solids: readonly Solid[]) {
+    return solids.map(({ at, half, turn }) => {
+      const [x, z] = fromDome(place, at[0], at[2]);
+      return world.spawn(
+        Transform({ position: [x, at[1], z], rotation: yawOf(turn + place.facing) }),
+        BoxCollider({ halfExtents: [...half] })
+      );
+    });
+  }
+
+  function spawnDome(place: Place, chunk: Entity) {
+    const { x, z, facing } = place;
+    const [, top] = FIGURE_BASE;
+    world.spawn(
+      Stand({ position: [x, top, z], facing, height: FIGURE_HEIGHT, dome: true }),
+      InChunk(chunk)
+    );
+    for (const solid of spawnSolids(place, SOLIDS)) solid.add(InChunk(chunk));
+  }
+
   function loadChunk(chunkX: number, chunkZ: number, sample = sampler()) {
     loads++;
     const originX = chunkX * CHUNK_CELLS;
@@ -156,7 +194,7 @@ export const levelActions = createActions((world) => {
       Chunk({ x: chunkX, z: chunkZ }),
       ChunkCells({ cells, ...bounceLight(sample, originX, originZ) })
     );
-    if (!cells.some((c) => c.floor || c.east || c.north)) return chunk;
+    if (!cells.some((c) => c.floor || c.east || c.north || c.clear)) return chunk;
 
     // Flat chunks keep the single slab. In a split-level chunk the controller
     // walks the same treads and planes as the visible floor.
@@ -199,6 +237,8 @@ export const levelActions = createActions((world) => {
           InChunk(chunk)
         );
       }
+
+      if (here.dome) spawnDome(here.dome, chunk);
 
       if (uneven) {
         floorFaces(middleX, middleZ, CELL, here.descent, (_, points) => {
@@ -260,6 +300,27 @@ export const levelActions = createActions((world) => {
     return chunk;
   }
 
+  /** Lays out again the loaded chunks that come out different now. */
+  function refreshRooms() {
+    const sample = sampler();
+    const refresh = Array.from(world.query(Chunk)).filter((entity) => {
+      const { x, z } = entity.get(Chunk)!;
+      return !entity
+        .get(ChunkCells)!
+        .cells.every((cell, i) =>
+          alike(
+            cell,
+            sample(x * CHUNK_CELLS + (i % CHUNK_CELLS), z * CHUNK_CELLS + Math.floor(i / CHUNK_CELLS))
+          )
+        );
+    });
+    for (const entity of refresh) {
+      const { x, z } = entity.get(Chunk)!;
+      entity.destroy();
+      loadChunk(x, z, sample);
+    }
+  }
+
   return {
     loadChunk,
     /** Reapply the generator to the loaded area without resetting the visit. */
@@ -267,6 +328,8 @@ export const levelActions = createActions((world) => {
       const previous = world.get(FloorPlan)!;
       const plan = createMaze(previous.seed);
       for (let i = 0; i < anterooms.indexOf(previous.anteroom); i++) plan.cycleAnteroom();
+      if (previous.revealed) plan.reveal(previous.revealed);
+      if (previous.forgets) plan.forget();
       const loaded = Array.from(world.query(Chunk));
       world.set(FloorPlan, plan);
       const sample = sampler();
@@ -276,6 +339,18 @@ export const levelActions = createActions((world) => {
         entity.destroy();
         loadChunk(x, z, sample);
       }
+    },
+    /**
+     * The chair is gone and the place begins to forget, everywhere at once. None of it can be
+     * seen from the last room, which has no way out now and is not the size it was. Do it in
+     * the dark.
+     */
+    forget(room: Room) {
+      const plan = world.get(FloorPlan)!;
+      plan.reveal(room);
+      plan.forget();
+      for (const solid of spawnSolids(FIRST_DOME, ROOM_SOLIDS)) solid.add(IsShut);
+      refreshRooms();
     },
     cycleAnteroom() {
       const plan = world.get(FloorPlan)!;

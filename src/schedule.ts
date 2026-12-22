@@ -8,14 +8,18 @@ import {
   updateLenses,
 } from './camera/systems.ts';
 import { updateDirection } from './director/systems.ts';
+import { passShadows, swingLamp } from './dome/systems.ts';
 import { updateDream } from './dream/systems.ts';
+import { changeFigure, placeFigure } from './figure/systems.ts';
 import {
+  crossDoors,
   crossFold,
   driftFurniture,
   streamChunks,
   toppleLamps,
   updateDoorCycle,
   updatePassage,
+  updateRevelation,
 } from './level/systems.ts';
 import { createColliders, updateDynamics } from './physics/systems.ts';
 import { updateGait, updateHead, updateLook, updateMovement } from './player/systems.ts';
@@ -32,7 +36,9 @@ const steps = [
   updateMovement,
   updateDynamics,
   crossFold,
+  crossDoors,
   updateDoorCycle,
+  updateRevelation,
   updateGait,
   updateHead,
   updatePassage,
@@ -44,6 +50,10 @@ const steps = [
   updateLenses,
   shakeShots,
   projectViews,
+  placeFigure,
+  changeFigure,
+  swingLamp,
+  passShadows,
   updateWorldMatrices,
 ];
 

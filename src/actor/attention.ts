@@ -1,6 +1,7 @@
 import { R, Self, type Entity, type World } from 'koota';
 import { vec3 } from 'math';
 import type { Direction } from '../director/traits.ts';
+import { Stand } from '../figure/traits.ts';
 import { modelId } from '../level/catalog.ts';
 import { BULB_HEIGHT } from '../level/lamps.ts';
 import { Model } from '../level/traits.ts';
@@ -36,6 +37,11 @@ const subjects = new Map([
 
 function target({ entity, height }: Subject) {
   if (!entity.isAlive()) return;
+  const stand = entity.get(Stand);
+  if (stand) {
+    const [x, y, z] = stand.position;
+    return { x, y: y + stand.height * 0.6, z };
+  }
   const { position, rotation } = entity.get(Transform)!;
   const [x, y, z] = vec3.transformQuat(vec3.create(), [0, height, 0], rotation);
   return { x: x + position[0], y: y + position[1], z: z + position[2] };
@@ -59,7 +65,7 @@ function notice(
   let most = -Infinity;
   world.query(R(Transform, Model), Self).each(({ position }, { id }, entity) => {
     if (Math.abs(position.$0 - eye.x) > 9 || Math.abs(position.$2 - eye.z) > 9) return;
-    const details = subjects.get(id);
+    const details = entity.has(Stand) ? { height: 0, priority: 6, inset: 0 } : subjects.get(id);
     const subject = { entity, ...(details ?? { height: 0.2, priority: 0.6, inset: 0.35 }) };
     const p = target(subject)!;
     const d = distance(eye, p);

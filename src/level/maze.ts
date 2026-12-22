@@ -1,9 +1,12 @@
 import type { Quat } from 'math';
 import type { Color, MaterialName, ModelName } from './catalog.ts';
 import type { Descent } from './floors.ts';
+import type { Place } from '../dome/plan.ts';
 import { lampsOf } from './lamps.ts';
+import { HALL, lightLeft } from './forgotten.ts';
+import { pieceNear } from './stands.ts';
 import { furnish } from './furnishings.ts';
-import { heightOf, LAST, propsOf, surfacesOf, WRONG } from './remembering.ts';
+import { heightOf, LAST, propsOf, surfacesOf, isConstant, WRONG } from './remembering.ts';
 import {
   CELL,
   Edge,
@@ -16,13 +19,14 @@ import {
   type Layout,
   type Room,
   type Site,
+  CEILING_HEIGHT,
+  HALL_HEIGHT,
 } from './layout.ts';
-export { CELL, Edge, hash, rand, type Maze } from './layout.ts';
+export { CEILING_HEIGHT, CELL, Edge, HALL_HEIGHT, hash, rand, type Maze } from './layout.ts';
 
 export const WALL_THICKNESS = 0.16;
 /** Ordinary wall height, also the guaranteed occluding height below taller ceilings. */
 export const WALL_HEIGHT = 3.5;
-export const CEILING_HEIGHT = 2.7;
 export const GARDEN_HEIGHT = 2.56;
 /** Cells along the side of a chunk, the unit the maze is loaded in. */
 export const CHUNK_CELLS = 8;
@@ -30,7 +34,6 @@ export const CHUNK_SIZE = CHUNK_CELLS * CELL;
 export const PANEL_HALF_SIZE = 0.6;
 export const PILLAR_HALF_SIZE = 0.22;
 export const HALL_COLUMN = 0.46;
-export const HALL_HEIGHT = 8.4;
 /** The opening of a doorway, which sits in the middle of its wall. */
 export const DOOR_WIDTH = 1.04;
 export const DOOR_HEIGHT = 2.05;
@@ -62,9 +65,14 @@ export type Prop = {
   drift?: number;
   /** A floor lamp that falls over when somebody walks in. */
   tips?: boolean;
+  /** The figure can be found on this: how high its top is, and the way the figure faces. */
+  figure?: { top: number; facing: number };
 };
 
 export type Cell = {
+  /** Neither floor nor ceiling, though there is ground, and what stands on it if it is the middle of that. */
+  clear?: boolean;
+  dome?: Place;
   /** What stands on the cell's +X edge. */
   east: Edge;
   /** What stands on the cell's +Z edge. */
@@ -180,6 +188,7 @@ export const createMaze = (seed = (Math.random() * 4294967296) >>> 0) => createL
 
 export function ceiling(site: Site, x: number, z: number, layout: Layout) {
   const { room } = site;
+  if (site.clear) return 0;
   if (site.roof) return site.roof;
   switch (room.kind) {
     case 'anteroom':
@@ -381,6 +390,13 @@ function officeOf(layout: Layout) {
   return kept;
 }
 
+/** Where the chair stands in an attempt at the office, in metres, until it is gone. */
+export function chairIn(layout: Layout, room: Room): readonly [x: number, z: number] | undefined {
+  if (layout.revealed) return undefined;
+  const chair = officeOf(layout).find(isConstant)!;
+  return [(room.x + 1.5) * CELL + chair.x, (room.z + 1.5) * CELL + chair.z];
+}
+
 function buildCell(layout: Layout, x: number, z: number): Cell {
   const site = layout.at(x, z);
   const { room, east, north, pillar } = site;
@@ -419,6 +435,33 @@ function buildCell(layout: Layout, x: number, z: number): Cell {
     ceiling: 'ceiling',
     props: [],
   };
+  if (site.clear) {
+    cell.outlook = undefined;
+    cell.clear = true;
+    cell.dome = site.dome;
+    return cell;
+  }
+  const piece = pieceNear(layout, x, z);
+  if (site.forgotten !== undefined && site.forgotten > HALL) {
+    // No longer rooms. Whatever lit them is mostly out, and there is nothing left to furnish.
+    Object.assign(cell, surfacesOf(layout, LAST));
+    cell.outlook = undefined;
+    if (pillar) cell.pillarTop = HALL_HEIGHT;
+    if (piece) {
+      // It has the ground round it to itself.
+      cell.pillar = false;
+      cell.east = cell.north = Edge.open;
+      if (piece.col === x && piece.row === z) cell.props = piece.props;
+    }
+    // One light to come upon it by, a little to one side.
+    const over = piece && x === ((piece.col + 1) & ~1) && z === ((piece.row + 1) & ~1);
+    if (over || lightLeft(layout, x, z)) {
+      cell.light = 1;
+      cell.hue = WHITE_LIGHT;
+      cell.intensity = (cell.height / CEILING_HEIGHT) ** 1.3;
+    }
+    return cell;
+  }
   if (room.attempt !== undefined) {
     const { attempt } = room;
     lightPanel(cell, room, x, z, layout);

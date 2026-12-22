@@ -1,5 +1,11 @@
 import { system } from 'koota';
-import { playFootsteps, updateRoom, updateHums, updateListener } from '../audio/systems.ts';
+import {
+  playAnnouncements,
+  playFootsteps,
+  updateRoom,
+  updateHums,
+  updateListener,
+} from '../audio/systems.ts';
 import {
   governResolution,
   renderWorld,
@@ -18,6 +24,7 @@ const steps = [
   updateRoom,
   updateHums,
   playFootsteps,
+  playAnnouncements,
   updateTelevision,
   renderWorld,
 ];

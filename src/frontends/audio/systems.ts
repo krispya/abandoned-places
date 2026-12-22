@@ -9,6 +9,7 @@ import { DoorCycle, Flicker, FloorPlan, Outage, RectLight } from '../../level/tr
 import { Gait, IsPlayer } from '../../player/traits.ts';
 import { Transform } from '../../spatial/traits.ts';
 import { Time } from '../../time/traits.ts';
+import { announce } from './announcements.ts';
 import { roomSound } from './acoustics.ts';
 import { playStep, selectFloor } from './footsteps.ts';
 import { createHum, playStrike } from './rig.ts';
@@ -97,6 +98,14 @@ export const playFootsteps = system((world) => {
       playStep(rig, gait.amount, rig.steps % 2 === 0);
     }
   });
+});
+
+/** The station that can be heard once the place has begun to forget. */
+export const playAnnouncements = system((world) => {
+  const rig = world.get(Audio);
+  if (rig?.context.state !== 'running') return;
+  const { position } = world.queryFirst(View, IsActive)!.get(View)!;
+  announce(rig, world.get(Time)!.elapsed, world.get(FloorPlan)!.forgets, position);
 });
 
 /** Use the floor under the player, even when the camera lags behind on a stair or threshold. */

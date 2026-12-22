@@ -44,6 +44,8 @@ type Live = {
 function release(renderer: RendererContext, keepModels: boolean) {
   renderer.targets?.destroy();
   renderer.contacts?.destroy();
+  renderer.figure.destroy();
+  renderer.dome.destroy();
   renderer.propShadows.destroy();
   renderer.lampShadows.destroy();
   renderer.lighting.destroy();

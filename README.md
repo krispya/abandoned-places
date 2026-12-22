@@ -32,7 +32,9 @@ Footsteps blend recordings with a synthesized scuff and thud. The floor underfoo
 
 Audio starts on the first click or tap. On iPhones with audio session support, the game uses media volume even in Silent Mode. Each floor loads one small mono MP3 on first contact. The synthesized footsteps play on their own until the recording is ready.
 
-The two files in `public/assets/audio` each contain six walking takes and four heavier takes in 300 ms slots. They were trimmed, filtered and levelled from [mlsulli's carpet footsteps](https://freesound.org/people/mlsulli/sounds/234855/) and SpliceSound's sneakers on tile at a [slow pace](https://freesound.org/people/SpliceSound/sounds/170506/) and a [run](https://freesound.org/people/SpliceSound/sounds/170505/). All three recordings are [CC0](https://creativecommons.org/publicdomain/zero/1.0/).
+`carpet.mp3` and `linoleum.mp3` in `public/assets/audio` each contain six walking takes and four heavier takes in 300 ms slots. They were trimmed, filtered and levelled from [mlsulli's carpet footsteps](https://freesound.org/people/mlsulli/sounds/234855/) and SpliceSound's sneakers on tile at a [slow pace](https://freesound.org/people/SpliceSound/sounds/170506/) and a [run](https://freesound.org/people/SpliceSound/sounds/170505/). All three recordings are [CC0](https://creativecommons.org/publicdomain/zero/1.0/).
+
+The station announcements are spoken by [Piper](https://github.com/OHF-Voice/piper1-gpl)'s `en_US-ljspeech-medium` voice, trained on the public-domain LJ Speech recordings, and made with `scripts/announcements.py`.
 
 Each maze has one television, usually one wing beyond the office. Follow the sound to the next opening. It fades over the last 16 metres of its 48-metre path through the maze. The signal gets clearer as you round each corner.
 
@@ -51,6 +53,14 @@ Light from the TV follows the average color of each film frame. Each light probe
 Every ceiling panel is an area light. When a stretch of floor loads, the game lists for each cell the panels that can reach it. With each panel it lists the walls, doorways and pillars that light could meet on its way to the cell. A pixel reads the list for the cell it is in, so it tests only those. A panel that no part of the cell can see is left off. Both tiers read the same lists, and a change to the floor rebuilds only the cells near it. `src/frontends/webgpu/light-lists.ts` writes the lists and `listedLight` in `shaders/shadows.wgsl` reads them, so the two have to pack a word the same way.
 
 Furniture casts soft shadows from a depth atlas with one view for each panel near the camera. A second map, sixteen times coarser, holds the least depth near each place in the atlas. A surface with nothing between it and its panel finds that out in one lookup. Each pixel turns its shadow samples by its own angle, which trades the banding of a fixed pattern for fine grain.
+
+## Figures and stones
+
+The two scans are Miss Umataka, a clay figure from Japan ([CC0](https://creativecommons.org/publicdomain/zero/1.0/)), and a cast of the Pudicitia, KAS199 in the collection of [SMK](https://open.smk.dk), the National Gallery of Denmark (public domain). `node scripts/figure-forms.mjs` copies the distance fields made from them into `public/assets/figure` and halves them for a phone.
+
+The stones in `public/assets/stones` are packed by `node scripts/bake-stones.mjs` from [ambientCG](https://ambientcg.com) materials, all CC0: Marble009, Marble012, Marble016, Marble026, Onyx002, Granite005A and Plaster001.
+
+The hall and the figure are too much work for a pass with four samples a pixel. On a computer they are worked out beforehand, once for each pixel, and the multisampled pass draws the same shapes with the result laid on them. `shaders/dome/laid.wgsl` does the laying on. At 2560 × 1440 on a Mac this took the slowest moment from 5 frames a second to 60.
 
 ## Quality tiers
 

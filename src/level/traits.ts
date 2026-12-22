@@ -26,7 +26,15 @@ export const Passage = trait({
   room: 1,
   depth: 0,
   forgetting: 0,
+  /** Which try at remembering the office this is, or -1 anywhere else. */
+  attempt: -1,
 });
+
+/** How long ago the chair in the last room was reached and the lights went out over it, in seconds. */
+export const Revelation = trait({ since: Infinity });
+
+/** Where somebody stood a frame ago, on the plan, for telling when they go through a door. */
+export const Stepped = trait({ x: NaN, z: NaN });
 
 /** Vertical motion about a suspended object's rest position. */
 export const Drift = trait({ height: 0, amplitude: 0, phase: 0 });

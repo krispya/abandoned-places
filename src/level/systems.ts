@@ -7,11 +7,15 @@ import { IsPlayer, Look, Velocity } from '../player/traits.ts';
 import { Transform } from '../spatial/traits.ts';
 import { Time } from '../time/traits.ts';
 import { levelActions } from './actions.ts';
-import { LOAD_RADIUS } from './config.ts';
+import { DARK, LOAD_RADIUS } from './config.ts';
 import { chairsOf } from './lamps.ts';
-import { CELL, cellAt, CHUNK_SIZE } from './maze.ts';
+import { leadsTo } from './loops.ts';
+import { CELL, cellAt, chairIn, CHUNK_SIZE } from './maze.ts';
+import { LAST } from './remembering.ts';
 import { centre, rand, type Layout, type Room } from './layout.ts';
+import { forgottenAt } from './forgotten.ts';
 import {
+  Stepped,
   Chroma,
   Chunk,
   ChunkCells,
@@ -20,6 +24,7 @@ import {
   IsChunkLoader,
   Outage,
   Passage,
+  Revelation,
   FloorPlan,
   Topple,
 } from './traits.ts';
@@ -257,28 +262,85 @@ export const updateDoorCycle = system((world) => {
     });
 });
 
-// The first turn gives a glimpse of the other floor. Between thresholds
-// progressively more of it lingers, even in the office wing.
-const STAGES = [
-  { depth: 0, quiet: 0, threshold: 0.48 },
-  { depth: 0.045, quiet: 0.29, threshold: 0.73 },
-  { depth: 0.13, quiet: 0.32, threshold: 0.8 },
-  { depth: 0.27, quiet: 0.35, threshold: 0.85 },
-  { depth: 0.49, quiet: 0.38, threshold: 0.9 },
-  { depth: 0.73, quiet: 0.41, threshold: 0.95 },
-  { depth: 1, quiet: 0.44, threshold: 1 },
-];
+/** How near the chair is near enough, in metres. */
+const REACHED = 1.3;
 
-function forgetting(room: Room) {
-  const { stage, crossings, attempt } = room;
-  // What it tries to remember is changed already, and nothing else shows through.
-  if (attempt !== undefined) return 0;
-  const { quiet, threshold } = STAGES[stage]!;
-  if (stage !== 0) return crossings % 4 === 0 ? threshold : quiet;
-  if (crossings <= 1) return 0;
-  if (crossings % 3 === 2) return crossings === 2 ? threshold : 0.68;
-  return Math.min(0.27, 0.16 + 0.06 * (crossings - 3));
+/**
+ * In the last room behind the office there is only the chair. When somebody comes up to it the
+ * power fails. What comes back is the room, or its paper and its doors, round something that was
+ * there before it, and the place has begun to forget.
+ */
+export const updateRevelation = system((world) => {
+  world
+    .query(R(Transform, Global(FloorPlan, Time)), Global(Revelation, DoorCycle), IsPlayer)
+    .each(({ position }, plan, { delta }, revelation, cycle) => {
+      const x = position.$0;
+      const z = position.$2;
+      revelation.since += delta;
+      if (revelation.since < DARK) {
+        cycle.locked = true;
+        cycle.power = DIM_POWER;
+        // A few frames of darkness first, then nobody sees it change.
+        if (revelation.since >= 0.1 && !plan.forgets)
+          levelActions(world).forget(plan.at(Math.floor(x / CELL), Math.floor(z / CELL)).room);
+        return;
+      }
+      if (plan.forgets) return;
+      const { room } = plan.at(Math.floor(x / CELL), Math.floor(z / CELL));
+      if (room.kind !== 'memory' || room.attempt !== LAST) return;
+      const chair = chairIn(plan, room);
+      if (chair && Math.hypot(chair[0] - x, chair[1] - z) < REACHED) revelation.since = 0;
+    });
+});
+
+/** Anything longer than this in a frame was not walked. */
+const STRIDE = 0.8;
+
+/** Takes whoever goes through a door that leads somewhere else there, mid stride. */
+export const crossDoors = system((world) => {
+  world
+    .query(
+      Transform,
+      Global(Stepped),
+      R(Character, Global(Physics), Global(FloorPlan)),
+      IsPlayer,
+      Self
+    )
+    .each((transform, stepped, body, physics, layout, entity) => {
+      const { $0: x, $1: y, $2: z } = transform.position;
+      const { x: wasX, z: wasZ } = stepped;
+      stepped.x = x;
+      stepped.z = z;
+      if (!layout.forgets || !(Math.hypot(x - wasX, z - wasZ) < STRIDE)) return;
+      const [col, row] = [Math.floor(x / CELL), Math.floor(z / CELL)];
+      const [wasCol, wasRow] = [Math.floor(wasX / CELL), Math.floor(wasZ / CELL)];
+      if ((col === wasCol) === (row === wasRow)) return;
+      const way =
+        row === wasRow
+          ? leadsTo(layout, Math.min(col, wasCol), row, 0, col - wasCol)
+          : leadsTo(layout, col, Math.min(row, wasRow), 1, row - wasRow);
+      if (!way) return;
+      const [dx, dz] = [way[0] * CELL, way[1] * CELL];
+      const next: [number, number, number] = [x + dx, y, z + dz];
+      levelActions(world).loadAround(next[0], next[2], 1);
+      placeCharacter(physics, body, next);
+      transform.position.write(next);
+      cameraActions(world).carry(entity, dx, dz);
+      stepped.x = next[0];
+      stepped.z = next[2];
+    });
+});
+
+/**
+ * The place shows through itself most where it is halfway between one thing and another. Where
+ * nothing is left of the rooms there is nothing left to see through.
+ */
+function forgetting(gone: number) {
+  return 2.6 * gone * (1 - gone);
 }
+
+/** How far into the dream each stage of the maze is. */
+const DEPTHS = [0, 0.045, 0.13, 0.27, 0.49, 0.73, 1];
 
 /** A change of scenery is tied to a place. Loops and backtracking never advance a timer. */
 export const updatePassage = system((world) => {
@@ -290,8 +352,13 @@ export const updatePassage = system((world) => {
         Math.floor(transform.position.$2 / CELL)
       );
       passage.room = room.stage + 1;
-      passage.depth = STAGES[room.stage]!.depth;
-      passage.forgetting = forgetting(room);
+      passage.attempt = room.attempt ?? -1;
+      passage.depth = DEPTHS[room.stage]!;
+      passage.forgetting = layout.forgets
+        ? forgetting(
+            forgottenAt(transform.position.$0 / CELL - 0.5, transform.position.$2 / CELL - 0.5)
+          )
+        : 0;
     });
 });
 

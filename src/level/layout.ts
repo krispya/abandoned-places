@@ -1,12 +1,17 @@
+import { CELL, FIRST_ATTEMPT, REPEAT, SPAN } from './config.ts';
+import { forget } from './forgotten.ts';
+import type { Place } from '../dome/plan.ts';
 import { shapeRoom, type Descent } from './floors.ts';
+export { CELL, FIRST_ATTEMPT, REPEAT, SPAN };
 
-/** Metres along the side of a cell, or four ceiling tiles. */
-export const CELL = 2.4;
-/** The plan is generated in squares, with shared openings decided by the edge owner. */
-export const SPAN = 20;
+/** A ceiling at its usual height, and the ceiling of a hall. */
+export const CEILING_HEIGHT = 2.7;
+export const HALL_HEIGHT = 8.4;
 export const Edge = { open: 0, wall: 1, doorway: 2 } as const;
 export type Edge = (typeof Edge)[keyof typeof Edge];
 export type Maze = { seed: number };
+/** The row ahead of the office where the forgetting starts. */
+export const AHEAD = -3;
 export const cellKey = (x: number, z: number) => (x + 33554432) * 67108864 + (z + 33554432);
 
 // The same mixing function the shaders use, so both can tell the same lies about a place
@@ -74,6 +79,13 @@ export type Site = {
   reserve?: number;
   descent?: Descent;
   roof?: number;
+  /** How much of it is forgotten, once the place has begun to forget. */
+  forgotten?: number;
+  /** Past being rooms: one high hall, its ceiling all the way up. */
+  hall?: boolean;
+  /** Neither floor nor ceiling is left. `dome` is what stands there, on the cell it is centred on. */
+  clear?: boolean;
+  dome?: Place;
 };
 export const sector = (cell: number) => Math.floor((cell + SPAN / 2) / SPAN);
 export const centre = (start: number, size: number) => start + Math.floor(size / 2);
@@ -81,12 +93,8 @@ export const centre = (start: number, size: number) => start + Math.floor(size /
 export const underPanel = (room: Room, x: number, z: number) =>
   x === 2 * Math.round(centre(room.x, room.width) / 2) &&
   z === 2 * Math.round(centre(room.z, room.length) / 2);
-/** Behind the office, a room of three cells and the corridor beside it, along each side. */
-export const REPEAT = 4;
 /** Whether a wing is one of those where the place remembers. They widen as they go back. */
 const remembers = (sx: number, sz: number) => sz >= 2 && Math.abs(sx) < sz;
-/** The first row of them. */
-export const FIRST_ATTEMPT = 2 * SPAN - SPAN / 2;
 type Link = {
   a: Room;
   b: Room;
@@ -523,6 +531,10 @@ function buildWing(maze: Maze, sx: number, sz: number, anteroom: Anteroom, place
 export function createLayout(maze: Maze) {
   const cache = new Map<string, ReturnType<typeof buildWing>>();
   let anteroom: Anteroom = 'empty';
+  /** The last room, once the chair in it has gone and something else stands there. */
+  let revealed: Room | undefined;
+  let forgets = false;
+  const forgotten = new Map<number, { from: Site; site: Site }>();
   // One set in the entire maze. Try the office wing one time in five.
   // Otherwise try the adjacent wings in seed order, with the diagonals as
   // a fallback. Pick before streaming, so approaching from a different side
@@ -571,12 +583,41 @@ export function createLayout(maze: Maze) {
     lastZ = sz;
     return plan;
   }
+  const remembered = (x: number, z: number) => wing(sector(x), sector(z)).at(x, z);
   return {
     seed: maze.seed,
     wing,
-    at: (x: number, z: number) => wing(sector(x), sector(z)).at(x, z),
+    /** As it was before anything was forgotten. */
+    remembered,
+    /** As it is now, with whatever has been forgotten gone. */
+    at(x: number, z: number): Site {
+      const site = remembered(x, z);
+      if (!forgets) return site;
+      // Whoever compares two answers about a place has to be given the same one.
+      const key = cellKey(x, z);
+      let left = forgotten.get(key);
+      if (left?.from !== site) {
+        left = { from: site, site: forget(maze, site, x, z, remembered) };
+        if (forgotten.size > 40000) forgotten.clear();
+        forgotten.set(key, left);
+      }
+      return left.site;
+    },
     get anteroom() {
       return anteroom;
+    },
+    get revealed() {
+      return revealed;
+    },
+    reveal(room: Room) {
+      revealed = room;
+    },
+    /** Whether the place has begun to forget. */
+    get forgets() {
+      return forgets;
+    },
+    forget() {
+      forgets = true;
     },
     cycleAnteroom() {
       anteroom = anterooms[(anterooms.indexOf(anteroom) + 1) % anterooms.length]!;

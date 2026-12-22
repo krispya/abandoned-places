@@ -1,9 +1,13 @@
 import type { World } from 'koota';
 import { directorActions } from '../../director/actions.ts';
 import { Direction } from '../../director/traits.ts';
+import { Dome } from '../../dome/traits.ts';
 import { Dream } from '../../dream/traits.ts';
+import { Figure, Stand } from '../../figure/traits.ts';
 import { MoveInput } from '../../input/traits.ts';
-import { FloorPlan, Passage } from '../../level/traits.ts';
+import { FloorPlan, Passage, Revelation } from '../../level/traits.ts';
+import { domeIn, LAST_DOOR } from '../../level/domes.ts';
+import { pieceIn } from '../../level/stands.ts';
 import { lampsOf } from '../../level/lamps.ts';
 import { CELL, cellAt } from '../../level/maze.ts';
 import { centre, FIRST_ATTEMPT, REPEAT } from '../../level/layout.ts';
@@ -48,6 +52,21 @@ export function exposeDebug(world: World, renderer: RendererContext) {
         }
         return undefined;
       },
+      forget: () => levelActions(world).forget(world.get(FloorPlan)!.at(0, LAST_DOOR + 2).room),
+      dome: () => world.get(Dome),
+      /** Stands in front of a dome or a stand, by where it is on the plan. */
+      go: (x: number, z: number, tx: number, tz: number) => {
+        levelActions(world).loadAround(x, z, 2);
+        playerActions(world).teleport([x, 0, z], Math.atan2(x - tx, z - tz));
+      },
+      piece: (sx: number, sz: number) => pieceIn(world.get(FloorPlan)!, sx, sz),
+      domeIn: (sx: number, sz: number) => {
+        const plan = world.get(FloorPlan)!;
+        return domeIn(plan, sx, sz, plan.remembered);
+      },
+      revelation: () => world.get(Revelation),
+      stands: () => Array.from(world.query(Stand)).map((entity) => [...entity.get(Stand)!.position]),
+      figure: () => world.get(Figure),
       /** Stands in the door of an attempt to remember the office, facing in. */
       attempt: (number: number) => {
         const row = FIRST_ATTEMPT + REPEAT * number;
