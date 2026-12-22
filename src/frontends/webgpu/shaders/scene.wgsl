@@ -59,6 +59,7 @@ struct Frame {
   lamps: array<vec4f, LAMPS>, // the nearest floor lamps: the bulb, and its power
   lampAxes: array<vec4f, LAMPS>, // which way each one's top points, and how much its shadows show
   lampGlows: array<vec4f, LAMPS>, // the light that comes through its shade
+  home: vec4f, // threshold xz, light or door swing, seconds in the bedroom (negative outside)
 };
 
 const LAMPS = 6;
@@ -445,9 +446,9 @@ fn fs(in: VertexOut, @builtin(front_facing) front: bool) -> SceneOutput {
   let roughSample = textureSampleGrad(roughTexture, surfaceSampler, uv, dx, dy);
   let aoSample = textureSampleGrad(aoTexture, surfaceSampler, uv, dx, dy);
 
-  if (material.detail.x >= 12.0) {
-    let colour = waterworks(in.worldPos, in.normal, material.detail.x);
-    return sceneOutput(in, colour * frame.params.x * frame.anteroom.y);
+  if (material.detail.x == 12.0) { return sceneOutput(in, throughBlue(in.worldPos)); }
+  if (material.detail.x >= 13.0) {
+    return sceneOutput(in, homeSurface(in.worldPos, in.normal, colorSample.rgb*material.tint.rgb, material.detail.x));
   }
   let colorMap = mix(material.average.rgb, colorSample.rgb, material.detail.y);
   let roughMap = clamp(dot(roughSample, material.roughMask) * material.params.x, 0.045, 1.0);
@@ -667,5 +668,6 @@ fn fs(in: VertexOut, @builtin(front_facing) front: bool) -> SceneOutput {
   let mist = select(HALL_FOG, vec3f(0), debug > 0.5);
   color = mix(mist * roomPower, color, haze);
   if (inside) { color = mix(picture * haze,color,doorLight.y); }
+  if (frame.home.z>0.0 && frame.home.w<0.0) { color += blueSpill(in.worldPos); }
   return sceneOutput(in, color * lightScale);
 }

@@ -27,12 +27,11 @@ export function beginWalk(probes: Probes, here: Point, plan: Layout, first: bool
     anteroom: plan.anteroom,
     progress: here,
     stalled: 0,
-    returning: false,
+    followingLight: false,
     alarm: 0,
     flight: 0,
     recover: 0,
     run: 0,
-    watch: 0,
   };
 }
 export type Walk = ReturnType<typeof beginWalk>;

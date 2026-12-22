@@ -16,7 +16,7 @@ import {
   SPRINT_SPEED,
   WALK_SPEED,
 } from './config.ts';
-import { Gait, Head, IsPlayer, Look, Velocity } from './traits.ts';
+import { Gait, Head, IsPlayer, Look, Stature, Velocity } from './traits.ts';
 
 const _rotation = quat.create();
 const _before = vec3.create();
@@ -49,10 +49,10 @@ export const updateMovement = system((world) => {
     .query(
       Transform,
       Velocity,
-      R(Look, Character, Global(Physics), Global(MoveInput), Global(Time)),
+      R(Look, Character, Stature, Global(Physics), Global(MoveInput), Global(Time)),
       IsPlayer
     )
-    .each((transform, velocity, look, character, physics, input, time) => {
+    .each((transform, velocity, look, character, stature, physics, input, time) => {
       if (time.delta <= 0) return;
 
       // Forward is -Z at a yaw of zero
@@ -63,7 +63,7 @@ export const updateMovement = system((world) => {
       const length = Math.hypot(directionX, directionZ);
       const scale = length > 1 ? 1 / length : 1;
       const run = guide?.run ?? (input.sprint && input.y > 0 ? 1 : 0);
-      const speed = WALK_SPEED + (SPRINT_SPEED - WALK_SPEED) * run;
+      const speed = (WALK_SPEED + (SPRINT_SPEED - WALK_SPEED) * run) * Math.sqrt(stature.scale);
       const wishX = directionX * scale * speed;
       const wishZ = directionZ * scale * speed;
 
@@ -84,23 +84,25 @@ export const updateMovement = system((world) => {
 
 /** Advances the walk cycle by the ground the body covers. */
 export const updateGait = system((world) => {
-  world.query(Gait, R(Velocity, Global(Time)), IsPlayer).each((gait, velocity, time) => {
-    const speed = Math.hypot(velocity.value.$0, velocity.value.$2);
-    const target = Math.min(speed / WALK_SPEED, 2.2);
-    gait.amount += (target - gait.amount) * (1 - Math.exp(-8 * time.delta));
+  world
+    .query(Gait, R(Velocity, Stature, Global(Time)), IsPlayer)
+    .each((gait, velocity, stature, time) => {
+      const speed = Math.hypot(velocity.value.$0, velocity.value.$2);
+      const target = Math.min(speed / WALK_SPEED, 2.2);
+      gait.amount += (target - gait.amount) * (1 - Math.exp(-8 * time.delta));
 
-    // Steps lengthen with speed: about 0.8 m at a walk and 1 m at a run
-    const stride = 0.62 + 0.12 * speed;
-    gait.phase += (speed * time.delta) / stride;
-    gait.steps = Math.floor(gait.phase);
-  });
+      // Steps lengthen with speed: about 0.8 m at a walk and 1 m at a run
+      const stride = 0.62 * stature.scale + 0.12 * speed;
+      gait.phase += (speed * time.delta) / stride;
+      gait.steps = Math.floor(gait.phase);
+    });
 });
 
 /** Places the eyes: on a neck that pivots, carried by a body that bobs, sways and breathes. */
 export const updateHead = system((world) => {
   world
-    .query(Head, R(Transform, Look, Gait, Global(Time)), IsPlayer)
-    .each((head, transform, look, gait, time) => {
+    .query(Head, R(Transform, Look, Gait, Stature, Global(Time)), IsPlayer)
+    .each((head, transform, look, gait, stature, time) => {
       const walk = Math.min(gait.amount, 1.6);
       const step = gait.phase * Math.PI * 2;
       const stride = gait.phase * Math.PI;
@@ -122,9 +124,9 @@ export const updateHead = system((world) => {
       vec3.rotateY(_eye, _eye, [0, 0, 0], look.yaw);
       const reach = vec3.transformQuat(_reach, [0, EYE_UP, -EYE_FORWARD], _rotation);
       head.position.write([
-        transform.position.$0 + _eye[0] + reach[0],
-        transform.position.$1 + NECK_HEIGHT + bob + lift + reach[1],
-        transform.position.$2 + _eye[2] + reach[2],
+        transform.position.$0 + (_eye[0] + reach[0]) * stature.scale,
+        transform.position.$1 + (NECK_HEIGHT + bob + lift + reach[1]) * stature.scale,
+        transform.position.$2 + (_eye[2] + reach[2]) * stature.scale,
       ]);
       head.rotation.write(_rotation);
     });

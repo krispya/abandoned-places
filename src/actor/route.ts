@@ -1,4 +1,5 @@
 import type { TraitRecord } from 'koota';
+import { thresholdPosition } from '../level/bedroom.ts';
 import { CELL, cellKey, rand, type Layout } from '../level/layout.ts';
 import { SIDES } from '../level/maze.ts';
 import type { Probes } from '../physics/queries.ts';
@@ -61,6 +62,8 @@ function route(
   let best: Step | undefined;
   let most = -Infinity;
   const room = plan.at(Math.floor(start.x / CELL), Math.floor(start.z / CELL)).room;
+  const door = plan.blueDoor && thresholdPosition(plan.blueDoor);
+  const through = door && { x: door.x, z: door.z + ((start.z < door.z ? 1 : -1) * CELL) / 2 };
   for (const step of queue) {
     const i = Math.round(step.x / STEP),
       j = Math.round(step.z / STEP);
@@ -74,18 +77,19 @@ function route(
     const forward = step.alignment ?? 0;
     const remembered =
       room.attempt !== undefined && !plan.forgets
-        ? 2.4 * (step.z - start.z) * (walk.returning ? -1 : 1) -
+        ? 2.4 * (step.z - start.z) -
           1.2 * Math.abs(step.x - start.x) +
           (next.kind === 'memory' ? 4 : 0)
         : 0;
-    const score =
-      remembered +
-      away +
-      0.45 * step.depth +
-      (4 - 2 * mystery) * forward +
-      (next === room ? 0 : 2 + 4 * mystery) -
-      Math.min(10, step.retraced * 1.8) +
-      4 * rand(plan, i, j, turn + 1);
+    const score = through
+      ? -distance(through, step) * 10 - step.depth * 0.1
+      : remembered +
+        away +
+        0.45 * step.depth +
+        (4 - 2 * mystery) * forward +
+        (next === room ? 0 : 2 + 4 * mystery) -
+        Math.min(10, step.retraced * 1.8) +
+        4 * rand(plan, i, j, turn + 1);
     if (score > most) {
       most = score;
       best = step;

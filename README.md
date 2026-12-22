@@ -10,6 +10,14 @@ To sprint, slide your movement thumb toward the dot above the stick. It expands 
 
 Each visit generates a new layout. Share a route by adding a seed to the URL, like [this office](https://krispya.github.io/abandoned-places/?seed=47). Add `&memory=1` to start at the first copy of the office or `&memory=14` to start where only the chair and clock remain.
 
+## The blue doorway
+
+Once you enter the last copy, the same room stretches away in every direction. One door begins to glow blue as you explore. It stays where it first appeared. Walk through it or leave the controls alone for the idle actor to find it.
+
+Use [the bedroom shortcut](https://krispya.github.io/abandoned-places/?bedroom) to start at child height. Click or tap for sound. After 12 seconds the latch clicks and the door opens onto the upstairs landing.
+
+The bedroom adapts Jorge Andres's [Child's room (day) - House - Room](https://sketchfab.com/3d-models/childs-room-day-house-room-058be6d2c1094a258099179f6a244564) from Sketchfab under [CC BY 4.0](https://creativecommons.org/licenses/by/4.0/), retrieved via [Objaverse](https://huggingface.co/datasets/allenai/objaverse). The Blender adaptation encloses the room, adds toys, a window, a moving door and the landing, and bakes the night lighting into a shared texture. The window shader animates drops on the glass. The sound at the window loops a filtered excerpt of YostPeter's [Gentle Rain from Window](https://freesound.org/people/YostPeter/sounds/523405/) ([CC0](https://creativecommons.org/publicdomain/zero/1.0/)).
+
 ## Idle walks
 
 Leave the controls alone for 2 seconds after the loading screen clears and the character starts looking around. Their gaze moves slowly at first, then their turns and footsteps ease up to full speed over 2.5 seconds. They glance at some objects in passing, often leaving them off-center, and step aside to study others from a different angle.

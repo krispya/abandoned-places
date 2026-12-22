@@ -19,7 +19,6 @@ import {
 } from '../../level/maze.ts';
 import type { ChunkPlan } from '../../level/traits.ts';
 import { CASING, doorFrame, type Joins, Sides, upright } from './bevels.ts';
-import { aqueducts } from './aqueducts.ts';
 import { VERTEX_FLOATS } from './gpu.ts';
 import type { Wall } from './visibility.ts';
 
@@ -294,9 +293,11 @@ export function buildChunkMesh(
     const z = (cz * CHUNK_CELLS + Math.floor(i / CHUNK_CELLS) + 0.5) * CELL;
     folded = cell.fold;
     const floor = cell.floor;
-    if (cell.broken) {
-      if (cell.broken === 'opening') aqueducts(x, z, floorFace);
-    } else if (floor && cell.descent) {
+    if (cell.blueDoor) {
+      for (const sign of [-1, 1])
+        face('blueDoor', [x, DOOR_HEIGHT / 2, z + half], 2, sign, DOOR_WIDTH / 2, DOOR_HEIGHT / 2);
+    }
+    if (floor && cell.descent) {
       floorFaces(x, z, CELL, cell.descent, (surface, points) => {
         const material = surface === 'edge' ? 'trim' : surface === 'riser' ? 'panelling' : floor;
         floorFace(material, points);

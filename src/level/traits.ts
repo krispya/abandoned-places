@@ -30,8 +30,10 @@ export const Passage = trait({
   attempt: -1,
 });
 
-/** Elapsed blackout and recovery, or Infinity at rest. The waterfall uses just the last beat. */
-export const Revelation = trait({ since: Infinity, leaving: false });
+/** Seconds since crossing the blue threshold. Infinity before the crossing. */
+export const Revelation = trait({ since: Infinity, glow: 0 });
+export const BedroomDoor = trait();
+export const DoorStop = trait();
 
 /** Where somebody stood a frame ago, on the plan, for telling when they go through a door. */
 export const Stepped = trait({ x: NaN, z: NaN });

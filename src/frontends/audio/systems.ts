@@ -1,4 +1,3 @@
-import { hearWater } from './water.ts';
 import { Global, R, Self, system } from 'koota';
 import { vec3 } from 'math';
 import { IsActive, View } from '../../camera/traits.ts';
@@ -6,10 +5,11 @@ import { Dream } from '../../dream/traits.ts';
 import { flickerAt } from '../../level/flicker.ts';
 import { centre } from '../../level/layout.ts';
 import { CELL, cellAt } from '../../level/maze.ts';
-import { DoorCycle, Flicker, FloorPlan, Outage, RectLight } from '../../level/traits.ts';
+import { DoorCycle, Flicker, FloorPlan, Outage, RectLight, Revelation } from '../../level/traits.ts';
 import { Gait, IsPlayer } from '../../player/traits.ts';
 import { Transform } from '../../spatial/traits.ts';
 import { Time } from '../../time/traits.ts';
+import { hearBedroom, loadRain } from './bedroom.ts';
 import { announce } from './announcements.ts';
 import { roomSound } from './acoustics.ts';
 import { playStep, selectFloor } from './footsteps.ts';
@@ -52,12 +52,12 @@ export const updateHums = system((world) => {
   const { elapsed } = world.get(Time)!;
   const { power, locked } = world.get(DoorCycle)!;
   const outage = world.get(Outage)!;
-  const [x, y, z] = world.queryFirst(View, IsActive)!.get(View)!.position;
+  const [x, , z] = world.queryFirst(View, IsActive)!.get(View)!.position;
   const hums = (rig.hums ??= []);
   let count = 0;
   world.query(R(Transform, RectLight), Self).each((transform, light, entity) => {
     const p = transform.position;
-    const distance = Math.hypot(p.$0 - x, Math.min(0, y), p.$2 - z);
+    const distance = Math.hypot(p.$0 - x, p.$2 - z);
     if (distance >= 8) return;
     const seed = entity.get(Flicker)?.seed;
     const hum = (hums[count++] ??= createHum(rig, p.read(), seed !== undefined));
@@ -114,6 +114,11 @@ export const updateRoom = system((world) => {
   const rig = world.get(Audio);
   if (rig?.context.state !== 'running') return;
   const plan = world.get(FloorPlan)!;
+  if (plan.bedroom) {
+    hearBedroom(rig, world.get(Revelation)!.since, world.get(Time)!.delta);
+    return;
+  }
+  if (plan.finalRoom) rig.rain ??= loadRain(rig.context);
   const now = rig.context.currentTime;
   const { breath } = world.get(Dream)!;
   world.query(R(Transform), IsPlayer).each(({ position }) => {
@@ -136,12 +141,6 @@ export const updateRoom = system((world) => {
     }
     const { room } = site;
     let wind = 0;
-    if (plan.sealed) {
-      wind = hearWater(rig, x, position.$1, z);
-    } else if (rig.water) {
-      rig.water.flow.gain.setTargetAtTime(0, now, 0.35);
-      rig.water.fall.gain.setTargetAtTime(0, now, 0.45);
-    }
     if (room.kind === 'garden') {
       const dx = x - (centre(room.x, room.width) + 0.5) * CELL;
       const dz = z - (centre(room.z, room.length) + 0.5) * CELL;

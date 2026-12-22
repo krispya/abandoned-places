@@ -1,4 +1,6 @@
 import wasm from 'tumble.js/tumble.wasm?url';
+import { Dream } from '../../dream/traits.ts';
+import { Revelation } from '../../level/traits.ts';
 import { levelActions } from '../../level/actions.ts';
 import { attemptRow, CELL, LAST } from '../../level/config.ts';
 import { playerActions } from '../../player/actions.ts';
@@ -38,13 +40,17 @@ async function start() {
   if (renderer.quality.sharpTextures === 'all') void renderer.textures.sharpen();
 
   // A shared seed lets two walks start on the same floor plan.
-  const seed = new URLSearchParams(location.search).get('seed');
+  const params = new URLSearchParams(location.search);
+  const seed = params.get('seed');
   const world = createWorld(
     physics,
     seed && /^\d+$/.test(seed) && Number(seed) <= 0xffffffff ? Number(seed) : undefined
   );
-  const memory = Number(new URLSearchParams(location.search).get('memory'));
-  if (Number.isInteger(memory) && memory > 0 && memory <= LAST + 1) {
+  const memory = Number(params.get('memory'));
+  if (params.has('bedroom')) {
+    world.set(Revelation, { since: 0 });
+    world.set(Dream, { wake: 1 });
+  } else if (Number.isInteger(memory) && memory > 0 && memory <= LAST + 1) {
     const z = attemptRow(memory - 1) * CELL - 1.2;
     levelActions(world).loadAround(CELL / 2, z, 1);
     playerActions(world).teleport([CELL / 2, 0, z], Math.PI);

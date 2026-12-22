@@ -1,4 +1,3 @@
-import { BREACH } from './breach.ts';
 import type { Quat } from 'math';
 import type { Color, MaterialName, ModelName } from './catalog.ts';
 import type { Descent } from './floors.ts';
@@ -10,7 +9,6 @@ import { furnish } from './furnishings.ts';
 import { heightOf, LAST, propsOf, surfacesOf, isKeptChair, WRONG } from './remembering.ts';
 import {
   CELL,
-  SPAN,
   Edge,
   cellKey,
   centre,
@@ -114,7 +112,7 @@ export type Cell = {
   /** What the floor, the cell's two walls and the ceiling are made of. With no floor, it is open ground. */
   floor: MaterialName | null;
   descent?: Descent;
-  broken?: 'opening' | 'slab';
+  blueDoor?: boolean;
   /** Permanent wear on the finishes, from pristine to stripped bare. */
   wear: number;
   wall: MaterialName;
@@ -281,7 +279,7 @@ function lightPanel(cell: Cell, room: Room, x: number, z: number, layout: Layout
     case 'memory':
       // The same warm tube at your back. Give the high rooms a longer throw.
       cell.intensity = (z === room.z ? 0.61 : 1) * Math.max(1, cell.height / CEILING_HEIGHT) ** 1.35;
-      if (room.attempt! >= LAST && z === room.z) cell.light = 0;
+      if (room.attempt! >= LAST && z !== room.z) cell.light = 0;
       break;
     case 'planter':
       // Only the closest panel on the even grid lights the canopy.
@@ -388,9 +386,10 @@ function officeOf(layout: Layout) {
   let kept = offices.get(layout);
   if (!kept) {
     kept = [];
+    const original = layout.finalRoom ? createLayout(layout) : layout;
     for (let row = -1; row <= 1; row++)
       for (let col = -1; col <= 1; col++)
-        for (const prop of buildCell(layout, col, row - 1).props)
+        for (const prop of buildCell(original, col, row - 1).props)
           kept.push({
             ...prop,
             x: -(prop.x + col * CELL),
@@ -406,6 +405,7 @@ function officeOf(layout: Layout) {
 /** Where the chair stands in an attempt at the office, in metres, until it is gone. */
 export function chairIn(layout: Layout, room: Room): readonly [x: number, z: number] | undefined {
   if (layout.forgets) return undefined;
+  if ((room.attempt ?? 0) >= LAST) return [(room.x + 1.5) * CELL, (room.z + 1.5) * CELL];
   const chair = officeOf(layout).find(isKeptChair)!;
   return [(room.x + room.width / 2) * CELL + chair.x, (room.z + room.length / 2) * CELL + chair.z];
 }
@@ -484,13 +484,8 @@ function buildCell(layout: Layout, x: number, z: number): Cell {
     if (room.kind === 'passage' && north !== Edge.open && after !== undefined)
       cell.wall = surfacesOf(layout, after).wall;
     if (cell.light && attempt >= WRONG) cell.hue = WHITE_LIGHT;
-    if (cell.light > 0 && attempt > LAST) {
-      cell.intensity *= 0.58 + 0.54 * rand(layout, x, z, 171);
-      if (rand(layout, x, z, 172) < 0.28) cell.light = 2;
-    }
+    if (layout.blueDoor?.col === x && layout.blueDoor.row === z) cell.blueDoor = true;
     if (room.kind === 'memory') {
-      if (layout.sealed && room.x === layout.sealed.x && room.z === layout.sealed.z)
-        cell.broken = x === BREACH.col && z === BREACH.row ? 'opening' : 'slab';
       if (x === room.x + room.width - 1) {
         if (z === room.z + room.length - 1 && attempt < 4) cell.detail = 'workstation';
         if (z === room.z + 1 && attempt < 5) cell.detail = 'window';
@@ -547,31 +542,6 @@ function buildCell(layout: Layout, x: number, z: number): Cell {
 
 export function cellAt(maze: Maze | Layout, x: number, z: number) {
   return buildCell('at' in maze ? maze : createLayout(maze), x, z);
-}
-
-// Come out at a clear threshold in a distant wing on the ordinary floor plan.
-// Wing boundaries always have openings. Prefer a long unobstructed sightline.
-export function outlet(plan: Layout) {
-  let best = -1;
-  let at: readonly [number, number] = [0, 0];
-  for (let row = -SPAN / 2; row > -1.5 * SPAN; row--) {
-    for (let col = 2.5 * SPAN; col < 3.5 * SPAN; col++) {
-      if (plan.at(col, row - 1).north === Edge.wall) continue;
-      let length = 0;
-      for (let z = row; z < row + 6; z++) {
-        const site = plan.at(col, z);
-        if (site.void || site.descent || site.pillar || cellAt(plan, col, z).props.length) break;
-        length++;
-        if (site.north === Edge.wall) break;
-      }
-      if (length > best) {
-        best = length;
-        at = [(col + 0.5) * CELL, row * CELL + 0.14];
-      }
-    }
-    if (best > 0) break;
-  }
-  return at;
 }
 
 /** Cells are kept in squares this many to a side. */

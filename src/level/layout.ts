@@ -1,4 +1,4 @@
-import { attemptRow, CELL, FIRST_ATTEMPT, REPEAT, SPAN } from './config.ts';
+import { LAST, attemptRow, CELL, FIRST_ATTEMPT, REPEAT, SPAN } from './config.ts';
 import { forget } from './forgotten.ts';
 import type { Place } from '../dome/plan.ts';
 import { shapeRoom, type Descent } from './floors.ts';
@@ -68,6 +68,8 @@ export type Room = {
   /** Column of the first of two wall panels behind the shopping carts. */
   cartWall?: number;
 };
+/** The single north wall with light coming through its doorway. */
+export type Threshold = { col: number; row: number };
 export type Site = {
   room: Room;
   east: Edge;
@@ -109,7 +111,7 @@ type Link = {
  * A wing of the same room over and over, with a corridor along two sides of each. The way
  * through it runs straight from the door of one to the door behind it.
  */
-function buildMemories(maze: Maze, sx: number, sz: number) {
+function buildMemories(maze: Maze, sx: number, sz: number, endless = false) {
   const left = sx * SPAN - SPAN / 2,
     back = sz * SPAN - SPAN / 2;
   const rooms: Room[] = [];
@@ -126,7 +128,7 @@ function buildMemories(maze: Maze, sx: number, sz: number) {
       circuit: 0,
       variant: hash(maze, x, z, 900) % 65536,
       crossings: 1,
-      attempt: Math.max(0, attempt),
+      attempt: endless ? LAST : Math.max(0, attempt),
     };
     rooms.push(room);
     for (let dz = 0; dz < length; dz++)
@@ -141,9 +143,10 @@ function buildMemories(maze: Maze, sx: number, sz: number) {
     return room;
   };
   const first = (back - FIRST_ATTEMPT) / REPEAT;
+  const rowOf = endless ? (n: number) => FIRST_ATTEMPT + REPEAT * n : attemptRow;
   for (let attempt = first; attempt < first + SPAN / REPEAT; attempt++) {
-    const z = attemptRow(attempt);
-    const cross = attemptRow(attempt + 1) - 1;
+    const z = rowOf(attempt);
+    const cross = rowOf(attempt + 1) - 1;
     for (let x = left; x < left + SPAN; x += REPEAT) {
       fill(x, z, 1, cross - z + 1, 'passage', attempt);
       fill(x + 1, z, REPEAT - 1, cross - z, 'memory', attempt);
@@ -156,8 +159,7 @@ function buildMemories(maze: Maze, sx: number, sz: number) {
   }
   const middle = SPAN / 2 / REPEAT - 0.5;
   const anchor = rooms.find(
-    (r) =>
-      r.kind === 'memory' && r.x === left + middle * REPEAT + 1 && r.z === attemptRow(first + middle)
+    (r) => r.kind === 'memory' && r.x === left + middle * REPEAT + 1 && r.z === rowOf(first + middle)
   )!;
   anchor.crossings = 0;
   return { at, rooms, anchor };
@@ -533,9 +535,9 @@ function buildWing(maze: Maze, sx: number, sz: number, anteroom: Anteroom, place
 export function createLayout(maze: Maze) {
   const cache = new Map<string, ReturnType<typeof buildWing>>();
   let anteroom: Anteroom = 'empty';
-  // Once inside, even the way in looks like an unbroken line of doors.
-  const behind = new Map<number, ReturnType<typeof buildMemories>>();
-  let entered = false;
+  let finalRoom: Room | undefined;
+  let blueDoor: Threshold | undefined;
+  let bedroom = false;
   let revealed: Room | undefined;
   let forgets = false;
   const forgotten = new Map<number, { from: Site; site: Site }>();
@@ -576,9 +578,10 @@ export function createLayout(maze: Maze) {
     const key = sx + ',' + sz;
     let plan = cache.get(key);
     if (!plan) {
-      plan = remembers(sx, sz)
-        ? buildMemories(maze, sx, sz)
-        : buildWing(maze, sx, sz, anteroom, key === televisionWing);
+      plan =
+        finalRoom || remembers(sx, sz)
+          ? buildMemories(maze, sx, sz, !!finalRoom)
+          : buildWing(maze, sx, sz, anteroom, key === televisionWing);
       if (cache.size >= 36) cache.delete(cache.keys().next().value!);
       cache.set(key, plan);
     }
@@ -593,35 +596,30 @@ export function createLayout(maze: Maze) {
     wing,
     /** As it was before anything was forgotten. */
     remembered,
-    get entered() {
-      return entered;
+    get finalRoom() {
+      return finalRoom;
     },
-    enter() {
-      entered = true;
+    get blueDoor() {
+      return blueDoor;
     },
-    leaveMemories() {
-      entered = false;
-      revealed = undefined;
+    get bedroom() {
+      return bedroom;
     },
-    get sealed() {
-      return revealed && !forgets ? revealed : undefined;
+    repeat(room: Room) {
+      finalRoom = room;
+      cache.clear();
+      last = undefined;
+    },
+    lightDoor(door: Threshold) {
+      if (!blueDoor) blueDoor = door;
+    },
+    comeHome() {
+      bedroom = true;
+      blueDoor = undefined;
     },
     /** As it is now, with whatever has been forgotten gone. */
     at(x: number, z: number): Site {
-      if (entered && !revealed && sector(z) === 1 && Math.abs(sector(x)) <= 1) {
-        const sx = sector(x);
-        let extension = behind.get(sx);
-        if (!extension) behind.set(sx, (extension = buildMemories(maze, sx, 1)));
-        return extension.at(x, z);
-      }
       const site = remembered(x, z);
-      if (
-        revealed &&
-        !forgets &&
-        x === revealed.x + 1 &&
-        (z === revealed.z - 1 || z === revealed.z + revealed.length - 1)
-      )
-        return { ...site, north: Edge.wall };
       if (!forgets) return site;
       // Whoever compares two answers about a place has to be given the same one.
       const key = cellKey(x, z);
@@ -647,6 +645,11 @@ export function createLayout(maze: Maze) {
       return forgets;
     },
     forget() {
+      if (finalRoom) {
+        finalRoom = blueDoor = undefined;
+        cache.clear();
+        last = undefined;
+      }
       forgets = true;
     },
     cycleAnteroom() {

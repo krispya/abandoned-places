@@ -1,6 +1,6 @@
 /** Chunks this near a loader are loaded, in chunks. One further out and they are let go. */
 export const LOAD_RADIUS = 3;
-/** How long the lights are out when walking back into a copy, in seconds. */
+/** Delay before the lamp in the dome comes on. */
 export const DARK = 1.9;
 
 /** Metres along the side of a cell, or four ceiling tiles. */

@@ -1,4 +1,3 @@
-import type { Water } from './water.ts';
 import type { Site } from '../../level/layout.ts';
 import { createAnnouncements, type Announcements } from './announcements.ts';
 import { createRoomSound } from './acoustics.ts';
@@ -25,8 +24,10 @@ export type AudioRig = {
   hums: Hum[] | null;
   /** Footfalls already played. */
   steps?: number;
+  airGain: GainNode;
+  rain?: Promise<AudioBuffer | null>;
+  home?: boolean;
   wind: GainNode;
-  water?: Water;
   duct: BiquadFilterNode;
   draft: GainNode;
 };
@@ -93,6 +94,7 @@ export function createAudioRig(): AudioRig {
     room,
     footsteps: { recordings: {}, previous: -1 },
     announcements: createAnnouncements(),
+    airGain,
     duct,
     draft,
     hums: null,

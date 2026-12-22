@@ -2,7 +2,7 @@ import type { UpscalerCore } from '../../../vendor/upscaler/index.ts';
 import { R, Self, type Entity, type World } from 'koota';
 import { vec3, type Mat4, type Vec3 } from 'math';
 import { IsActive, View } from '../../camera/traits.ts';
-import { DARK } from '../../level/config.ts';
+import { openFraction, thresholdPosition } from '../../level/bedroom.ts';
 import { Dream } from '../../dream/traits.ts';
 import {
   MODELS,
@@ -97,7 +97,8 @@ const LAMP_OFFSET = SHADOW_OFFSET + SHADOW_FLOATS;
 const LAMP_PATTERNS: Record<string, 10 | 11 | undefined> = { shade: 10, bulb: 11 };
 /** Floor lamps that light the scene at once, the nearest ones. Keep in step with scene.wgsl. */
 const LAMPS = 6;
-const FRAME_FLOATS = LAMP_OFFSET + LAMPS * 12;
+const HOME_OFFSET = LAMP_OFFSET + LAMPS * 12;
+const FRAME_FLOATS = HOME_OFFSET + 4;
 // The shaders wrap a cell onto the grid with a mask, so its width must be a power of two.
 const GRID_SIZE = CHUNK_CELLS * 16;
 if (GRID_SIZE & (GRID_SIZE - 1)) throw new Error('The light grid must be a power of two across.');
@@ -642,7 +643,14 @@ async function loadModel(
     // Glass needs a pass of its own, which does not exist yet
     if (primitive.material.blend) continue;
     const { lamp } = description;
-    const pattern = lamp && LAMP_PATTERNS[primitive.material.name ?? ''];
+    const pattern =
+      description === MODELS.bedroom
+        ? primitive.material.name === 'Rain'
+          ? 14
+          : 13
+        : description === MODELS.bedroomDoor
+          ? 15
+          : lamp && LAMP_PATTERNS[primitive.material.name ?? ''];
     const [r, g, b] =
       lamp && pattern === 10 ? lamp.shade : (description.tint ?? primitive.material.tint);
     const material = await renderer.createMaterial({
@@ -1115,6 +1123,14 @@ export function drawFrame(renderer: RendererContext, world: World) {
   // Probes store how much of the TV room they see, independent of the film.
   if (frame[TV_OFFSET + 3] !== renderer.television.uniforms[3]) renderer.lighting.invalidate();
   frame.set(renderer.television.uniforms, TV_OFFSET);
+  const plan = world.get(FloorPlan)!;
+  const blue = plan.blueDoor && thresholdPosition(plan.blueDoor);
+  const { since, glow } = world.get(Revelation)!;
+  const age = plan.bedroom ? since : -1;
+  frame.set(
+    [blue?.x ?? 0, blue?.z ?? 0, plan.bedroom ? openFraction(age) : blue ? glow : 0, age],
+    HOME_OFFSET
+  );
   frame[49] = cycle.spill;
   frame[50] = Math.min(1, Math.max(0, settings.gi));
   frame[51] = settings.debug ? 0 : Math.max(0, settings.volumetrics);
@@ -1130,9 +1146,8 @@ export function drawFrame(renderer: RendererContext, world: World) {
   visibility.begin(view.position, vp, view.near);
   const half = CHUNK_SIZE / 2 + CHUNK_OVERHANG;
   const halfHeight = (HALL_HEIGHT + CHUNK_OVERHANG + MAX_DROP) / 2;
-  const sealed = world.get(FloorPlan)!.sealed;
   const visibleChunk = (mesh: ChunkMesh) =>
-    !!sealed || visibility.visible(mesh.x, halfHeight - MAX_DROP, mesh.z, half, halfHeight, half);
+    visibility.visible(mesh.x, halfHeight - MAX_DROP, mesh.z, half, halfHeight, half);
   const nearby: ChunkMesh[] = [];
   for (const mesh of renderer.chunks.values()) {
     const dx = mesh.x - _cameraPosition[0];
@@ -1155,8 +1170,7 @@ export function drawFrame(renderer: RendererContext, world: World) {
     ],
     0
   );
-  const lights = Math.min(1, Math.max(0, (world.get(Revelation)!.since - DARK) / 0.55));
-  const fade = lights * dream.wake * dream.wake * (3 - 2 * dream.wake);
+  const fade = dream.wake * dream.wake * (3 - 2 * dream.wake);
   post.set([settings.exposure, settings.bloom, time.elapsed, fade], 4);
   post.set(
     [settings.distortion, shutter > 0 ? MOTION_TILE : 0, settings.vignette, settings.grain],

@@ -94,13 +94,19 @@ void test('the same chair and the turning clock survive every copy, and nothing 
     const plan = createMaze(seed);
     const last = contents(plan, attemptRow(LAST));
     assert.deepEqual(last.map((p) => p.name).sort(), ['chair', 'wallClock']);
-    const chair = last.find((p) => p.name === 'chair')!;
+    const chair = contents(plan, attemptRow(LAST - 1)).find((p) => p.name === 'chair')!;
+    const middle = last.find((p) => p.name === 'chair')!;
+    assert.ok(near(middle.x, 0) && near(middle.z, 0));
+    assert.equal(middle.yaw, chair.yaw);
+    const above = last.find((p) => p.name === 'wallClock')!;
+    assert.ok(near(above.x, -0.48) && near(above.y!, 2.36));
     let turn = 0;
     for (let attempt = 0; attempt <= LAST; attempt++) {
       const props = contents(plan, attemptRow(attempt));
       const clock = props.find((p) => p.name === 'wallClock' && p.roll !== undefined)!;
       assert.ok(Math.abs(clock.roll!) > turn);
       turn = Math.abs(clock.roll!);
+      if (attempt === LAST) continue;
       const same = props.filter(
         (p) => p.name === 'chair' && near(p.x, chair.x) && near(p.z, chair.z) && p.yaw === chair.yaw
       );

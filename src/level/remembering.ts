@@ -3,7 +3,7 @@
 // the room itself, so what one copy has wrong the next has a little more wrong. Then objects
 // lose their detail, and once there is little left to be right about, new things grow from it.
 //
-// One chair is never wrong. In the last room only it and the clock remain.
+// One chair stays in place until the last room. Only it and the clock remain.
 
 import { quat, vec3, type Quat } from 'math';
 import { type MaterialName, type ModelName, type Tone, type Vector } from './catalog.ts';
@@ -48,12 +48,7 @@ export function surfacesOf(maze: Maze, attempt: number): Finish {
   };
 }
 
-export const heightOf = (room: Room) => {
-  const more = room.attempt! - LAST;
-  if (more <= 0) return ATTEMPTS[room.attempt!]![1];
-  // Even when there is nothing left to lose, the ceiling still bears down and recedes.
-  return more % 3 === 0 ? 2.25 : 2.7 + Math.min(3.5, more * 0.44);
-};
+export const heightOf = (room: Room) => ATTEMPTS[Math.min(room.attempt!, LAST)]![1];
 
 type Piece = [shape: 'block' | 'drum' | 'ball', center: Vector, size: Vector];
 /** What is left of each object once its detail is gone, in metres in its own space. */
@@ -105,7 +100,7 @@ const turned = (prop: Prop): Quat => {
   return prop.roll ? quat.rotateZ(rotation, rotation, prop.roll) : rotation;
 };
 
-/** The chair on the right as you face into the copy, always in the same place. */
+/** The chair on the right as you face into the copy, until it moves to the centre. */
 export const isKeptChair = (prop: Prop) => prop.name === 'chair' && prop.x < 0;
 
 /** The drum in the file lies on its side. */
@@ -259,7 +254,12 @@ function recall(maze: Maze, room: Room, office: readonly Kept[]): Prop[] {
     office.find(isKeptChair)!,
     { ...clock, z: clock.z + extra, roll: -pi * ((attempt + 1) / (LAST + 1)) ** 1.7 },
   ];
-  if (attempt === LAST) return out;
+  // At the end even their places are lost. Right of centre as you face the far door.
+  if (attempt === LAST)
+    return [
+      { ...out[0]!, x: 0, z: 0 },
+      { ...out[1]!, x: -0.48, y: 2.36 },
+    ];
   // One last outline of the desk beside the chair. Then even that is gone.
   if (attempt === LAST - 1) {
     const desk = office.find((prop) => prop.name === 'desk' && prop.x < 0)!;

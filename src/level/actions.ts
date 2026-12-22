@@ -8,8 +8,8 @@ import {
   type Solid,
 } from '../dome/plan.ts';
 import { IsShut } from '../dome/traits.ts';
+import { HINGE } from './bedroom.ts';
 import { FIRST_DOME } from './domes.ts';
-import { BREACH, channelSolids, slab } from './breach.ts';
 import { createActions, Self, type Entity } from 'koota';
 import { quat, vec3, type Quat } from 'math';
 import { Stand } from '../figure/traits.ts';
@@ -26,7 +26,7 @@ import {
 } from './catalog.ts';
 import { lightSeed } from './flicker.ts';
 import { floorFaces, floorIndices, MAX_DROP } from './floors.ts';
-import { anterooms, type Layout, type Room } from './layout.ts';
+import { anterooms, type Layout, type Room, type Threshold } from './layout.ts';
 import {
   CELL,
   CHUNK_CELLS,
@@ -47,6 +47,8 @@ import {
   type Cell,
 } from './maze.ts';
 import {
+  BedroomDoor,
+  DoorStop,
   Chunk,
   ChunkCells,
   Drift,
@@ -108,7 +110,7 @@ export const levelActions = createActions((world) => {
   let loads = 0;
   function sampler() {
     const plan = world.get(FloorPlan)!;
-    const state = `${plan.anteroom} ${plan.entered} ${!!plan.revealed} ${plan.forgets}`;
+    const state = `${!!plan.finalRoom} ${!!plan.blueDoor} ${plan.anteroom} ${!!plan.revealed} ${plan.forgets}`;
     if (kept?.plan !== plan || kept.state !== state || loads >= SAMPLER_LOADS) {
       kept = { plan, state, sample: createSampler(plan) };
       loads = 0;
@@ -141,6 +143,7 @@ export const levelActions = createActions((world) => {
       const { top, facing } = options.figure;
       model.add(Stand({ position: [position[0], top, position[2]], facing }));
     }
+    if (name === 'bedroomDoor') model.add(BedroomDoor);
     if (!solid) return;
     if (description.mass) {
       model.add(DynamicCollider({ mass: description.mass, boxes: description.proxies }));
@@ -199,7 +202,7 @@ export const levelActions = createActions((world) => {
 
     // Flat chunks keep the single slab. In a split-level chunk the controller
     // walks the same treads and planes as the visible floor.
-    const uneven = cells.some((cell) => cell.descent || cell.broken);
+    const uneven = cells.some((cell) => cell.descent);
     if (!uneven) {
       world.spawn(
         Transform({ position: [(chunkX + 0.5) * CHUNK_SIZE, -0.5, (chunkZ + 0.5) * CHUNK_SIZE] }),
@@ -241,22 +244,7 @@ export const levelActions = createActions((world) => {
 
       if (here.dome) spawnDome(here.dome, chunk);
 
-      if (here.broken === 'opening') {
-        const { rim, outside } = slab;
-        for (let i = 0; i < rim.length; i++) {
-          const j = (i + 1) % rim.length;
-          floorIndices(indices, positions.length / 3, 4);
-          for (const [px, py, pz] of [rim[i]!, rim[j]!, outside[j]!, outside[i]!])
-            positions.push(middleX + px, py, middleZ + pz);
-        }
-        const solid = (x: number, z: number, top: number, w: number, d: number, h: number) =>
-          world.spawn(
-            Transform({ position: [middleX + x, top - h / 2, middleZ + z] }),
-            BoxCollider({ halfExtents: [w / 2, h / 2, d / 2] }),
-            InChunk(chunk)
-          );
-        channelSolids(solid);
-      } else if (uneven && !here.broken) {
+      if (uneven) {
         floorFaces(middleX, middleZ, CELL, here.descent, (_, points) => {
           floorIndices(indices, positions.length / 3, points.length);
           for (const point of points) positions.push(...point);
@@ -343,8 +331,10 @@ export const levelActions = createActions((world) => {
     rebuildRooms() {
       const previous = world.get(FloorPlan)!;
       const plan = createMaze(previous.seed);
-      if (previous.entered) plan.enter();
       for (let i = 0; i < anterooms.indexOf(previous.anteroom); i++) plan.cycleAnteroom();
+      if (previous.bedroom) return;
+      if (previous.finalRoom) plan.repeat(previous.finalRoom);
+      if (previous.blueDoor) plan.lightDoor(previous.blueDoor);
       if (previous.revealed) plan.reveal(previous.revealed);
       if (previous.forgets) plan.forget();
       const loaded = Array.from(world.query(Chunk));
@@ -357,23 +347,30 @@ export const levelActions = createActions((world) => {
         loadChunk(x, z, sample);
       }
     },
-    enterMemories() {
-      const plan = world.get(FloorPlan)!;
-      if (plan.entered) return;
-      plan.enter();
+    repeat(room: Room) {
+      world.get(FloorPlan)!.repeat(room);
       refreshRooms();
     },
-    sealRoom() {
+    lightDoor(door: Threshold) {
+      world.get(FloorPlan)!.lightDoor(door);
+      refreshRooms();
+    },
+    comeHome() {
       const plan = world.get(FloorPlan)!;
-      plan.reveal(plan.at(BREACH.col, BREACH.row).room);
+      if (plan.bedroom) return;
+      plan.comeHome();
       for (const chunk of Array.from(world.query(Chunk))) chunk.destroy();
-      loadChunk(Math.floor(BREACH.x / CHUNK_SIZE), Math.floor(BREACH.z / CHUNK_SIZE));
+      const home = world.spawn();
+      spawnProp('bedroom', { position: [0, 0, 0] }, home);
+      spawnProp('bedroomDoor', { position: HINGE, solid: false }, home);
+      world.spawn(
+        DoorStop,
+        Transform({ position: [HINGE[0], 1, 1.58] }),
+        BoxCollider({ halfExtents: [0.065, 1, 0.46] }),
+        InChunk(home)
+      );
     },
-    leaveMemories() {
-      world.get(FloorPlan)!.leaveMemories();
-      for (const chunk of Array.from(world.query(Chunk))) chunk.destroy();
-    },
-    /** Start the dome sequence directly, for inspecting the world beyond the office. */
+    /** Visit the dome directly in the development tools. */
     forget(room: Room) {
       const plan = world.get(FloorPlan)!;
       plan.reveal(room);

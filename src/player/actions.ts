@@ -4,7 +4,7 @@ import { createCharacter, placeCharacter } from '../physics/context.ts';
 import { Character, Physics } from '../physics/traits.ts';
 import { Transform } from '../spatial/traits.ts';
 import { BODY_HEIGHT, BODY_RADIUS } from './config.ts';
-import { Gait, Head, IsPlayer, Look, Velocity } from './traits.ts';
+import { Gait, Head, IsPlayer, Look, Stature, Velocity } from './traits.ts';
 
 export const playerActions = createActions((world) => ({
   /** Stands the player on their feet at position. Needs the physics world. */
@@ -13,6 +13,7 @@ export const playerActions = createActions((world) => ({
     if (!physics) throw new Error('The player needs a physics world to stand in.');
     return world.spawn(
       IsPlayer,
+      Stature,
       Transform({ position, rotation: quat.setAxisAngle(quat.create(), [0, 1, 0], yaw) }),
       Look({ yaw }),
       Velocity,
@@ -20,6 +21,18 @@ export const playerActions = createActions((world) => ({
       Head,
       Character(createCharacter(physics, position, { radius: BODY_RADIUS, height: BODY_HEIGHT }))
     );
+  },
+
+  resize: (scale: number) => {
+    const player = world.queryFirst(IsPlayer)!;
+    if (player.get(Stature)!.scale === scale) return;
+    const body = createCharacter(world.get(Physics)!, [...player.get(Transform)!.position], {
+      radius: BODY_RADIUS * scale,
+      height: BODY_HEIGHT * scale,
+    });
+    player.remove(Character);
+    player.add(Character(body));
+    player.set(Stature, { scale });
   },
 
   /** Stands the player somewhere else, looking a given way, with nothing in between. */
