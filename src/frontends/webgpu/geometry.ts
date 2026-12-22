@@ -1,5 +1,4 @@
 import { vec3 } from 'math';
-import { SHAFT } from '../../arrival/config.ts';
 import { materialId, type MaterialName, type Vector } from '../../level/catalog.ts';
 import { floorFaces, floorIndices, MAX_DROP } from '../../level/floors.ts';
 import type { Layout } from '../../level/layout.ts';
@@ -21,7 +20,7 @@ import {
 import type { ChunkPlan } from '../../level/traits.ts';
 import { CASING, doorFrame, type Joins, Sides, upright } from './bevels.ts';
 import { VERTEX_FLOATS } from './gpu.ts';
-import { buildShaft } from './shaft.ts';
+import { buildShaft, CUT } from './shaft.ts';
 import type { Wall } from './visibility.ts';
 
 const WALL_RADIUS = 0.008;
@@ -51,17 +50,17 @@ export function buildChunkMesh(
     groups.set(id, group);
     return { vertices, group, tile: tileOf(id), folded };
   }
-  function floorFace(name: MaterialName, points: Vector[]) {
+  function polygon(name: MaterialName, points: Vector[], acrossPaper?: number[]) {
     const { group, tile } = surface(name);
     const idx = vertices.length / VERTEX_FLOATS;
     const down = vec3.subtract(vec3.create(), points[1]!, points[0]!);
     const across = vec3.subtract(vec3.create(), points.at(-1)!, points[0]!);
     const normal = vec3.cross(vec3.create(), down, across);
     vec3.normalize(normal, normal);
-    for (const p of points) {
+    for (const [i, p] of points.entries()) {
       // Continue the carpet from the landing. The riser has vertical grain.
-      const u = normal[1] ? p[0] : p[0] * normal[2] - p[2] * normal[0];
-      const v = normal[1] ? p[2] : -p[1];
+      const u = acrossPaper?.[i] ?? (normal[1] ? p[0] : p[0] * normal[2] - p[2] * normal[0]);
+      const v = acrossPaper || !normal[1] ? -p[1] : name === 'ceiling' ? -p[2] : p[2];
       vertices.push(...p, ...normal, u / tile, v / tile);
     }
     floorIndices(group, idx, points.length);
@@ -205,6 +204,8 @@ export function buildChunkMesh(
     };
   }
 
+  const torn =
+    cx === 0 && cz === 0 && layout && !layout.returned && layout.at(0, 0).room.kind === 'office';
   function wall(
     x: number,
     z: number,
@@ -247,23 +248,14 @@ export function buildChunkMesh(
         wallSection(paper, x, z + offset, t, width, sides, height, drop, [0, lo, 0, hi]);
       }
     };
-    if (
-      alongX &&
-      edge === Edge.wall &&
-      x === SHAFT.center &&
-      z === CELL &&
-      layout &&
-      !layout.returned &&
-      layout.at(0, 0).room.kind === 'office'
-    ) {
-      // Cut only the office face. The other side stays a plain, solid wall.
-      const { halfWidth: w, sill, lintel } = SHAFT;
-      const jamb = (half + t - w) / 2;
-      for (const sign of [-1, 1]) side(sign * (w + jamb), jamb);
-      wallSection(paper, x, z, w, t, Sides.north | Sides.south, sill, drop);
-      face(paper, [x, (height + lintel) / 2, z - t], 2, -1, w, (height - lintel) / 2);
-      face(paper, [x, (height + sill) / 2, z + t], 2, 1, w, (height - sill) / 2);
-      buildShaft(face, block, z - t);
+    if (torn && index === 0 && alongX && edge === Edge.wall) {
+      // The tear spans two faces. Keep the reverse side and collision wall intact.
+      const { width, base } = CUT;
+      const jamb = (half + t - width) / 2;
+      for (const sign of [-1, 1]) side(sign * (width + jamb), jamb);
+      wallSection(paper, x, z, width, t, Sides.north | Sides.south, base, drop);
+      face(paper, [x, (height + base) / 2, z + t], 2, 1, width, (height - base) / 2);
+      buildShaft(polygon, z - t);
     } else if (edge === Edge.wall) side(0, half + t);
     else {
       // The casing hides the end of the trim. Only the frame has faces
@@ -315,10 +307,24 @@ export function buildChunkMesh(
     if (floor && cell.descent) {
       floorFaces(x, z, CELL, cell.descent, (surface, points) => {
         const material = surface === 'edge' ? 'trim' : surface === 'riser' ? 'panelling' : floor;
-        floorFace(material, points);
+        polygon(material, points);
       });
     } else if (floor) face(floor, [x, 0, z], 1, 1, half, half);
-    if (cell.light < 0) {
+    const tornTile = torn && i === 0 && cell.north === Edge.wall;
+    if (tornTile) {
+      // One row of tiles and the narrow light survive in front of the tear.
+      face(cell.ceiling, [x, cell.height, half / 2], 1, -1, half, half / 2);
+      const edge = (half - CUT.width) / 2;
+      for (const sign of [-1, 1])
+        face(
+          cell.ceiling,
+          [x + sign * (half - edge), cell.height, z + half / 2],
+          1,
+          -1,
+          edge,
+          half / 2
+        );
+    } else if (cell.light < 0) {
       // Leave one fixture out, with a shallow reveal around the cut tiles.
       const gap = PANEL_HALF_SIZE;
       const strip = (half - gap) / 2;
@@ -333,8 +339,17 @@ export function buildChunkMesh(
     } else if (cell.height > 0) face(cell.ceiling, [x, cell.height, z], 1, -1, half, half);
     if (cell.east === Edge.open) step(x + half, z, 0, cell.height, cell.eastHeight);
     if (cell.north === Edge.open) step(x, z + half, 2, cell.height, cell.northHeight);
-    if (cell.light > 0)
-      face('panel', [x, cell.height - 0.008, z], 1, -1, PANEL_HALF_SIZE, PANEL_HALF_SIZE);
+    if (cell.light > 0) {
+      const depth = tornTile ? PANEL_HALF_SIZE / 2 : PANEL_HALF_SIZE;
+      face(
+        'panel',
+        [x, cell.height - 0.008, z + depth - PANEL_HALF_SIZE],
+        1,
+        -1,
+        PANEL_HALF_SIZE,
+        depth
+      );
+    }
     wall(x + half, z, false, cell.east, false, cell.wall, i);
     wall(x, z + half, true, cell.north, cell.door, cell.wall, i);
     if (cell.outlook) {

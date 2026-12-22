@@ -5,7 +5,7 @@ import { Dream } from '../dream/traits.ts';
 import { MoveInput } from '../input/traits.ts';
 import { IsPlayer, Look } from '../player/traits.ts';
 import { Time } from '../time/traits.ts';
-import { EXIT, IMPACT, SHAFT } from './config.ts';
+import { DROP_SPEED, BANK_HIT, GRAVITY, IMPACT, SHAFT } from './config.ts';
 import { Arrival } from './traits.ts';
 
 function ease(start: number, end: number, t: number) {
@@ -38,55 +38,73 @@ export const frameArrival = system((world) => {
   const fall = world.get(Arrival);
   if (!fall) return;
   const { age, rise } = fall;
-  const { center, bottom, height, sill, lintel, landing } = SHAFT;
+  const { bank, height } = SHAFT;
   const look = world.queryFirst(IsPlayer)!.get(Look)!;
   const hit = age - IMPACT;
   const wake = 1 - ease(-0.02, 0.065, hit) * (1 - ease(0.21, 0.87, hit));
   world.set(Dream, { wake });
 
   let pitch: number, roll: number, yaw: number;
-  if (age < EXIT) {
-    // Already moving when the shot opens. Accelerate under gravity.
-    const speed = height / EXIT - 4.905 * EXIT;
-    // The last frame can land a fraction of a millisecond before the fold.
-    // Keep the lit opening in front of the near plane until we cross it.
-    const remaining = Math.max(0.15, height - age * (speed + 4.905 * age));
-    const drift = 1 - ease(1.4, EXIT, age);
+  const bend = age - BANK_HIT;
+  if (bend < 0) {
+    // Drift diagonally toward the papered bank. The nearer shoulder sees
+    // the slope rising across the line of travel before the body hits it.
+    const speed = height / BANK_HIT - (GRAVITY * BANK_HIT) / 2;
+    const remaining = height - age * (speed + (GRAVITY * age) / 2);
+    const approach = ease(-0.5, 0, bend);
+    const drift = 1 - approach;
     vec3.set(
       position,
-      center + 0.115 * Math.sin(3.3 * age) * drift,
-      bottom + remaining,
-      center + 0.09 * Math.cos(4.6 * age) * drift
+      bank.x + 1.09 * bend + drift * 0.08 * Math.sin(4.8 * age),
+      bank.y + remaining,
+      bank.z + 0.59 * bend + drift * 0.06 * Math.cos(6.3 * age)
     );
-    pitch = -Math.PI / 2 + (0.045 * Math.sin(5.4 * age) + 0.07 * Math.tanh(look.pitch)) * drift;
-    yaw = 0;
-    roll = -0.22 + 0.22 * Math.sin(3.8 * age) + 0.37 * age + 0.09 * Math.tanh(look.yaw);
+    pitch =
+      -1.52 + drift * (0.05 * Math.sin(4.2 * age) + 0.07 * Math.tanh(look.pitch)) + 0.17 * approach;
+    yaw = 0.14 + 0.42 * approach;
+    roll = -0.28 + 0.17 * Math.sin(3.8 * age) + 0.36 * age + 0.09 * Math.tanh(look.yaw) * drift;
   } else {
-    // The mouth changes the direction of the fall. Slide past the sill,
-    // strike one shoulder, bounce once, then settle just above the carpet.
-    const flight = Math.min(1, (age - EXIT) / (IMPACT - EXIT));
+    // The slope takes the downward speed and throws us sideways. Travel
+    // through the opening and down to the carpet on the same ballistic arc.
+    const flight = Math.min(bend, IMPACT - BANK_HIT);
     const impact = Math.max(0, hit);
+    const kick = Math.exp(-bend * 7) * Math.sin(bend * 20);
+    const recoil = ease(0, 0.175, bend);
+    const out = ease(0, IMPACT - BANK_HIT, bend);
     const rebound = Math.exp(-impact * 9) * Math.sin(impact * 24);
     const brace = ease(0, 0.38, rise);
     const strain = Math.sin(Math.PI * rise);
-    const floor = 0.15 + 0.17 * rebound + 0.54 * brace - 0.08 * ease(0.32, 0.48, rise);
-    const drop = flight * (0.54 + 0.46 * flight);
-    const slide = 0.35 * (1 - ease(0, 0.36, hit));
+    const slide = 1 - (1 - Math.min(1, impact / 0.48)) ** 2;
+    const drop = flight * (DROP_SPEED + 0.5 * GRAVITY * flight);
     vec3.set(
       position,
-      center + 0.27 * flight - 0.25 * brace,
-      ((sill + lintel) / 2) * (1 - drop) + floor * drop,
-      (center + 1.02) * (1 - flight) + (landing + slide) * flight - 0.14 * strain
+      bank.x - 2.49 * flight - 0.08 * kick - 0.17 * slide + 0.13 * brace,
+      bank.y - drop + 0.17 * rebound + 0.54 * brace - 0.08 * ease(0.32, 0.48, rise),
+      bank.z - flight * (0.08 + 1.64 * flight) - 0.76 * slide - 0.14 * strain
     );
     const free = ease(0.04, 0.55, hit);
-    yaw = 0.22 * flight - 0.31 * brace + free * look.yaw;
-    pitch = -1.12 + 0.61 * flight + 0.46 * free - 0.38 * strain + 0.24 * rebound + free * look.pitch;
-    roll = 0.72 - 0.37 * flight + 0.68 * ease(-0.045, 0.115, hit) + 0.2 * rebound - 0.95 * brace;
-    // Eyes adjusted to darkness take a moment to recover in the office.
-    const dream = world.get(Dream)!;
-    world.set(Dream, { breath: dream.breath * (1 + 7 * Math.exp(-19 * (age - EXIT))) });
-    if (rise >= 1) return;
+    yaw = 0.56 + 0.17 * kick - 0.34 * out - 0.31 * brace + free * look.yaw;
+    pitch =
+      -1.35 +
+      0.25 * kick +
+      0.34 * recoil +
+      0.5 * out +
+      0.46 * free -
+      0.38 * strain +
+      0.24 * rebound +
+      free * look.pitch;
+    roll =
+      0.33 -
+      0.58 * kick -
+      0.58 * recoil +
+      0.6 * out +
+      0.68 * ease(-0.045, 0.115, hit) +
+      0.2 * rebound -
+      0.95 * brace;
   }
+  // The light grows in the bend, then the eye adjusts as the room comes into view.
+  const flare = 1 - ease(-0.6, 0.45, bend);
+  world.set(Dream, { breath: world.get(Dream)!.breath * (1 + 9 * flare) });
   quat.setAxisAngle(rotation, [0, 1, 0], yaw);
   quat.rotateX(rotation, rotation, pitch);
   quat.rotateZ(rotation, rotation, roll);

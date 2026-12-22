@@ -1,6 +1,6 @@
 import { Global, R, Self, system } from 'koota';
 import { vec3 } from 'math';
-import { EXIT, IMPACT } from '../../arrival/config.ts';
+import { EXIT, BANK_HIT, IMPACT } from '../../arrival/config.ts';
 import { Arrival } from '../../arrival/traits.ts';
 import { IsActive, View } from '../../camera/traits.ts';
 import { Dream } from '../../dream/traits.ts';
@@ -22,7 +22,7 @@ import { Transform } from '../../spatial/traits.ts';
 import { Time } from '../../time/traits.ts';
 import { hearBedroom, leaveBedroom, loadRain } from './bedroom.ts';
 import { announce } from './announcements.ts';
-import { playLanding } from './arrival.ts';
+import { playImpact } from './arrival.ts';
 import { roomSound } from './acoustics.ts';
 import { playStep, selectFloor } from './footsteps.ts';
 import { createHum, playStrike } from './rig.ts';
@@ -60,7 +60,11 @@ export const updateListener = system((world) => {
   // Closing the eyes on impact should muffle the room without muting the hit.
   const fall = world.get(Arrival);
   const hit = fall ? fall.age - IMPACT : -1;
-  if (hit >= 0 && hit < world.get(Time)!.delta) playLanding(rig);
+  if (fall) {
+    const before = fall.age - world.get(Time)!.delta;
+    if (before < BANK_HIT && fall.age >= BANK_HIT) playImpact(rig, 'paper');
+    if (before < IMPACT && fall.age >= IMPACT) playImpact(rig, 'carpet');
+  }
   rig.master.gain.setTargetAtTime(fall ? 0.9 : wake * 0.9, currentTime, 0.1);
   // The buzz above the fluorescent hum and the scuff of a shoe recede
   // first. The bass of the footfall stays to give the player their bearings.
@@ -178,7 +182,8 @@ export const updateRoom = system((world) => {
     const rush =
       age === undefined
         ? 0
-        : Math.min(1, age / EXIT) ** 2 * Math.max(0, Math.min(1, (IMPACT - age) / 0.34));
+        : Math.min(1, age / BANK_HIT) ** 2 *
+          Math.max(0, Math.min(1, (EXIT - age) / (EXIT - BANK_HIT)));
     rig.wind.gain.setTargetAtTime(wind + 1.1 * rush, now, age === undefined ? 0.65 : 0.046);
     rig.draft.gain.setTargetAtTime(
       0.075 + (age === undefined ? (breath - 1) * 0.38 : 0.5 * rush),

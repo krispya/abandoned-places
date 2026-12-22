@@ -229,7 +229,7 @@ export const updateActor = system((world) => {
     if (fall && idle.first) {
       // Only a hands-free start looks back on its own. Aim just inside the lip.
       idle.walk.focus = {
-        point: { x: SHAFT.center, y: (SHAFT.sill + SHAFT.lintel) / 2, z: CELL - 0.17 },
+        point: { x: SHAFT.center, y: SHAFT.ceiling - 0.035, z: CELL - 0.36 },
         stop: { x, z },
         side: -1,
         duration: 3.8,

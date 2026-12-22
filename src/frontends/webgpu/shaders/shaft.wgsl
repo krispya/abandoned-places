@@ -1,41 +1,50 @@
-// The only source in the shaft is the opening below. Dirt catches the grazing
-// light on the walls, but the undersides of each collar get it almost head on.
-fn shaftLight(p: vec3f, n: vec3f, uv: vec2f) -> vec3f {
-  let warm = vec3f(1.0,0.82,0.47);
-  let h = p.y - SHAFT_BOTTOM;
-  if (h < 0.0) {
-    // Continue the lining beyond the thickness of the real wall. Trace from
-    // the eye so the inside of the shaft moves in parallax past the rim.
-    let extent = vec2f(SHAFT_OPENING.x,0.5 * (SHAFT_OPENING.z - SHAFT_OPENING.y));
-    let local = p.xy - vec2f(CELL * 0.5,SHAFT_OPENING.y + extent.y);
-    let ray = p - frame.cameraPos.xyz;
-    let side = select(-extent,extent,ray.xy >= vec2f(0.0));
-    let t = abs(side - local) / max(abs(ray.xy),vec2f(0.00001));
-    let hit = p + ray * select(0.0,min(t.x,t.y),n.z < -0.5);
-    let depth = max(0.0,hit.z - (CELL - 0.5 * WALL_THICKNESS));
-    let across = select(hit.x,hit.y,t.x < t.y);
-    let surface = vec2f(across,depth);
-    let seam = abs(fract((depth - 0.34) / 0.66 + 0.5) - 0.5);
-    let joint = 0.15 + 0.85 * smoothstep(0.02,0.055,seam);
-    let grain = 0.43 + 0.45 * mottling(surface * 16.0) + 0.28 * mottling(surface * 78.0);
-    return warm * vec3f(0.76,0.84,1.05) * grain * joint * 0.22 * exp(-3.6 * depth);
-  }
-  if (h < 0.001 && n.y > 0.5) {
-    let offset = p.xz - 0.5 * CELL;
-    let glow = 1.0 - dot(offset,offset);
-    return warm * (3.7 + 8.0 * glow);
-  }
+// From the floor the passage continues off the plan, diagonally through
+// both surfaces. Trace the ray into the bend so the lining slides past
+// the broken edge as the viewer moves beneath it.
+fn intoBend(p: vec3f) -> vec2f {
+  let local = p - vec3f(0.5 * CELL,SHAFT_CEILING - 0.36,CELL - 0.42);
+  let axis = vec3f(0.0,0.7071,0.7071);
+  let up = vec3f(0.0,0.7071,-0.7071);
+  let ray = p - frame.cameraPos.xyz;
+  let stepIn = ray / max(0.01,dot(ray,axis));
+  let plane = local - stepIn * dot(local,axis);
+  let radius = vec2f(0.81,0.51);
+  let origin = vec2f(plane.x,dot(plane,up)) / radius;
+  let dir = (vec2f(stepIn.x,dot(stepIn,up)) - vec2f(0.18,-0.13)) / radius;
+  let a = max(0.0001,dot(dir,dir));
+  let b = dot(origin,dir);
+  let c = dot(origin,origin) - 1.0;
+  let depth = clamp((sqrt(max(0.0,b*b - a*c)) - b) / a,0.0,3.0);
+  let side = origin + dir * depth;
+  return vec2f(0.66 * atan2(side.y,side.x),depth);
+}
 
-  let seams = abs(fract((h - 1.36) / 2.48 + 0.5) - 0.5) * 2.48;
-  let side = select(p.x,p.z,abs(n.x) > 0.5);
-  let wear = mottling(uv * 5.3) * 0.48 + mottling(uv * 18.0) * 0.33 + mottling(uv * 94.0) * 0.19;
-  let stains = smoothstep(0.3,0.83,mottling(vec2f(23.0 * side,h * 0.77)));
-  let finish = 0.55 + 0.9 * wear - 0.32 * stains;
-  let joint = 0.33 + 0.67 * smoothstep(0.0,0.21,seams);
-  let face = select(joint, 0.06 + 0.87 * max(-n.y,0.0), abs(n.y)>0.5);
-  let sky = vec3f(0.0036,0.0041,0.0046);
-  let light = warm * (0.55 + 1.3 * max(-n.y,0.0)) / (1.0 + h*h*0.19);
-  let v = normalize(p - frame.cameraPos.xyz);
-  let dust = warm * 0.028 * pow(max(0.0,-v.y), 19.0);
-  return (sky + light) * finish * face + dust;
+// The office print follows each bend. Its stripes pull apart across the
+// damp paper and bunch together where it has slipped on the backing.
+fn shaftLight(p: vec3f, n: vec3f, metres: vec2f, scan: vec3f) -> vec3f {
+  let inside = frame.cameraPos.y >= SHAFT_CEILING - 0.1;
+  var uv = metres;
+  if (!inside) { uv = intoBend(p); }
+  let swell = mottling(uv * vec2f(1.3,0.84));
+  let warp = 0.093 * sin(uv.y * 2.7 + 5.3 * uv.x) + 0.16 * (swell - 0.5);
+  let pulled = uv + vec2f(warp,0.12 * sin(uv.x * 4.2 + uv.y * 1.6));
+  let print = wallpaperPattern(pulled);
+  let streaks = mottling(pulled * vec2f(28.0,1.8));
+  let stain = smoothstep(0.34,0.86,0.5 * swell + 0.25 * streaks + 0.25 * mottling(uv * 6.0));
+  let worn = mix(material.average.rgb, scan, 0.57) * material.tint.rgb;
+  let paper = worn * (1.0 + (print - 1.0) * 2.1) * mix(vec3f(1.0),vec3f(0.35,0.24,0.14),stain);
+  if (metres.x < -0.5) {
+    let fibre = mottling(p.xy * 104.0 + p.z * 130.0);
+    return vec3f(0.48,0.33,0.15) * (0.35 + 0.65 * fibre) * exp(23.0 * min(0.0,metres.x + 1.0));
+  }
+  if (!inside) {
+    return paper * vec3f(1.0,0.89,0.62) * 0.36 * exp(-4.3 * uv.y);
+  }
+  // The light below catches the slope and the ripples in the paper.
+  let facing = clamp(0.63 - n.y,0.15,1.0);
+  let h = max(0.0,p.y - SHAFT_CEILING);
+  let spill = facing * (0.58 + 0.47 * swell) * exp(-1.58 * h);
+  let dark = 0.021 + 0.13 / (1.0 + 0.13 * h*h);
+  let dust = pow(max(0.0,-normalize(p - frame.cameraPos.xyz).y),32.0) * 0.032;
+  return paper * (spill + dark) + vec3f(1.0,0.84,0.54) * dust;
 }

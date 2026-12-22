@@ -31,8 +31,7 @@ import volume from './volume.wgsl?raw';
 export const scene = [
   common,
   surfaces,
-  `const SHAFT_BOTTOM: f32 = ${SHAFT.bottom};`,
-  `const SHAFT_OPENING = vec3f(${SHAFT.halfWidth}, ${SHAFT.sill}, ${SHAFT.lintel});`,
+  `const SHAFT_CEILING: f32 = ${SHAFT.ceiling};`,
   shaft,
   bedroom,
   forgetting,

@@ -120,7 +120,7 @@ export const MATERIALS = {
   metal: { tint: [0.56, 0.55, 0.52], roughnessFactor: 0.32, metallic: 1 },
   panel: { emissiveKind: 1 },
   infinity: { pattern: 9 },
-  shaft: { pattern: 12 },
+  shaft: { ...wallpaper, pattern: 12 },
   glass: { tint: [0.75, 0.8, 0.8], emission: [1.75, 1.29, 0.85] },
   paper: { tint: [0.84, 0.79, 0.69] },
   manila: { tint: [0.66, 0.36, 0.13] },

@@ -68,7 +68,7 @@ export function createWorld(physics: PhysicsContext, seed?: number) {
 
 /** The body is at the end of the slide. Walking starts once it is upright. */
 export function startInShaft(world: World) {
-  playerActions(world).teleport([SHAFT.center, 0, SHAFT.landing], 0);
+  playerActions(world).teleport([SHAFT.landing.x, 0, SHAFT.landing.z], 0);
   world.add(Arrival);
 }
 
