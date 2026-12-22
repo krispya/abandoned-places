@@ -1,5 +1,5 @@
 import type { UpscalerCore } from '../../../vendor/upscaler/index.ts';
-import { R, type World } from 'koota';
+import { R, Self, type Entity, type World } from 'koota';
 import { vec3, type Mat4, type Vec3 } from 'math';
 import { IsActive, View } from '../../camera/traits.ts';
 import { Dream } from '../../dream/traits.ts';
@@ -28,15 +28,19 @@ import {
   WALL_THICKNESS,
   lightColor,
 } from '../../level/maze.ts';
+import { BULB_HEIGHT } from '../../level/lamps.ts';
 import {
   Chroma,
   Chunk,
   ChunkCells,
   type ChunkPlan,
   DoorCycle,
+  FloorLamp,
+  Model,
   FloorPlan,
   Outage,
 } from '../../level/traits.ts';
+import { WorldMatrix } from '../../spatial/traits.ts';
 import { Time } from '../../time/traits.ts';
 import { createContacts } from './contact.ts';
 import { CHUNK_OVERHANG, buildChunkMesh, type Batch } from './geometry.ts';
@@ -44,6 +48,8 @@ import { loadGltf } from './gltf.ts';
 import { createGpu, drawFullscreen, VERTEX_LAYOUT, type Gpu } from './gpu.ts';
 import { leafHinges } from './leaf-hinges.ts';
 import { createLighting, FOG_RANGE } from './lighting.ts';
+import { createLampTracker, type LampTracker } from './lamp-tracker.ts';
+import { createLampShadows, SHADOWED_LAMPS } from './lamp-shadows.ts';
 import { createLightLists } from './light-lists.ts';
 import {
   createMaterialFactory,
@@ -82,19 +88,30 @@ const JITTER_OFFSET = 56;
 const CHROMA_OFFSET = 60;
 const TV_OFFSET = 64;
 const SHADOW_OFFSET = TV_OFFSET + 12;
-const FRAME_FLOATS = SHADOW_OFFSET + SHADOW_FLOATS;
+const LAMP_OFFSET = SHADOW_OFFSET + SHADOW_FLOATS;
+/** The parts of a floor lamp that shine, by the names of their materials. */
+const LAMP_PATTERNS: Record<string, 10 | 11 | undefined> = { shade: 10, bulb: 11 };
+/** Floor lamps that light the scene at once, the nearest ones. Keep in step with scene.wgsl. */
+const LAMPS = 6;
+const FRAME_FLOATS = LAMP_OFFSET + LAMPS * 12;
 // The shaders wrap a cell onto the grid with a mask, so its width must be a power of two.
 const GRID_SIZE = CHUNK_CELLS * 16;
 if (GRID_SIZE & (GRID_SIZE - 1)) throw new Error('The light grid must be a power of two across.');
 const CELL_FLOATS = 28;
 const POST_FLOATS = 16;
 
-export type ModelPart = Awaited<ReturnType<typeof createModelMesh>> & { material: Material };
+export type ModelPart = Awaited<ReturnType<typeof createModelMesh>> & {
+  material: Material;
+  /** The shade or the bulb of a lamp, which stands in no way of its own light. */
+  shines: boolean;
+};
 
 export type LoadedModel = {
   parts: ModelPart[];
   min: Vec3;
   max: Vec3;
+  /** For a lamp, the light that comes through its shade. */
+  glow?: Vec3;
 };
 
 type Targets = {
@@ -174,9 +191,16 @@ export type RendererContext = {
   lighting: ReturnType<typeof createLighting>;
   /** The panels that light each cell and the walls in their way, worked out as chunks load. */
   lightLists: ReturnType<typeof createLightLists>;
+  /** The floor lamps around the camera, and whether one is moving. */
+  lamps: LampTracker;
+  lampShadows: ReturnType<typeof createLampShadows>;
   settings: {
     /** Blend from the distant light grid to the 3D probe solution. */
     gi: number;
+    /** With the surface cache, how much of the bounced light comes back near the entrance. */
+    bounce: number;
+    /** The share of it that is lost by the deepest rooms. */
+    mood: number;
     /** Air density relative to the default haze. */
     volumetrics: number;
     exposure: number;
@@ -295,6 +319,12 @@ export async function createRenderer(
       { binding: 11, visibility: GPUShaderStage.FRAGMENT, buffer: { type: 'read-only-storage' } },
       { binding: 12, visibility: GPUShaderStage.FRAGMENT, texture: { sampleType: 'depth' } },
       { binding: 13, visibility: GPUShaderStage.FRAGMENT, texture: {} },
+      {
+        binding: 17,
+        visibility: GPUShaderStage.FRAGMENT,
+        texture: { sampleType: 'depth', viewDimension: 'cube-array' },
+      },
+      { binding: 18, visibility: GPUShaderStage.FRAGMENT, sampler: { type: 'non-filtering' } },
     ],
   });
   const materialLayout = createMaterialLayout(device);
@@ -328,6 +358,7 @@ export async function createRenderer(
           HALL_COLUMN,
           BLOCKER_TAPS: quality.blockerTaps,
           FILTER_TAPS: quality.filterTaps,
+          SURFACE_CACHE: Number(!!quality.surfaceCache),
         },
         targets: sceneTargets,
       },
@@ -368,6 +399,14 @@ export async function createRenderer(
 
   const frame = uniform(FRAME_FLOATS * 4);
   const propShadows = createPropShadows(device, sceneModule, shaders.cover, materialLayout, frame);
+  const lampShadows = createLampShadows(
+    device,
+    sceneModule,
+    materialLayout,
+    frame,
+    quality.lampShadows
+  );
+  const nearest = device.createSampler();
   const cells = device.createBuffer({
     size: GRID_SIZE * GRID_SIZE * CELL_FLOATS * 4,
     usage: GPUBufferUsage.STORAGE | GPUBufferUsage.COPY_DST,
@@ -378,8 +417,11 @@ export async function createRenderer(
     frame,
     cells,
     propShadows.atlas,
+    lampShadows.view,
+    propShadows.sampler,
     GRID_SIZE,
-    quality.fogSlices
+    quality.fogSlices,
+    quality.surfaceCache
   );
   const lightLists = createLightLists(device, GRID_SIZE);
   const television = createTelevision(device);
@@ -398,6 +440,8 @@ export async function createRenderer(
         { binding: 11, resource: { buffer: lightLists.buffer } },
         { binding: 12, resource: propShadows.cover },
         { binding: 13, resource: television.texture.createView() },
+        { binding: 17, resource: lampShadows.view },
+        { binding: 18, resource: nearest },
       ],
     });
   return {
@@ -408,6 +452,8 @@ export async function createRenderer(
     step: quality.step,
     lighting,
     lightLists,
+    lamps: createLampTracker(),
+    lampShadows,
     propShadows,
     television,
     textures,
@@ -416,6 +462,8 @@ export async function createRenderer(
     models: [],
     settings: {
       gi: 1,
+      bounce: 1.4,
+      mood: 0.75,
       volumetrics: 1,
       exposure: 1.7,
       bloom: 0.048,
@@ -568,7 +616,9 @@ async function loadModel(
   for (const primitive of gltf.primitives) {
     // Glass needs a pass of its own, which does not exist yet
     if (primitive.material.blend) continue;
-    const [r, g, b] = primitive.material.tint;
+    const { lamp } = description;
+    const pattern = lamp && LAMP_PATTERNS[primitive.material.name ?? ''];
+    const [r, g, b] = lamp && pattern === 10 ? lamp.shade : primitive.material.tint;
     const material = await renderer.createMaterial({
       hinges:
         description === MODELS.tree && primitive.material.name === 'pachira_aquatica_01_leaves'
@@ -581,11 +631,12 @@ async function loadModel(
       roughnessFactor: primitive.material.roughness,
       metallic: primitive.material.metallic,
       cutout: primitive.material.cutout,
+      pattern,
     });
     const mesh = await createModelMesh(device, primitive);
-    parts.push({ ...mesh, material });
+    parts.push({ ...mesh, material, shines: !!pattern });
   }
-  return { parts, min: gltf.min, max: gltf.max };
+  return { parts, min: gltf.min, max: gltf.max, glow: description.lamp?.glow };
 }
 
 // A rolling light grid, indexed by world cell coordinates modulo the grid width.
@@ -619,7 +670,8 @@ function writeLights(
       row.set(ramp ? [ramp.x, ramp.z, ramp.depth, ramp.steps] : [0, 0, 0, 0], at + 20);
       // Store the breeze flag in the spare high byte of the floor colour.
       packed[at + 24] = cell.floor ? albedo(materialId(cell.floor)) | (cell.breeze ? 1 << 24 : 0) : 0;
-      packed[at + 25] = albedo(materialId(cell.wall));
+      // And in the wall's, whether its lamp hangs on a room circuit, active or not.
+      packed[at + 25] = albedo(materialId(cell.wall)) | (cell.circuit ? 1 << 24 : 0);
       packed[at + 26] = albedo(materialId(cell.ceiling));
       row[at + 27] = cell.wear;
       row[at + 3] = cell.height;
@@ -680,6 +732,40 @@ function loadChunk(
     x: (x + 0.5) * CHUNK_SIZE,
     z: (z + 0.5) * CHUNK_SIZE,
   };
+}
+
+/**
+ * Writes the floor lamps nearest the camera into the frame, and hands them on to the bounced
+ * light. One further off comes up slowly.
+ */
+function gatherLamps({ frameData, lamps, models }: RendererContext, world: World) {
+  const near: { entity: Entity; bulb: Vec3; axis: Vec3; glow: Vec3; distance: number }[] = [];
+  world.query(R(WorldMatrix, Model), FloorLamp, Self).each(({ value: m }, model, entity) => {
+    // It gives no light until its model has loaded.
+    const glow = models[model.id]?.glow;
+    if (!glow) return;
+    const axis: Vec3 = [m.at(4), m.at(5), m.at(6)];
+    const bulb: Vec3 = [
+      m.at(12) + axis[0] * BULB_HEIGHT,
+      m.at(13) + axis[1] * BULB_HEIGHT,
+      m.at(14) + axis[2] * BULB_HEIGHT,
+    ];
+    const distance = Math.hypot(bulb[0] - frameData[16]!, bulb[2] - frameData[18]!);
+    if (distance < 40) near.push({ entity, bulb, axis, glow, distance });
+  });
+  near.sort((a, b) => a.distance - b.distance);
+  frameData.fill(0, LAMP_OFFSET, LAMP_OFFSET + LAMPS * 12);
+  for (const [i, { bulb, axis, glow, distance }] of near.slice(0, LAMPS).entries()) {
+    const power = Math.min(1, Math.max(0, (24 - distance) / 5));
+    frameData.set([...bulb, power], LAMP_OFFSET + i * 4);
+    frameData.set(axis, LAMP_OFFSET + (LAMPS + i) * 4);
+    frameData.set(glow, LAMP_OFFSET + (2 * LAMPS + i) * 4);
+    // Shadows come up as the lamp nears, before there is any telling whether it has them.
+    frameData[LAMP_OFFSET + (LAMPS + i) * 4 + 3] =
+      i < SHADOWED_LAMPS ? Math.min(1, Math.max(0, (16 - distance) / 3)) : 0;
+  }
+  lamps.track(near);
+  return near.filter(({ distance }) => distance < 16);
 }
 
 /** Returns whether a chunk that was already drawn has been rebuilt, as when a room is swapped. */
@@ -1065,6 +1151,8 @@ export function drawFrame(renderer: RendererContext, world: World) {
     ),
     SHADOW_OFFSET
   );
+  const lampsNear = gatherLamps(renderer, world);
+  renderer.lampShadows.draw(encoder, world, renderer.models, lampsNear);
   if (frame[50] || frame[51]) {
     const origin = renderer.lighting.update(
       encoder,
@@ -1073,7 +1161,10 @@ export function drawFrame(renderer: RendererContext, world: World) {
       frame[47]!,
       frame[48]!,
       frame[22]!,
-      chroma.strength * chroma.turn
+      chroma.strength * chroma.turn,
+      settings.bounce * (1 - settings.mood * dream.depth ** 0.6),
+      [...frame.subarray(46, 50), ...frame.subarray(CHROMA_OFFSET, CHROMA_OFFSET + 4)],
+      renderer.lamps
     );
     frame.set(origin, 52);
   }

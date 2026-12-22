@@ -51,6 +51,11 @@ fn airLight(p: vec3f, ray: vec3f, footprint: f32, reach: f32) -> vec3f {
   let probe = textureSampleLevel(probeLight,probeSampler,probeUv(p),0);
   let fill = probe.rgb + televisionBounce(probe.a);
   var energy = mix(indirect(vec2i(floor(p.xz/CELL))).rgb*0.05,fill,probeReach(p))*0.52;
+  var settled = vec3f(0);
+  if (SURFACE_CACHE) {
+    settled = (probe.rgb + frame.tvLight.rgb * probe.a) * (0.52 * probeReach(p));
+    energy = indirect(vec2i(floor(p.xz/CELL))).rgb * (0.026 * (1.0 - probeReach(p)));
+  }
   // A local pool under each fluorescent diffuser. Fade it out before
   // crossing into the next fixture's footprint.
   let nearest = vec2i(round((p.xz / CELL - 0.5) * 0.5));
@@ -83,7 +88,30 @@ fn airLight(p: vec3f, ray: vec3f, footprint: f32, reach: f32) -> vec3f {
     let top = p + sky.sun * (max(0.0,WALL_HEIGHT + 0.5 - p.y)/sky.sun.y);
     energy += sky.key * (SUN_BEAM * transmission(p,top,true) * airShadow(p,frame.lights[0],reach));
   }
-  return energy * gain;
+  for (var i = 0; i < LAMPS; i++) {
+    let lamp = frame.lamps[i];
+    if (lamp.w <= 0.0) { break; }
+    let d = lamp.xyz - p;
+    if (dot(d,d) > 12.0) { continue; }
+    // Air has no face to turn away, so take the light as it arrives.
+    let e = lampLight(p, normalize(d), lamp.xyz, frame.lampAxes[i].xyz, frame.lampGlows[i].rgb) * lamp.w;
+    var through = wallsBetween(p, lamp.xyz, false, LAMP_WIDTH);
+    if (i < SHADOWED_LAMPS && frame.lampAxes[i].w > 0.0 && through > 0.0) {
+      // Four looks across the sample of air, so a chair leg draws a line and not a row of blocks.
+      let away = -d;
+      let r = length(away);
+      let side = normalize(cross(away, vec3f(0.3,1.0,0.2)));
+      let other = cross(away / r, side);
+      var clear = 0.0;
+      for (var k = 0; k < 4; k++) {
+        let at = AIR_TAPS[k + 1] * reach;
+        clear += textureSampleCompareLevel(lampDepth, shadowSampler, away + side*at.x + other*at.y, i, (r - 0.05) / LAMP_SPAN);
+      }
+      through *= mix(1.0, clear * 0.25, frame.lampAxes[i].w);
+    }
+    settled += e * (0.5 * through);
+  }
+  return settled + energy * gain;
 }
 
 @compute @workgroup_size(8,8)

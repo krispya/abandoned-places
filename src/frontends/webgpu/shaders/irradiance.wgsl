@@ -42,6 +42,8 @@ fn diffuseBounce(p: vec3f, normal: vec3f, distant: vec3f) -> vec3f {
   let mean = light.rgb;
   let moment = textureSampleLevel(probeDirection,probeSampler,uv,0).xyz;
   let cosine = clamp(1.0 + 2.0 * dot(normal,moment) / max(0.001,luminance(mean)),0.18,2.2);
+  // The cache has followed every bounce already.
+  if (SURFACE_CACHE) { return mix(distant,mean * cosine + frame.tvLight.rgb * light.a,weight); }
   // The old diffuse flood supplies the low-energy tail of subsequent bounces.
   let tv = televisionBounce(light.a);
   return mix(distant,mean * cosine + 0.22 * distant + tv,weight);
@@ -66,6 +68,9 @@ struct SurfaceHit {
 
 // Traverse the same grid as direct shadows, but stop at the first reflecting
 // surface. Each cell has a different floor profile and suspended ceiling.
+// How many cells a ray can cross.
+override RAY_CELLS: i32 = 6;
+
 fn firstSurface(origin: vec3f, ray: vec3f) -> SurfaceHit {
   var index = vec2i(floor(origin.xz/CELL));
   let dir = select(vec2i(-1),vec2i(1),ray.xz >= vec2f(0));
@@ -73,7 +78,7 @@ fn firstSurface(origin: vec3f, ray: vec3f) -> SurfaceHit {
   let local = fract(origin.xz / CELL);
   var t = dt * select(local,1.0-local,dir > vec2i(0));
   var start = 0.0;
-  for (var i=0; i<6; i++) {
+  for (var i=0; i<RAY_CELLS; i++) {
     let room = cellAt(index);
     let end = min(t.x,t.y);
     let edge = origin + ray * end;

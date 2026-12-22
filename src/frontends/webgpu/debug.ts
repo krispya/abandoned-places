@@ -2,7 +2,8 @@ import type { World } from 'koota';
 import { Dream } from '../../dream/traits.ts';
 import { MoveInput } from '../../input/traits.ts';
 import { FloorPlan, Passage } from '../../level/traits.ts';
-import { CELL } from '../../level/maze.ts';
+import { lampsOf } from '../../level/lamps.ts';
+import { CELL, cellAt } from '../../level/maze.ts';
 import { centre } from '../../level/layout.ts';
 import { levelActions } from '../../level/actions.ts';
 import { playerActions } from '../../player/actions.ts';
@@ -23,6 +24,26 @@ export function exposeDebug(world: World, renderer: RendererContext) {
       passage: () => world.get(Passage),
       plan: (number: number) => world.get(FloorPlan)!.wing(0, 1 - number).anchor,
       wing: (x: number, z: number) => world.get(FloorPlan)!.wing(x, z).rooms,
+      /** Stands in the doorway of the first room whose lamp falls over, facing it. */
+      topple: () => {
+        const plan = world.get(FloorPlan)!;
+        for (let number = 1; number < 40; number++) {
+          for (const room of plan.wing(0, 1 - number).rooms) {
+            const [lamp] = lampsOf(plan, room, cellAt(plan, room.x, room.z).wear);
+            if (!lamp?.tips) continue;
+            const x = (lamp.col + 0.5) * CELL + lamp.x;
+            const z = (lamp.row + 0.5) * CELL + lamp.z;
+            const wide = room.width > room.length;
+            const px = wide ? room.x * CELL + 1 : x + 0.6;
+            const pz = wide ? z + 0.6 : (room.z + room.length) * CELL - 1;
+            levelActions(world).loadAround(px, pz, 1);
+            world.set(Dream, { wake: 1 });
+            playerActions(world).teleport([px, 0, pz], Math.atan2(px - x, pz - z));
+            return number;
+          }
+        }
+        return undefined;
+      },
       /** Inspect one example of a landmark. Play has no preferred heading. */
       room: (number: number, branch = 0) => {
         const room = world.get(FloorPlan)!.wing(0, 1 - number).anchor;

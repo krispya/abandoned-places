@@ -50,6 +50,24 @@ export const ChunkCells = trait(required<ChunkPlan>());
 /** The trolley carrying the only television in the maze. */
 export const Television = trait();
 
+/** A floor lamp with its light on. */
+export const FloorLamp = trait();
+
+/** A floor lamp that falls over when somebody walks in. See topple.ts for what these mean. */
+export const Topple = trait({
+  x: 0,
+  z: 0,
+  yaw: 0,
+  heading: 0,
+  way: 1,
+  time: -1,
+  angle: 0,
+  speed: 0,
+  spin: 0,
+  spinSpeed: 0,
+  landed: false,
+});
+
 /** Ties a thing to the chunk it stands in, so it goes when the chunk does. */
 export const InChunk = relation({ autoDestroy: 'orphan' });
 

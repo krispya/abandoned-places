@@ -56,7 +56,12 @@ struct Frame {
   tvRoom: vec4f, // floor plan bounds in metres
   tvLight: vec4f, // mean light emitted by this frame of the film
   lights: array<ShadowView, 27>,
+  lamps: array<vec4f, LAMPS>, // the nearest floor lamps: the bulb, and its power
+  lampAxes: array<vec4f, LAMPS>, // which way each one's top points, and how much its shadows show
+  lampGlows: array<vec4f, LAMPS>, // the light that comes through its shade
 };
+
+const LAMPS = 6;
 
 struct Instance {
   model: mat4x4f,
@@ -345,6 +350,28 @@ fn endlessOffice(p: vec3f) -> vec3f {
   return color;
 }
 
+// What the floor lamps add to a surface: the light, then how bright it is.
+fn floorLamps(p: vec3f, n: vec3f) -> vec4f {
+  var light = vec3f(0);
+  var hidden = vec3f(0);
+  if (material.detail.x >= 10.0) { return vec4f(0); }
+  for (var i = 0; i < LAMPS; i++) {
+    let lamp = frame.lamps[i];
+    if (lamp.w <= 0.0) { break; }
+    let axis = frame.lampAxes[i];
+    let e = lampLight(p, n, lamp.xyz, axis.xyz, frame.lampGlows[i].rgb) * lamp.w;
+    if (e.r <= 0.0005) { continue; }
+    let walls = wallsBetween(p, lamp.xyz, false, LAMP_WIDTH);
+    if (walls <= 0.0) { continue; }
+    light += e * walls;
+    if (i < SHADOWED_LAMPS && axis.w > 0.0) {
+      let facing = dot(n, normalize(lamp.xyz - p));
+      hidden += e * (walls * axis.w * (1.0 - lampVisibility(i, p, n, lamp.xyz, facing)));
+    }
+  }
+  return vec4f(light - hidden, luminance(light));
+}
+
 // What the doorway lamp adds to a surface
 struct DoorwayLamp {
   diffuse: vec3f,  // the light that gets past the walls
@@ -489,7 +516,9 @@ fn fs(in: VertexOut, @builtin(front_facing) front: bool) -> SceneOutput {
   // Work this out here, not further down where its light is added. Down there the shader
   // compiler of an A17 Pro iPhone on iOS 27.2 goes wrong: during the cut, patches of the
   // office walls go missing and the dark room shows through them.
-  let lamp = doorwayLamp(p, n, geometric, depth);
+  var lamp = DoorwayLamp(vec3f(0.0), 0.0, 0.0);
+  if (!SURFACE_CACHE) { lamp = doorwayLamp(p, n, geometric, depth); }
+  let standing = floorLamps(p, n);
   var doorLight = vec2f(0);
   var picture = vec3f(0);
   let inside = inTelevisionRoom(p);
@@ -497,6 +526,7 @@ fn fs(in: VertexOut, @builtin(front_facing) front: bool) -> SceneOutput {
     doorLight = televisionDoor(p,n);
     if (inside) {
       picture = televisionLight(in.worldPos,geometric,n,v,albedo,ao,roughness,f0,distance);
+      if (SURFACE_CACHE) { picture += albedo * ao * diffuseBounce(p,geometric,vec3f(0)); }
       if (doorLight.y <= 0.0) { return sceneOutput(in, picture * lightScale * haze); }
     }
   }
@@ -504,8 +534,15 @@ fn fs(in: VertexOut, @builtin(front_facing) front: bool) -> SceneOutput {
   let indirectLight = bounce(p.xz);
   let exposure = indirectLight.a;
   let corner = cornerLight(p, geometric, luminance(material.average * material.tint.rgb));
-  let ambient = roomPower * corner * (diffuseBounce(p, geometric, indirectLight.rgb * (1.0 - 0.13 * n.y))
-    + exposure * sky.fill * (0.63 + 0.37 * n.y)) + frame.tvLight.rgb * (4.1 * doorLight.x);
+  let distant = indirectLight.rgb * (1.0 - 0.13 * n.y);
+  let skyFill = exposure * sky.fill * (0.63 + 0.37 * n.y);
+  var ambient = roomPower * corner * (diffuseBounce(p, geometric, distant) + skyFill)
+    + frame.tvLight.rgb * (4.1 * doorLight.x);
+  if (SURFACE_CACHE) {
+    // Each lamp's share already carries its own switch, and the sky and the television are
+    // among them. Only the grid past the probes' reach still follows the room's power.
+    ambient = corner * diffuseBounce(p, geometric, roomPower * (distant + skyFill));
+  }
   var diffuse = vec3f(0.0);
   var specular = vec3f(0.0);
   var open = 0.0;
@@ -580,6 +617,9 @@ fn fs(in: VertexOut, @builtin(front_facing) front: bool) -> SceneOutput {
     diffuse += visible * ff;
     specular += visible * rectSpecular(p,n,v,roughness,f0,light,ff);
   }
+  open += standing.w;
+  unblocked += standing.w;
+  diffuse += standing.rgb;
   open += lamp.open;
   unblocked += lamp.unblocked;
   diffuse += lamp.diffuse;
@@ -596,6 +636,14 @@ fn fs(in: VertexOut, @builtin(front_facing) front: bool) -> SceneOutput {
   color += specular;
   color += sheltered * envBrdfApprox(f0, roughness, nov) * specularOcclusion;
   color += material.emissive.rgb * roomPower;
+  if (material.detail.x == 10.0) {
+    // The bulb shows through the linen, low on the shade, and the weave stands out against it.
+    let rise = (1.0 - in.uv.y - 0.25) / 0.45;
+    let weave = colorSample.rgb / max(luminance(material.average), 0.05);
+    color = weave * material.tint.rgb * (0.1 + 0.75 * exp(-rise * rise)) * (0.72 + 0.28 * abs(dot(n, v)));
+  } else if (material.detail.x == 11.0) {
+    color += LAMP_COLOR * 14.0;
+  }
   color = overlap(color, in.worldPos, -v, dissolved * select(1.0, 0.28, structure));
 
   let debug = frame.params.y;

@@ -24,9 +24,10 @@ export type MaterialDescription = {
   /**
    * Surface detail. 1 is striped paper, 2 is carpet wear, 3 is suspended ceiling tile. Then
    * what is past the way out: 4 is standing water, 5 is falling water, 6 is ground, 7 is a
-   * leaf and 8 is rock. 9 is the view into the infinite office.
+   * leaf and 8 is rock. 9 is the view into the infinite office. 10 is a lampshade with the
+   * light on inside it and 11 is the bulb.
    */
-  pattern?: 0 | 1 | 2 | 3 | 4 | 5 | 6 | 7 | 8 | 9;
+  pattern?: 0 | 1 | 2 | 3 | 4 | 5 | 6 | 7 | 8 | 9 | 10 | 11;
   /** Drawn only where the colour map is opaque, as leaves are. */
   cutout?: boolean;
 };
@@ -40,6 +41,8 @@ export type ModelDescription = {
   nodes?: string[];
   scale?: number;
   proxies: ProxyDescription[];
+  /** For a lamp, how its shade looks with the light on, and the light that comes through it. */
+  lamp?: { shade: Color; glow: Color };
   /** In kilograms. With a mass the boxes move together as one body. */
   mass?: number;
   /** How wide a shadow it leaves on the floor under it, in metres from its middle. */
@@ -245,6 +248,18 @@ export const MODELS = {
     footprint: 0.34,
   },
   television: { url: 'models/television_02/television_02.gltf', proxies: [], footprint: 0.26 },
+  floorLamp: {
+    url: 'models/floor_lamp/floor_lamp.gltf',
+    proxies: [{ center: [0, 0.775, 0], halfExtents: [0.09, 0.775, 0.09] }],
+    footprint: 0.15,
+    lamp: { shade: [1, 0.46, 0.12], glow: [0.7, 0.42, 0.19] },
+  },
+  fallingLamp: {
+    url: 'models/floor_lamp/falling_lamp.gltf',
+    proxies: [{ center: [0, 0.775, 0], halfExtents: [0.09, 0.775, 0.09] }],
+    footprint: 0.15,
+    lamp: { shade: [1, 0.05, 0.025], glow: [1.5, 0.1, 0.05] },
+  },
   cardboardBox: {
     url: 'models/cardboard_box_01/cardboard_box_01.gltf',
     proxies: [{ center: [0, 0.17, 0.03], halfExtents: [0.19, 0.17, 0.26] }],
@@ -371,6 +386,8 @@ const modelNames: ModelName[] = [
   'rainBoots',
   'wateringCan',
   'laundryBasket',
+  'floorLamp',
+  'fallingLamp',
 ];
 
 export const materialId = (name: MaterialName) => materialNames.indexOf(name);

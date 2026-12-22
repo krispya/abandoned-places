@@ -89,6 +89,7 @@ fn televisionLight(p: vec3f, geometric: vec3f, n: vec3f, v: vec3f, albedo: vec3f
   let shadow = mix(0.15,1.0,smoothstep(-0.08,0.22,below + p.y));
   // A narrow lip catches light from the curved edges of the tube.
   let lip = (1.0 - smoothstep(0.10,0.20,length(corner))) * (1.0 - smoothstep(0.02,0.07,abs(local.z)));
-  let reflected = ao * (0.045 * shadow / (1.0 + 0.32 * dot(delta,delta)) + 0.22 * lip);
+  let returned = select(0.045 * shadow / (1.0 + 0.32 * dot(delta,delta)), 0.0, SURFACE_CACHE);
+  let reflected = ao * (returned + 0.22 * lip);
   return frame.tvLight.rgb * (direct * 7.0 + (albedo + f0 * 0.45) * reflected);
 }

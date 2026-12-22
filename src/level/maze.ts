@@ -1,6 +1,7 @@
 import type { Quat } from 'math';
 import type { Color, MaterialName, ModelName } from './catalog.ts';
 import type { Descent } from './floors.ts';
+import { lampsOf } from './lamps.ts';
 import { furnish } from './furnishings.ts';
 import {
   CELL,
@@ -56,6 +57,8 @@ export type Prop = {
   scale?: number;
   solid?: boolean;
   drift?: number;
+  /** A floor lamp that falls over when somebody walks in. */
+  tips?: boolean;
 };
 
 export type Cell = {
@@ -101,6 +104,8 @@ export type Cell = {
   wall: MaterialName;
   ceiling: MaterialName;
   props: Prop[];
+  /** Where a floor lamp stands, in metres from the middle of the cell. */
+  lamp?: { x: number; z: number; y?: number; rotation?: Quat; tips?: boolean };
 };
 
 /** The way out of the maze: through the far side of the cell at (x, z), going (dx, dz). */
@@ -282,13 +287,24 @@ function lightPanel(cell: Cell, room: Room, x: number, z: number, layout: Layout
       cell.intensity = 0.92;
       break;
     default: {
-      // Tubes go dark in groups, leaving a warm patch around the next corner.
+      // The first rooms are lit like any office: evenly, in white, with every tube working.
+      // The upkeep goes with the finishes. Tubes yellow, dim apart from each other and fail,
+      // and whole groups go dark, which leaves pools of light with nothing between them.
+      const lost = cell.wear;
+      const between = (kept: number, gone: number) => kept + (gone - kept) * lost;
       const quiet = room.variant % 6 === 0;
       const narrow = room.kind === 'passage';
-      cell.hue = room.variant % 9 === 0 ? 5 : 4;
-      cell.intensity = (quiet ? 0.24 : narrow ? 0.48 : 0.74) * (0.82 + 0.34 * roll);
-      if (roll < (quiet ? 0.38 : 0.13)) cell.light = 0;
-      else if (roll > 0.967) cell.light = 2;
+      cell.hue = lost < 0.22 ? 0 : room.variant % 9 === 0 ? 5 : 4;
+      cell.intensity =
+        between(1, quiet ? 0.2 : 0.72) *
+        (narrow ? between(0.8, 0.55) : 1) *
+        (1 + between(0.06, 0.9) * (roll - 0.5));
+      // Somebody only carried a lamp in where most of the ceiling had already gone.
+      const [lamp] = lampsOf(layout, room, cell.wear);
+      const dark = lamp ? (lamp.tips ? 1 : 0.8) : between(0, quiet ? 0.6 : 0.34);
+      if (lamp) cell.intensity *= 0.55;
+      if (roll < dark) cell.light = 0;
+      else if (roll > between(1, 0.93)) cell.light = 2;
     }
   }
   if (cell.light > 0) cell.hue = tubeHue(layout, room, x, z, cell.hue);
@@ -406,6 +422,8 @@ function buildCell(layout: Layout, x: number, z: number): Cell {
     if (cell.descent) cell.intensity *= 1 + 0.24 * cell.descent.depth;
     if (cell.light > 0 && room.circuit) cell.circuit = room.circuit;
     if (cell.light > 0 && site.reserve) cell.reserve = site.reserve;
+    const lamp = lampsOf(layout, room, cell.wear).find(({ col, row }) => col === x && row === z);
+    if (lamp) cell.lamp = lamp;
     if (!cell.descent) furnish(cell, room, x, z, layout);
   }
   return cell;

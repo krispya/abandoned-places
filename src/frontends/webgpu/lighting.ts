@@ -1,3 +1,5 @@
+import type { LampTracker } from './lamp-tracker.ts';
+import { createSurfaceCache, type CacheQuality } from './surface-cache.ts';
 import {
   CELL,
   DOOR_HEIGHT,
@@ -43,8 +45,11 @@ export function createLighting(
   frame: GPUBuffer,
   cells: GPUBuffer,
   shadows: GPUTextureView,
+  lampShadows: GPUTextureView,
+  shadowSampler: GPUSampler,
   gridSize: number,
-  fogSlices = 48
+  fogSlices = 48,
+  cacheQuality?: CacheQuality
 ) {
   const volume = (label: string, size: [number, number, number]) =>
     device.createTexture({
@@ -73,7 +78,11 @@ export function createLighting(
     device.createComputePipeline({
       label: entryPoint,
       layout: 'auto',
-      compute: { module, entryPoint, constants },
+      compute: {
+        module,
+        entryPoint,
+        constants: { ...constants, SURFACE_CACHE: Number(!!cacheQuality) },
+      },
     });
   const trace = pipeline('traceProbes');
   const scatter = pipeline('scatterLight');
@@ -86,15 +95,23 @@ export function createLighting(
     entries: [...inputs, { binding: 8, resource: irradiance }, { binding: 9, resource: direction }],
   });
   const plan = createProbePlan();
+  const cache =
+    cacheQuality &&
+    createSurfaceCache(device, module, frame, cells, irradiance, direction, constants, cacheQuality);
   return {
+    cache,
     irradiance,
     direction,
     sampler,
     destroy() {
       lightTexture.destroy();
       directionTexture.destroy();
+      cache?.destroy();
     },
-    invalidate: () => plan.invalidate(),
+    invalidate: () => {
+      plan.invalidate();
+      cache?.wake();
+    },
     update(
       encoder: GPUCommandEncoder,
       x: number,
@@ -102,8 +119,16 @@ export function createLighting(
       mains: number,
       outage: number,
       depth: number,
-      turn: number
+      turn: number,
+      gain: number,
+      powers: ArrayLike<number>,
+      lamps: LampTracker
     ) {
+      if (cache) {
+        plan.refresh(x, z, 0, 0, 0);
+        cache.update(encoder, x, z, depth, gain, powers, lamps);
+        return plan.origin;
+      }
       if (!plan.refresh(x, z, mains, outage, depth, turn)) return plan.origin;
       const pass = encoder.beginComputePass({ label: 'Diffuse bounce' });
       pass.setPipeline(trace);
@@ -122,9 +147,11 @@ export function createLighting(
         entries: [
           ...inputs,
           { binding: 3, resource: shadows },
+          { binding: 4, resource: shadowSampler },
           { binding: 5, resource: irradiance },
           { binding: 7, resource: sampler },
           { binding: 10, resource: view },
+          { binding: 17, resource: lampShadows },
         ],
       });
       return {

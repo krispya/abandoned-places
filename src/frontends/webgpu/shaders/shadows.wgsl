@@ -65,6 +65,11 @@ fn edgeVisibility(owner: vec2i, alongX: bool, hit: vec3f, direction: vec2f,
 }
 
 fn transmission(p: vec3f, q: vec3f, sunlight: bool) -> f32 {
+  return wallsBetween(p, q, sunlight, PANEL_HALF_SIZE);
+}
+
+// The same for a light of any size. A small one gives the walls sharp shadows.
+fn wallsBetween(p: vec3f, q: vec3f, sunlight: bool, halfSize: f32) -> f32 {
   let delta = q.xz - p.xz;
   let dir = select(vec2i(-1), vec2i(1), delta >= vec2f(0.0));
   let stepT = CELL / max(abs(delta), vec2f(1e-6));
@@ -74,7 +79,7 @@ fn transmission(p: vec3f, q: vec3f, sunlight: bool) -> f32 {
   let distance = max(length(delta), 1e-6);
   let direction = delta / distance;
   // The sky has a fixed angular size. A panel has a fixed physical size.
-  let source = select(PANEL_HALF_SIZE, 0.048 * length(q - p), sunlight);
+  let source = select(halfSize, 0.048 * length(q - p), sunlight);
   // One continuous roof can cross both grid axes. Its coverage at a shared
   // corner must be independent of which edge the ray visits first.
   let skyRun = sqrt(abs(delta.x * delta.y));

@@ -1,6 +1,7 @@
 import { cartPile } from './cart-pile.ts';
 import type { ModelName } from './catalog.ts';
 import { furnishEveryday } from './everyday.ts';
+import { chairsOf, lampsOf } from './lamps.ts';
 import type { Cell, Prop } from './maze.ts';
 import { CELL, centre, Edge, rand, underPanel, type Layout, type Room } from './layout.ts';
 
@@ -34,6 +35,22 @@ export function furnish(cell: Cell, room: Room, col: number, z: number, layout: 
       for (const [dx, y, dz, rotation] of cartPile) {
         add('shoppingCart', dx + CELL / 2, dz - CELL / 2, { y, rotation });
       }
+    }
+    return;
+  }
+  if (cell.lamp) {
+    // Turn the pull chain into the room.
+    // One that falls over leaves nothing solid behind where it stood.
+    const { x: dx, z: dz, y, rotation, tips } = cell.lamp;
+    if (tips) add('fallingLamp', dx, dz, { yaw: roll * 2 * pi, tips, solid: false });
+    else add('floorLamp', dx, dz, { yaw: roll * 2 * pi, y, rotation });
+    return;
+  }
+  // A room whose lamp falls has the chairs around it and nothing else to be fallen on.
+  const chairs = chairsOf(layout, room, cell.wear);
+  if (chairs.length) {
+    for (const chair of chairs) {
+      if (chair.col === col && chair.row === z) add('chair', chair.x, chair.z, { yaw: chair.yaw });
     }
     return;
   }
@@ -174,6 +191,8 @@ export function furnish(cell: Cell, room: Room, col: number, z: number, layout: 
       // Reserve the whole room for clocks, boxes and inverted seats, even if
       // their cells are in a chunk we haven't loaded yet.
       if (room.variant % 5 === 0 || (room.stage === 0 && room.crossings === 4)) break;
+      // A room with a lamp in it is left to the lamp.
+      if (lampsOf(layout, room, cell.wear).length) break;
       // The chosen spot still needs a clear floor and space to walk past.
       if (rand(layout, room.x, room.z, 480) >= 0.4) break;
       if (

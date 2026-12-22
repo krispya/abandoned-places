@@ -31,11 +31,13 @@ import {
   ChunkCells,
   Drift,
   Flicker,
+  FloorLamp,
   InChunk,
   FloorPlan,
   Model,
   RectLight,
   Television,
+  Topple,
 } from './traits.ts';
 
 export type PropOptions = {
@@ -45,6 +47,8 @@ export type PropOptions = {
   /** Block the player. */
   solid?: boolean;
   drift?: number;
+  yaw?: number;
+  tips?: boolean;
 };
 
 const UP = [0, 1, 0] as const;
@@ -108,6 +112,8 @@ export const levelActions = createActions((world) => {
           phase: position[0] * 0.41 + position[2] * 0.22,
         })
       );
+    if ('lamp' in description) model.add(FloorLamp);
+    if (options.tips) model.add(Topple({ x: position[0], z: position[2], yaw: options.yaw ?? 0 }));
     if (!solid) return;
     if ('mass' in description) {
       model.add(DynamicCollider({ mass: description.mass, boxes: description.proxies }));

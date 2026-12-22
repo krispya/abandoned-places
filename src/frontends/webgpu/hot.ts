@@ -45,6 +45,7 @@ function release(renderer: RendererContext, keepModels: boolean) {
   renderer.targets?.destroy();
   renderer.contacts?.destroy();
   renderer.propShadows.destroy();
+  renderer.lampShadows.destroy();
   renderer.lighting.destroy();
   renderer.television.destroy();
   renderer.upscaler?.dispose();

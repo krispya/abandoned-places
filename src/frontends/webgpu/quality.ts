@@ -1,3 +1,4 @@
+import type { CacheQuality } from './surface-cache.ts';
 /**
  * How much of the picture a device is asked to draw. The tier is chosen once, when the page
  * loads, and decides everything that is built into a pipeline or an asset. Within a tier
@@ -49,6 +50,8 @@ export type Quality = {
   filterTaps: number;
   /** Depth pairs read around each pixel for contact shading, up to 9. */
   contactTaps: number;
+  /** Texels along each side of the cube a floor lamp's shadows are kept on. */
+  lampShadows: number;
   /** Slices of air between the eye and the end of the fog. */
   fogSlices: number;
   /**
@@ -65,6 +68,8 @@ export type Quality = {
    */
   compressTextures: boolean;
   anisotropy: number;
+  /** Solves bounced light on the surfaces of the rooms. Without it, probes trace one bounce. */
+  surfaceCache?: CacheQuality;
 };
 
 export const FULL: Quality = {
@@ -80,6 +85,7 @@ export const FULL: Quality = {
   blockerTaps: 12,
   filterTaps: 24,
   contactTaps: 9,
+  lampShadows: 1024,
   fogSlices: 48,
   sharpTextures: 'all',
   textureDecodes: Infinity,
@@ -113,6 +119,7 @@ export const MOBILE: Quality = {
   blockerTaps: 8,
   filterTaps: 16,
   contactTaps: 6,
+  lampShadows: 512,
   fogSlices: 32,
   sharpTextures: 'nearby',
   textureDecodes: 4,
@@ -136,6 +143,10 @@ export function pickQuality(): Quality {
   const passes = query.get('passes');
   return {
     ...tier,
+    surfaceCache:
+      query.get('gi') === 'probes'
+        ? undefined
+        : { stride: tier === MOBILE ? 8 : 4, rays: 4, probeRays: 8 },
     upscaling: upscaling === 'spatial' || upscaling === 'temporal' ? upscaling : tier.upscaling,
     displayPasses: passes === 'render' || passes === 'compute' ? passes : tier.displayPasses,
   };

@@ -11,6 +11,7 @@ import {
   crossFold,
   driftFurniture,
   streamChunks,
+  toppleLamps,
   updateDoorCycle,
   updatePassage,
 } from './level/systems.ts';
@@ -32,6 +33,7 @@ const steps = [
   updateHead,
   updatePassage,
   driftFurniture,
+  toppleLamps,
   updateDream,
   followTargets,
   turnWithTargets,

@@ -18,6 +18,27 @@ struct Lights {
   items: array<RectLight, MAX_LIGHTS>,
 };
 
+// A floor lamp's bulb, already warmed by its shade.
+const LAMP_COLOR = vec3f(1.0, 0.6, 0.27);
+// Half the width of the light as a wall sees it.
+const LAMP_WIDTH = 0.06;
+
+// Irradiance over pi from a floor lamp with its bulb at q and its top towards 'up'. Most of the light leaves through
+// the open ends of the shade, the wider one below. The shade lets through
+// a glow of its own colour all round.
+fn lampLight(p: vec3f, n: vec3f, q: vec3f, up: vec3f, glow: vec3f) -> vec3f {
+  let d = q - p;
+  let d2 = max(dot(d, d), 0.03);
+  if (d2 > 64.0) { return vec3f(0); }
+  let along = d * inverseSqrt(d2);
+  let facing = dot(n, along);
+  if (facing <= 0.0) { return vec3f(0); }
+  let end = dot(along, up);
+  let ends = 5.2 * smoothstep(0.4, 0.6, end) + 5.0 * smoothstep(0.82, 0.94, -end);
+  let fade = 1.0 - smoothstep(5.0, 8.0, sqrt(d2));
+  return (LAMP_COLOR * ends + glow) * (facing * fade / (PI * d2));
+}
+
 fn luminance(c: vec3f) -> f32 {
   return dot(c, vec3f(0.2126, 0.7152, 0.0722));
 }

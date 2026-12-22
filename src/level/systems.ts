@@ -8,7 +8,8 @@ import { Transform } from '../spatial/traits.ts';
 import { Time } from '../time/traits.ts';
 import { levelActions } from './actions.ts';
 import { LOAD_RADIUS } from './config.ts';
-import { CELL, CHUNK_SIZE } from './maze.ts';
+import { chairsOf } from './lamps.ts';
+import { CELL, cellAt, CHUNK_SIZE } from './maze.ts';
 import { centre, rand, type Layout, type Room } from './layout.ts';
 import {
   Chroma,
@@ -20,7 +21,9 @@ import {
   Outage,
   Passage,
   FloorPlan,
+  Topple,
 } from './traits.ts';
+import { chooseFall, poseTopple, stepTopple } from './topple.ts';
 
 /** Chunks loaded in one frame at most, so that walking into new ground never stalls a frame. */
 const LOADS_PER_FRAME = 1;
@@ -287,6 +290,57 @@ export const updatePassage = system((world) => {
       passage.room = room.stage + 1;
       passage.depth = STAGES[room.stage]!.depth;
       passage.forgetting = forgetting(room);
+    });
+});
+
+const _foot: [number, number, number] = [0, 0, 0];
+const _turned = quat.create();
+
+/** Waits for somebody to walk in and see the lamp, then lets it fall and roll. */
+export const toppleLamps = system((world) => {
+  world
+    .query(R(Transform, Look, Global(FloorPlan, Time)), IsPlayer)
+    .each(({ position }, look, plan, { delta }) => {
+      const px = position.$0;
+      const pz = position.$2;
+      world.query(Transform, Topple).each((transform, lamp) => {
+        if (lamp.time < 0) {
+          const dx = lamp.x - px;
+          const dz = lamp.z - pz;
+          const distance = Math.hypot(dx, dz);
+          if (distance > 14 || distance < 1.5) return;
+          const { room } = plan.at(Math.floor(lamp.x / CELL), Math.floor(lamp.z / CELL));
+          const bounds = {
+            minX: room.x * CELL + 0.45,
+            maxX: (room.x + room.width) * CELL - 0.45,
+            minZ: room.z * CELL + 0.45,
+            maxZ: (room.z + room.length) * CELL - 0.45,
+          };
+          const inside = px > bounds.minX && px < bounds.maxX && pz > bounds.minZ && pz < bounds.maxZ;
+          // Forward is -Z at a yaw of zero. Nobody should miss it.
+          const seen = -(dx * Math.sin(look.yaw) + dz * Math.cos(look.yaw)) / distance;
+          if (!inside || seen < 0.6) return;
+          const fall = chooseFall(
+            lamp.x,
+            lamp.z,
+            bounds,
+            px,
+            pz,
+            chairsOf(plan, room, cellAt(plan, room.x, room.z).wear).map(({ col, row, x, z }) => ({
+              x: (col + 0.5) * CELL + x,
+              z: (row + 0.5) * CELL + z,
+            }))
+          );
+          if (!fall) return;
+          lamp.heading = fall.heading;
+          lamp.way = fall.way;
+          lamp.time = 0;
+        }
+        if (delta <= 0 || !stepTopple(lamp, delta)) return;
+        poseTopple(lamp, _foot, _turned);
+        transform.position.write(_foot);
+        transform.rotation.write(_turned);
+      });
     });
 });
 
