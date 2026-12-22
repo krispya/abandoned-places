@@ -12,7 +12,7 @@ Each visit generates a new layout. Share a route by adding a seed to the URL, li
 
 ## Idle walks
 
-Leave the controls alone for 30 seconds and the character starts exploring. They look down side passages, slow down on the way to an object and step aside to see it from another angle. Click, touch the screen, move or look to take over where they are. The next walk starts after another 30 seconds of inactivity.
+Leave the controls alone for 15 seconds and the character starts exploring. They look down side passages, slow down on the way to an object and step aside to see it from another angle. Click, touch the screen, move or look to take over where they are. The next walk starts after another 15 seconds of inactivity.
 
 The director responds to the rooms and the lights. Tension slows the walk and sharpens turns. Interest draws the character closer to objects and holds their gaze. Mystery encourages detours and longer looks into adjoining spaces.
 

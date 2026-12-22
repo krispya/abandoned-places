@@ -24,10 +24,10 @@ async function scene(t: TestContext, seed = 47) {
   return { world, player, step };
 }
 
-await test('a gesture takes the very next frame and the whole idle delay starts again', async (t) => {
+await test('a gesture takes the very next frame and restarts the 15-second idle delay', async (t) => {
   const { world, player, step } = await scene(t);
   const wait = () => {
-    step(IDLE_DELAY - 1);
+    step(14_999);
     assert.ok(!world.has(Guidance));
     step(1);
     assert.ok(world.has(Guidance));
@@ -71,6 +71,7 @@ await test('a gesture takes the very next frame and the whole idle delay starts 
 
 await test('the director follows power cuts and blends timed and held cues back into the scene', async (t) => {
   const { world, player, step } = await scene(t);
+  world.set(Activity, { held: true });
   const { direct } = directorActions(world);
   const read = () => world.get(Direction)!;
   for (let i = 0; i < 60; i++) step();
