@@ -1,4 +1,5 @@
 import wasm from 'tumble.js/tumble.wasm?url';
+import { Idle } from '../../actor/traits.ts';
 import { materialList, modelList } from '../../level/catalog.ts';
 import { createPhysics } from '../../physics/context.ts';
 import { createWorld } from '../../world.ts';
@@ -30,7 +31,6 @@ async function start() {
     track(createPhysics(wasm)),
   ]);
   await loadCatalog(renderer, materialList, modelList, track);
-  loading.remove();
   // The first frame is drawn with half-size images. A computer swaps in the full ones as it goes.
   if (renderer.quality.sharpTextures === 'all') void renderer.textures.sharpen();
 
@@ -40,6 +40,8 @@ async function start() {
     physics,
     seed && /^\d+$/.test(seed) && Number(seed) <= 0xffffffff ? Number(seed) : undefined
   );
+  loading.remove();
+  world.get(Idle)!.lastInput = performance.now();
   world.add(WebGPURenderer(renderer), FramePacer(createPacer()));
   const { steps, step } = renderer.quality;
   if (steps.length > 1)

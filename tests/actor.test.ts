@@ -24,10 +24,20 @@ async function scene(t: TestContext, seed = 47) {
   return { world, player, step };
 }
 
-await test('a gesture takes the very next frame and restarts the 15-second idle delay', async (t) => {
+await test('the idle countdown includes time between loading and the first frame', async (t) => {
+  const world = createWorld(await createPhysics(), 47);
+  t.after(() => world.destroy());
+  world.get(Idle)!.lastInput = 1200;
+  runSchedule(world, 8199);
+  assert.ok(!world.has(Guidance));
+  runSchedule(world, 8200);
+  assert.ok(world.has(Guidance));
+});
+
+await test('a gesture takes the very next frame and restarts the 7-second idle delay', async (t) => {
   const { world, player, step } = await scene(t);
   const wait = () => {
-    step(14_999);
+    step(6_999);
     assert.ok(!world.has(Guidance));
     step(1);
     assert.ok(world.has(Guidance));
@@ -92,6 +102,29 @@ await test('the director follows power cuts and blends timed and held cues back 
   assert.ok(read().tension < 0.9);
   assert.equal(player.get(Gait)!.steps, 0);
   assert.deepEqual(player.get(Look), { yaw: 0, pitch: 0 });
+});
+
+await test('a passing glance falls short of the subject and returns to the path mid-stride', async (t) => {
+  const { world, player, step } = await scene(t, 8);
+  const start = player.get(Transform)!.position[2];
+  for (let i = 0; i < IDLE_DELAY / 50; i++) step();
+  const walk = world.get(Idle)!.walk!;
+  const glance = walk.focus;
+  assert.ok(glance?.subject && !glance.stop);
+  let turn = 0;
+  for (let i = 0; i < 20 && walk.focus === glance; i++) {
+    const [x, , z] = player.get(Transform)!.position;
+    const toward = Math.atan2(x - glance.point.x, z - glance.point.z);
+    const { yaw } = player.get(Look)!;
+    assert.ok(yaw < toward - 0.1);
+    turn = Math.max(turn, yaw);
+    step();
+  }
+  assert.equal(walk.focus, undefined);
+  assert.ok(turn > 0.25);
+  assert.ok(start - player.get(Transform)!.position[2] > 0.2);
+  for (let i = 0; i < 10; i++) step();
+  assert.ok(Math.abs(player.get(Look)!.yaw) < turn / 2);
 });
 
 await test('the idle actor studies a visible object, rounds corners and keeps finding rooms', async (t) => {

@@ -46,14 +46,14 @@ function wander(
   let speed = walk.pace * (1 - 0.42 * tension + 0.04 * Math.sin(elapsed * 1.41));
 
   if (focus) {
-    const { point, side, age, duration } = focus;
-    // Settle on the subject, search around it, then take one last look.
-    const sweep = Math.sin((Math.PI * Math.max(0, age / duration - 0.25)) / 0.75);
-    yaw = bearing(eye, point) + side * (0.09 + 0.16 * mystery) * sweep;
+    const { point, side, age, duration, offset } = focus;
+    // Only search around a subject when stopping for a closer look.
+    const sweep = stop ? Math.sin((Math.PI * Math.max(0, age / duration - 0.25)) / 0.75) : 0;
+    yaw = bearing(eye, point) + (offset?.yaw ?? 0) + side * (0.09 + 0.16 * mystery) * sweep;
     const elevation = Math.atan2(point.y - eye.y, distance(eye, point));
-    pitch = elevation + (elevation < -0.3 ? 0.13 : -0.11) * sweep;
+    pitch = elevation + (offset?.pitch ?? 0) + (elevation < -0.3 ? 0.13 : -0.11) * sweep;
     // Turn towards it before taking the first step across.
-    speed *= stop ? 0.62 * Math.min(1, age / 0.55) : 0.78;
+    speed *= stop ? 0.62 * Math.min(1, age / 0.55) : focus.subject ? 0.94 : 0.78;
   }
   if (!stop) {
     speed *= Math.max(0, Math.cos(wrap(heading - look.yaw) * 0.86));

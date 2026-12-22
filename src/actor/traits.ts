@@ -5,7 +5,7 @@ import type { Focus } from './attention.ts';
 import type { Point } from './route.ts';
 
 /** Milliseconds without a hand on the controls before the actor takes over. */
-export const IDLE_DELAY = 15_000;
+export const IDLE_DELAY = 7_000;
 
 export function beginWalk(probes: Probes, here: Point, plan: Layout) {
   return {

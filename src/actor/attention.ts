@@ -8,13 +8,14 @@ import type { Probes } from '../physics/queries.ts';
 import { Transform } from '../spatial/traits.ts';
 import type { Time } from '../time/traits.ts';
 import type { Walk } from './traits.ts';
-import { bearing, clear, distance, type Point, type Position } from './route.ts';
+import { bearing, clear, distance, wrap, type Point, type Position } from './route.ts';
 
 type Subject = { entity: Entity; height: number; inset: number; priority: number };
 export type Focus = {
   subject?: Subject;
   point: Position;
   stop?: Point;
+  offset?: { yaw: number; pitch: number };
   duration: number;
   age: number;
   side: number;
@@ -52,7 +53,7 @@ function notice(
   eye: Position,
   yaw: number,
   roll: () => number,
-  { interest, mystery }: Direction,
+  { interest, mystery, tension }: Direction,
   glance: boolean
 ): Focus | undefined {
   let best: Subject | undefined;
@@ -91,12 +92,23 @@ function notice(
   const point = target(best)!;
   seen.push(point);
   if (seen.length > 8) seen.shift();
+  // Choose the framing once per look. In passing, turn only partway to the subject.
+  const pitch = (roll() - 0.5) * 0.16;
+  const passing = (0.6 - 0.45 * interest + 0.1 * tension) / Math.max(1, best.priority / 2);
+  if (roll() < passing) {
+    const turn = wrap(bearing(eye, point) - yaw);
+    const offset = { yaw: -turn * (0.2 + 0.25 * roll()), pitch };
+    const duration = 0.38 + 0.35 * roll() + 0.12 * Math.abs(turn);
+    return { subject: best, point, offset, duration, age: 0, side };
+  }
+  const offset = { yaw: -side * 0.2 * roll() ** 2, pitch };
   const d = distance(eye, point);
   const dx = (point.x - eye.x) / d,
     dz = (point.z - eye.z) / d;
   const toward = Math.min(1.7, Math.max(0, d - 2.7 + interest));
   let stop: Point = eye;
-  for (const aside of [side * 1.15, -side, 0]) {
+  const sidestep = side * (0.6 + 0.75 * roll());
+  for (const aside of [sidestep, -sidestep, 0]) {
     const p = { x: eye.x + dx * toward - dz * aside, z: eye.z + dz * toward + dx * aside };
     if (clear(probes, eye, p) && visible(probes, { ...p, y: eye.y }, point, best.inset)) {
       stop = p;
@@ -104,7 +116,7 @@ function notice(
     }
   }
   const duration = 2.4 + 3 * interest + roll() * 1.4 + (best.priority >= 5 ? 2 : 0);
-  return { subject: best, point, stop, duration, age: 0, side };
+  return { subject: best, point, stop, offset, duration, age: 0, side };
 }
 
 /** Follow a moving subject until the glance ends or something blocks it. */
@@ -122,7 +134,7 @@ export function lookAround(
     // Let a new sight catch the eye between the less frequent looks down side aisles.
     if (walk.focus) {
       const end = elapsed + walk.focus.duration;
-      walk.nextLook = end + (walk.focus.subject ? 4 + 4 * roll() : 1.2);
+      walk.nextLook = end + (walk.focus.stop ? 4 + 4 * roll() : 1.2);
       walk.nextGlance = end + 6 - 3 * direction.mystery + 6 * roll();
     } else walk.nextLook = elapsed + 0.7 + roll();
   }
