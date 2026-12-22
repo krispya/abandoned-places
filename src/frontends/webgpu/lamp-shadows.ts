@@ -124,7 +124,9 @@ export function createLampShadows(
         for (let face = 0; face < FACES; face++) {
           for (const { model, matrix, own } of casters) {
             const { min, max } = models[model]!;
-            const scale = Math.hypot(matrix[0]!, matrix[1]!, matrix[2]!);
+            const scale = Math.max(
+              ...[0, 4, 8].map((k) => Math.hypot(matrix[k]!, matrix[k + 1]!, matrix[k + 2]!))
+            );
             const [cx, cy, cz] = [0, 1, 2].map((k) => (min[k]! + max[k]!) / 2) as [
               number,
               number,

@@ -37,7 +37,11 @@ export const updateDirection = system((world) => {
         room.cartWall !== undefined;
       const tension = 0.08 + passage.depth * 0.28 + cut * 0.92;
       const interest = 0.38 + newness * 0.35 + (unusual ? 0.27 : 0);
-      const mystery = 0.24 + passage.depth * 0.45 + passage.forgetting + (unusual ? 0.3 : 0);
+      const mystery =
+        0.24 +
+        passage.depth * 0.45 +
+        passage.forgetting +
+        (room.attempt !== undefined || unusual ? 0.3 : 0);
       direction.tension = follow(direction.tension, cue?.tension ?? tension, delta, 0.12, 3.5);
       direction.interest = follow(direction.interest, cue?.interest ?? interest, delta, 0.55, 2);
       direction.mystery = follow(direction.mystery, cue?.mystery ?? mystery, delta, 1.4, 3);

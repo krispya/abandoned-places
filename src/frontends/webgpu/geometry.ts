@@ -417,7 +417,7 @@ export function buildChunkMesh(
       const w = cell.height === HALL_HEIGHT ? HALL_COLUMN : PILLAR_HALF_SIZE;
       // A post straddles four floor and ceiling sections.
       wallSection(
-        'wallpaper',
+        cell.wall.startsWith('plain') ? cell.wall : 'wallpaper',
         x + half,
         z + half,
         w,

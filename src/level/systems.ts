@@ -270,7 +270,9 @@ const STAGES = [
 ];
 
 function forgetting(room: Room) {
-  const { stage, crossings } = room;
+  const { stage, crossings, attempt } = room;
+  // What it tries to remember is changed already, and nothing else shows through.
+  if (attempt !== undefined) return 0;
   const { quiet, threshold } = STAGES[stage]!;
   if (stage !== 0) return crossings % 4 === 0 ? threshold : quiet;
   if (crossings <= 1) return 0;

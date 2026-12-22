@@ -41,6 +41,8 @@ export type ModelDescription = {
   nodes?: string[];
   scale?: number;
   proxies: ProxyDescription[];
+  /** The colour of a plain shape. */
+  tint?: Color;
   /** For a lamp, how its shade looks with the light on, and the light that comes through it. */
   lamp?: { shade: Color; glow: Color };
   /** In kilograms. With a mass the boxes move together as one body. */
@@ -52,24 +54,47 @@ export type ModelDescription = {
 /** The radiance of a ceiling panel at full strength. */
 export const PANEL_RADIANCE = 11;
 
+/** What is left of the finishes once their detail is gone, and what comes after them. */
+export const PIGMENTS = {
+  Straw: [0.6, 0.5, 0.27],
+  Umber: [0.36, 0.25, 0.12],
+  Cream: [0.66, 0.61, 0.48],
+  Red: [0.7, 0.07, 0.045],
+  Blue: [0.045, 0.13, 0.56],
+  Green: [0.05, 0.36, 0.13],
+  Bone: [0.76, 0.75, 0.72],
+} satisfies Record<string, Color>;
+export type Pigment = keyof typeof PIGMENTS;
+
+const wallpaper = {
+  color: 'textures/Wallpaper001C/color.jpg',
+  normal: 'textures/Wallpaper001C/normal.jpg',
+  roughness: 'textures/Wallpaper001C/roughness.jpg',
+  tint: [0.94, 0.78, 0.35],
+  tile: 2.7,
+  pattern: 1,
+} satisfies MaterialDescription;
+const carpet = {
+  color: 'textures/Carpet016/color.jpg',
+  normal: 'textures/Carpet016/normal.jpg',
+  roughness: 'textures/Carpet016/roughness.jpg',
+  ao: 'textures/Carpet016/ao.jpg',
+  tint: [0.82, 0.72, 0.49],
+  tile: 1.5,
+  pattern: 2,
+} satisfies MaterialDescription;
+
+const plain = Object.fromEntries(
+  Object.entries(PIGMENTS).map(([name, tint]) => [`plain${name}`, { tint, roughnessFactor: 0.95 }])
+) as Record<`plain${Pigment}`, MaterialDescription>;
+
 export const MATERIALS = {
-  carpet: {
-    color: 'textures/Carpet016/color.jpg',
-    normal: 'textures/Carpet016/normal.jpg',
-    roughness: 'textures/Carpet016/roughness.jpg',
-    ao: 'textures/Carpet016/ao.jpg',
-    tint: [0.82, 0.72, 0.49],
-    tile: 1.5,
-    pattern: 2,
-  },
-  wallpaper: {
-    color: 'textures/Wallpaper001C/color.jpg',
-    normal: 'textures/Wallpaper001C/normal.jpg',
-    roughness: 'textures/Wallpaper001C/roughness.jpg',
-    tint: [0.94, 0.78, 0.35],
-    tile: 2.7,
-    pattern: 1,
-  },
+  carpet,
+  wallpaper,
+  // The same paper with its colour not quite remembered. The two only show side by side.
+  wallpaperFaint: { ...wallpaper, tint: [0.915, 0.785, 0.38] },
+  wallpaperFainter: { ...wallpaper, tint: [0.875, 0.79, 0.415] },
+  ...plain,
   ceiling: {
     color: 'textures/OfficeCeiling001/color.jpg',
     normal: 'textures/OfficeCeiling001/normal.jpg',
@@ -181,6 +206,34 @@ export const MATERIALS = {
   leaf: { tint: [0.05, 0.12, 0.03], roughnessFactor: 0.55, pattern: 7, cutout: true },
   leafPale: { tint: [0.1, 0.18, 0.05], roughnessFactor: 0.55, pattern: 7, cutout: true },
 } satisfies Record<string, MaterialDescription>;
+
+const SHAPES = ['block', 'drum', 'ball'] as const;
+/** The colours of the objects that have come down to shapes. */
+const TONES = {
+  Dark: [0.13, 0.125, 0.115],
+  Cream: PIGMENTS.Cream,
+  Leaf: [0.1, 0.17, 0.05],
+  Red: PIGMENTS.Red,
+  Blue: PIGMENTS.Blue,
+  Green: PIGMENTS.Green,
+} satisfies Record<string, Color>;
+export type Tone = keyof typeof TONES;
+const tones = Object.keys(TONES) as Tone[];
+type ShapeName = `${(typeof SHAPES)[number]}${Tone}`;
+/** Each a metre across, for a room to stretch to the size of what they stand for. */
+const shapes = Object.fromEntries(
+  SHAPES.flatMap((shape) =>
+    tones.map((tone) => [
+      shape + tone,
+      {
+        url: `models/plain/${shape}.gltf`,
+        proxies: [{ center: [0, 0, 0], halfExtents: [0.5, 0.5, 0.5] }],
+        footprint: 0.5,
+        tint: TONES[tone],
+      },
+    ])
+  )
+) as unknown as Record<ShapeName, ModelDescription>;
 
 export const MODELS = {
   foldingStool: {
@@ -340,6 +393,7 @@ export const MODELS = {
     proxies: [{ center: [0, 0.3, 0], halfExtents: [0.9, 0.3, 1.1] }],
     footprint: 1.2,
   },
+  ...shapes,
 } satisfies Record<string, ModelDescription>;
 
 export type MaterialName = keyof typeof MATERIALS;
@@ -364,6 +418,9 @@ const materialNames: MaterialName[] = [
   'wallpaperStained',
   'panelling',
   'linoleum',
+  'wallpaperFaint',
+  'wallpaperFainter',
+  ...(Object.keys(plain) as (keyof typeof plain)[]),
 ];
 const modelNames: ModelName[] = [
   'desk',
@@ -388,6 +445,7 @@ const modelNames: ModelName[] = [
   'laundryBasket',
   'floorLamp',
   'fallingLamp',
+  ...(Object.keys(shapes) as ShapeName[]),
 ];
 
 export const materialId = (name: MaterialName) => materialNames.indexOf(name);

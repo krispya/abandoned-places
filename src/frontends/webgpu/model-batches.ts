@@ -58,8 +58,14 @@ export function createModelBatches(models: LoadedModel[]) {
         const id = model.id[row]!;
         const b = bounds[id];
         if (!b) continue;
-        // Level props use a uniform scale and may be rotated or hung upside down.
-        const scale = Math.sqrt(m[at]! ** 2 + m[at + 1]! ** 2 + m[at + 2]! ** 2);
+        // Plain shapes are stretched along their own axes. Everything else is one scale.
+        const scale = Math.sqrt(
+          Math.max(
+            m[at]! ** 2 + m[at + 1]! ** 2 + m[at + 2]! ** 2,
+            m[at + 4]! ** 2 + m[at + 5]! ** 2 + m[at + 6]! ** 2,
+            m[at + 8]! ** 2 + m[at + 9]! ** 2 + m[at + 10]! ** 2
+          )
+        );
         if (!renderer.settings.debug) renderer.contacts?.add(id, m, at, visible);
         const cx = x + m[at]! * b.x + m[at + 4]! * b.y + m[at + 8]! * b.z;
         const cy = y + m[at + 1]! * b.x + m[at + 5]! * b.y + m[at + 9]! * b.z;

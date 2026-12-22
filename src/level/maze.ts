@@ -3,6 +3,7 @@ import type { Color, MaterialName, ModelName } from './catalog.ts';
 import type { Descent } from './floors.ts';
 import { lampsOf } from './lamps.ts';
 import { furnish } from './furnishings.ts';
+import { heightOf, LAST, propsOf, surfacesOf, WRONG } from './remembering.ts';
 import {
   CELL,
   Edge,
@@ -55,6 +56,8 @@ export type Prop = {
   roll?: number;
   rotation?: Quat;
   scale?: number;
+  /** The size of a plain shape along each of its own axes, in metres. */
+  stretch?: [number, number, number];
   solid?: boolean;
   drift?: number;
   /** A floor lamp that falls over when somebody walks in. */
@@ -153,6 +156,9 @@ const TUBE_HUES = ROOM_COLORS.map(([r, g, b], hue) => {
   return [tint(-1), tint(-2 / 3), tint(-1 / 3), hue, tint(1 / 3), tint(2 / 3), tint(1)];
 });
 
+/** A plain white, for the rooms whose own colours are what has changed. */
+export const WHITE_LIGHT = LIGHT_COLORS.push([0.99, 0.95, 0.88]) - 1;
+
 export const lightColor = (hue: number): Color => LIGHT_COLORS[hue] ?? LIGHT_COLORS[0]!;
 
 /** Whether a light of this kind stutters, with half its tubes dead. */
@@ -195,6 +201,8 @@ export function ceiling(site: Site, x: number, z: number, layout: Layout) {
       return GARDEN_HEIGHT;
     case 'planter':
       return 3.35;
+    case 'memory':
+      return heightOf(layout, room);
     case 'gallery':
       return HALL_HEIGHT;
     case 'tunnel':
@@ -255,6 +263,10 @@ function lightPanel(cell: Cell, room: Room, x: number, z: number, layout: Layout
       cell.reserve = 1;
       cell.intensity = z === 0 ? 0.61 : 1;
       break;
+    case 'memory':
+      // The last one is lit where the chair is.
+      if (room.attempt! >= LAST && z === room.z) cell.light = 0;
+      break;
     case 'planter':
       // Only the closest panel on the even grid lights the canopy.
       if (x !== (centre(room.x, room.width) & ~1) || z !== (centre(room.z, room.length) & ~1))
@@ -294,6 +306,12 @@ function lightPanel(cell: Cell, room: Room, x: number, z: number, layout: Layout
       const between = (kept: number, gone: number) => kept + (gone - kept) * lost;
       const quiet = room.variant % 6 === 0;
       const narrow = room.kind === 'passage';
+      if (room.attempt !== undefined) {
+        // Only enough between two attempts to find the next door by.
+        cell.intensity = 0.4;
+        if (z % 4) cell.light = 0;
+        break;
+      }
       cell.hue = lost < 0.22 ? 0 : room.variant % 9 === 0 ? 5 : 4;
       cell.intensity =
         between(1, quiet ? 0.2 : 0.72) *
@@ -348,6 +366,21 @@ function mapOpening(layout: Layout) {
   return wear;
 }
 
+/** What stands in the office, from the middle of the room. */
+const offices = new WeakMap<Layout, (Prop & { y: number })[]>();
+function officeOf(layout: Layout) {
+  let kept = offices.get(layout);
+  if (!kept) {
+    kept = [];
+    for (let row = -1; row <= 1; row++)
+      for (let col = -1; col <= 1; col++)
+        for (const prop of buildCell(layout, col, row - 1).props)
+          kept.push({ ...prop, x: prop.x + col * CELL, y: prop.y ?? 0, z: prop.z + row * CELL });
+    offices.set(layout, kept);
+  }
+  return kept;
+}
+
 function buildCell(layout: Layout, x: number, z: number): Cell {
   const site = layout.at(x, z);
   const { room, east, north, pillar } = site;
@@ -360,8 +393,10 @@ function buildCell(layout: Layout, x: number, z: number): Cell {
     pillar,
     door: false,
     wear:
-      (openingWear.get(layout) ?? mapOpening(layout)).get(cellKey(room.x, room.z)) ??
-      WING_WEAR[room.stage]!,
+      room.attempt !== undefined
+        ? 0
+        : ((openingWear.get(layout) ?? mapOpening(layout)).get(cellKey(room.x, room.z)) ??
+          WING_WEAR[room.stage]!),
     descent: site.descent,
     outlook:
       glass && north === Edge.wall
@@ -384,6 +419,24 @@ function buildCell(layout: Layout, x: number, z: number): Cell {
     ceiling: 'ceiling',
     props: [],
   };
+  if (room.attempt !== undefined) {
+    const { attempt } = room;
+    lightPanel(cell, room, x, z, layout);
+    Object.assign(cell, surfacesOf(layout, attempt));
+    // A wall belongs to the cell before it, and is papered for the room it is the start of.
+    const after = next.room.attempt;
+    if (room.kind === 'passage' && north !== Edge.open && after !== undefined)
+      cell.wall = surfacesOf(layout, after).wall;
+    if (cell.light && attempt >= WRONG) cell.hue = WHITE_LIGHT;
+    if (room.kind === 'memory') {
+      if (x === room.x) {
+        if (z === room.z && attempt < 2) cell.detail = 'workstation';
+        if (z === room.z + 1 && attempt < 6) cell.detail = 'window';
+      }
+      cell.props = propsOf(layout, room, x, z, officeOf(layout));
+    }
+    return cell;
+  }
   if (pillar) {
     cell.pillarTop = Math.max(
       cell.height,

@@ -276,7 +276,9 @@ fn vs(in: VertexIn, @builtin(instance_index) instance: u32, @builtin(vertex_inde
   out.clip = frame.viewProj * world;
   out.previousClip = frame.previousViewProj * previous;
   out.worldPos = world.xyz;
-  out.normal = (model * vec4f(normal, 0.0)).xyz;
+  // Divide by the scale of each axis twice: once to undo it, once for the stretch.
+  let scales = vec3f(dot(model[0].xyz,model[0].xyz), dot(model[1].xyz,model[1].xyz), dot(model[2].xyz,model[2].xyz));
+  out.normal = (model * vec4f(normal * scales.x / scales, 0.0)).xyz;
   out.uv = in.uv;
   return out;
 }

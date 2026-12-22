@@ -618,7 +618,8 @@ async function loadModel(
     if (primitive.material.blend) continue;
     const { lamp } = description;
     const pattern = lamp && LAMP_PATTERNS[primitive.material.name ?? ''];
-    const [r, g, b] = lamp && pattern === 10 ? lamp.shade : primitive.material.tint;
+    const [r, g, b] =
+      lamp && pattern === 10 ? lamp.shade : (description.tint ?? primitive.material.tint);
     const material = await renderer.createMaterial({
       hinges:
         description === MODELS.tree && primitive.material.name === 'pachira_aquatica_01_leaves'

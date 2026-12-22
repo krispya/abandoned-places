@@ -6,7 +6,7 @@ import { MoveInput } from '../../input/traits.ts';
 import { FloorPlan, Passage } from '../../level/traits.ts';
 import { lampsOf } from '../../level/lamps.ts';
 import { CELL, cellAt } from '../../level/maze.ts';
-import { centre } from '../../level/layout.ts';
+import { centre, FIRST_ATTEMPT, REPEAT } from '../../level/layout.ts';
 import { levelActions } from '../../level/actions.ts';
 import { playerActions } from '../../player/actions.ts';
 import type { RendererContext } from './renderer.ts';
@@ -47,6 +47,16 @@ export function exposeDebug(world: World, renderer: RendererContext) {
           }
         }
         return undefined;
+      },
+      /** Stands in the door of an attempt to remember the office, facing in. */
+      attempt: (number: number) => {
+        const row = FIRST_ATTEMPT + REPEAT * number;
+        const px = CELL / 2;
+        const pz = row * CELL + 0.3;
+        levelActions(world).loadAround(px, pz, 1);
+        world.set(Dream, { wake: 1 });
+        playerActions(world).teleport([px, 0, pz], Math.PI);
+        return world.get(FloorPlan)!.at(0, row).room;
       },
       /** Inspect one example of a landmark. Play has no preferred heading. */
       room: (number: number, branch = 0) => {

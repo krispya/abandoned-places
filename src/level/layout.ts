@@ -44,7 +44,8 @@ type Kind =
   | 'anteroom'
   | 'planter'
   | 'chroma'
-  | 'television';
+  | 'television'
+  | 'memory';
 export type Room = {
   x: number;
   z: number;
@@ -57,6 +58,8 @@ export type Room = {
   circuit: number;
   /** Fewest open room boundaries to the landmark in this wing. */
   crossings: number;
+  /** Behind the office, how many times the place has tried to remember it before this. */
+  attempt?: number;
   /** Column of the first of two wall panels behind the shopping carts. */
   cartWall?: number;
 };
@@ -78,6 +81,12 @@ export const centre = (start: number, size: number) => start + Math.floor(size /
 export const underPanel = (room: Room, x: number, z: number) =>
   x === 2 * Math.round(centre(room.x, room.width) / 2) &&
   z === 2 * Math.round(centre(room.z, room.length) / 2);
+/** Behind the office, a room of three cells and the corridor beside it, along each side. */
+export const REPEAT = 4;
+/** Whether a wing is one of those where the place remembers. They widen as they go back. */
+const remembers = (sx: number, sz: number) => sz >= 2 && Math.abs(sx) < sz;
+/** The first row of them. */
+export const FIRST_ATTEMPT = 2 * SPAN - SPAN / 2;
 type Link = {
   a: Room;
   b: Room;
@@ -87,6 +96,62 @@ type Link = {
   end: number;
   open: boolean;
 };
+
+/**
+ * A wing of the same room over and over, with a corridor along two sides of each. The way
+ * through it runs straight from the door of one to the door behind it.
+ */
+function buildMemories(maze: Maze, sx: number, sz: number) {
+  const left = sx * SPAN - SPAN / 2,
+    back = sz * SPAN - SPAN / 2;
+  const rooms: Room[] = [];
+  const sites: Site[] = [];
+  const at = (x: number, z: number) => sites[(z - back) * SPAN + x - left]!;
+  const fill = (x: number, z: number, width: number, length: number, kind: Kind) => {
+    const attempt = Math.floor((z - FIRST_ATTEMPT) / REPEAT);
+    const room: Room = {
+      x,
+      z,
+      width,
+      length,
+      kind,
+      stage: 1,
+      circuit: 0,
+      variant: hash(maze, x, z, 900) % 65536,
+      crossings: 1,
+      attempt,
+    };
+    rooms.push(room);
+    for (let dz = 0; dz < length; dz++)
+      for (let dx = 0; dx < width; dx++)
+        sites[(z - back + dz) * SPAN + x - left + dx] = {
+          room,
+          east: dx === width - 1 ? Edge.wall : Edge.open,
+          north: dz === length - 1 ? Edge.wall : Edge.open,
+          pillar: false,
+          void: false,
+        };
+    return room;
+  };
+  for (let x = left; x < left + SPAN; x += REPEAT) {
+    for (let z = back; z < back + SPAN; z += REPEAT) {
+      fill(x, z, 1, REPEAT, 'passage');
+      fill(x + 1, z, REPEAT - 1, REPEAT - 1, 'memory');
+      fill(x + 1, z + REPEAT - 1, REPEAT - 1, 1, 'passage');
+      const middle = x + REPEAT / 2;
+      const cross = z + REPEAT - 1;
+      at(x, cross).north = Edge.open;
+      at(x, cross).east = at(x + REPEAT - 1, cross).east = Edge.open;
+      at(middle, cross - 1).north = at(middle, cross).north = Edge.doorway;
+    }
+  }
+  const middle = SPAN / 2 / REPEAT - 0.5;
+  const anchor = rooms.find(
+    (r) => r.kind === 'memory' && r.x === left + middle * REPEAT + 1 && r.z === back + middle * REPEAT
+  )!;
+  anchor.crossings = 0;
+  return { at, rooms, anchor };
+}
 
 function buildWing(maze: Maze, sx: number, sz: number, anteroom: Anteroom, placeTelevision: boolean) {
   const left = sx * SPAN - SPAN / 2,
@@ -200,6 +265,13 @@ function buildWing(maze: Maze, sx: number, sz: number, anteroom: Anteroom, place
       const offset = base + 1 + j * 6 + range(0, 3);
       cut(vertical, origin + SPAN, offset, Edge.open);
       if (roll() < 0.4) cut(vertical, origin + SPAN, offset + 1, Edge.open);
+    }
+    // What is remembered next door is entered by its own doors.
+    if (!vertical && remembers(sx, sz + 1)) {
+      for (let along = base; along < base + SPAN; along++) {
+        const door = (along - base) % REPEAT === REPEAT / 2;
+        cut(vertical, origin + SPAN, along, door ? Edge.doorway : Edge.wall);
+      }
     }
   }
   const components = new Map(rooms.map((room, i) => [room, i]));
@@ -488,7 +560,9 @@ export function createLayout(maze: Maze) {
     const key = sx + ',' + sz;
     let plan = cache.get(key);
     if (!plan) {
-      plan = buildWing(maze, sx, sz, anteroom, key === televisionWing);
+      plan = remembers(sx, sz)
+        ? buildMemories(maze, sx, sz)
+        : buildWing(maze, sx, sz, anteroom, key === televisionWing);
       if (cache.size >= 36) cache.delete(cache.keys().next().value!);
       cache.set(key, plan);
     }

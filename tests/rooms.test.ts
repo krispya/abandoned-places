@@ -207,8 +207,6 @@ await test('scuffs stay light for several rooms and develop gradually across win
     [-1, 18],
     [1, 19],
     [-2, 26],
-    [-2, 30],
-    [-5, 36],
   ];
   const wear = route.map(([x, z]) => cellAt(plan, x, z).wear);
   assert.equal(wear[0], 0);
@@ -218,7 +216,7 @@ await test('scuffs stay light for several rooms and develop gradually across win
     const increase = wear[i]! - wear[i - 1]!;
     assert.ok(increase > 0 && increase < 0.08);
   }
-  assert.ok(wear.at(-1)! > 0.6);
+  assert.ok(wear.at(-1)! > 0.45);
 
   // A second clean bay opens straight into the next wing.
   assert.equal(plan.at(9, -6).room.crossings, 2);

@@ -3,7 +3,14 @@ import { quat, vec3, type Quat } from 'math';
 import { BoxCollider, DynamicCollider, MeshCollider } from '../physics/traits.ts';
 import { Transform, WorldMatrix } from '../spatial/traits.ts';
 import { BOUNCE_REACH, bounceLight } from './bounce.ts';
-import { MODELS, PANEL_RADIANCE, modelId, type ModelName, type Vector } from './catalog.ts';
+import {
+  MODELS,
+  PANEL_RADIANCE,
+  modelId,
+  type ModelDescription,
+  type ModelName,
+  type Vector,
+} from './catalog.ts';
 import { lightSeed } from './flicker.ts';
 import { floorFaces, floorIndices, MAX_DROP } from './floors.ts';
 import { anterooms, type Layout } from './layout.ts';
@@ -44,6 +51,7 @@ export type PropOptions = {
   position: Vector;
   rotation?: Quat;
   scale?: number;
+  stretch?: Vector;
   /** Block the player. */
   solid?: boolean;
   drift?: number;
@@ -95,11 +103,11 @@ export const levelActions = createActions((world) => {
 
   /** A model from the catalog, with the boxes that stand in for it in collisions. */
   function spawnProp(name: ModelName, options: PropOptions, chunk: Entity) {
-    const { position, rotation = quat.create(), scale = 1, solid = true } = options;
-    const description = MODELS[name];
-    const size = scale * ('scale' in description ? description.scale : 1);
+    const { position, rotation = quat.create(), scale = 1, stretch, solid = true } = options;
+    const description: ModelDescription = MODELS[name];
+    const size = scale * (description.scale ?? 1);
     const model = world.spawn(
-      Transform({ position, rotation, scale: [size, size, size] }),
+      Transform({ position, rotation, scale: stretch ?? [size, size, size] }),
       WorldMatrix,
       Model({ id: modelId(name) }),
       InChunk(chunk)
@@ -112,18 +120,19 @@ export const levelActions = createActions((world) => {
           phase: position[0] * 0.41 + position[2] * 0.22,
         })
       );
-    if ('lamp' in description) model.add(FloorLamp);
+    if (description.lamp) model.add(FloorLamp);
     if (options.tips) model.add(Topple({ x: position[0], z: position[2], yaw: options.yaw ?? 0 }));
     if (!solid) return;
-    if ('mass' in description) {
+    if (description.mass) {
       model.add(DynamicCollider({ mass: description.mass, boxes: description.proxies }));
       return;
     }
     for (const proxy of description.proxies) {
-      const center = vec3.scale(vec3.create(), proxy.center, scale);
+      const by: Vector = stretch ?? [scale, scale, scale];
+      const center = vec3.multiply(vec3.create(), proxy.center, by);
       vec3.transformQuat(center, center, rotation);
       vec3.add(center, center, position);
-      const halfExtents = vec3.scale(vec3.create(), proxy.halfExtents, scale);
+      const halfExtents = vec3.multiply(vec3.create(), proxy.halfExtents, by);
       world.spawn(
         Transform({ position: center, rotation }),
         BoxCollider({ halfExtents }),
