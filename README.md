@@ -72,7 +72,7 @@ Furniture casts soft shadows from a depth atlas with one view for each panel nea
 
 ## Figures and stones
 
-The two scans are Miss Umataka, a clay figure from Japan ([CC0](https://creativecommons.org/publicdomain/zero/1.0/)), and a cast of the Pudicitia, KAS199 in the collection of [SMK](https://open.smk.dk), the National Gallery of Denmark (public domain). `node scripts/figure-forms.mjs` copies the distance fields made from them into `public/assets/figure` and halves them for a phone.
+The two scans are Miss Umataka, a clay figure from Japan ([CC0](https://creativecommons.org/publicdomain/zero/1.0/)), and a cast of the Pudicitia, KAS199 in the collection of [SMK](https://open.smk.dk), the National Gallery of Denmark (public domain). `node scripts/figure-forms.mjs` brings the distance fields made from them into `public/assets/figure`, halves them for a phone and packs both to about half the bytes.
 
 The stones in `public/assets/stones` are packed by `node scripts/bake-stones.mjs` from [ambientCG](https://ambientcg.com) materials, all CC0: Marble009, Marble012, Marble016, Marble026, Onyx002, Granite005A and Plaster001.
 
