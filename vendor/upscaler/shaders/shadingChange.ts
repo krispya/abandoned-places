@@ -4,10 +4,10 @@ import { assembleShader } from './wgsl.ts';
 /**
  * Shading-change detection — the concept of FSR3's signed luma-difference
  * pyramid (the source resolver's "coarse mip" detector), fused into one
- * half-resolution dispatch (one thread per 2×2 render block).
+ * dispatch (one thread per 4×4 render block).
  *
  * The pass averages current luma and last frame's reprojected luma over
- * 4×4 / 8×8 render blocks (the 2×2 per-thread sums only feed them) and
+ * 4×4 / 8×8 render blocks and
  * compares the *means* per scale, each gated by a scale-matched noise floor.
  * Per texel, the previous value is the closest one in the reprojected
  * bilinear footprint's tap range (see `lumaPair`). Averaging before the ratio is the point:
@@ -34,14 +34,18 @@ import { assembleShader } from './wgsl.ts';
  * their memory, so under motion the detector is unchanged.
  *
  * Structure (why this diverges from the source's SPD + resolve pass pair): one
- * 8×8 workgroup with a 2×2 render block per thread covers 16×16 render pixels —
- * exactly one 8×8-block (mip2) tile — so every reduction scale is
- * workgroup-local. Each signed difference is evaluated once into workgroup
- * memory and the mip means + resolve happen in-register; the source-style
- * candidate re-evaluated differences per mip with per-tap 1×1 frame-info
- * reloads and measured 0.225 ms against this pass's target of a fraction of
- * that. The pass also writes this frame's luma history (host-domain) for the
- * next frame's comparison.
+ * 8×8 workgroup with a 4×4 render block per thread covers 32×32 render pixels,
+ * so every reduction scale is workgroup-local. Each signed difference is
+ * evaluated once into workgroup memory and the mip means + resolve happen
+ * in-register; the source-style candidate re-evaluated differences per mip with
+ * per-tap 1×1 frame-info reloads and measured 0.225 ms against this pass's
+ * target of a fraction of that. The pass also writes this frame's luma history
+ * (host-domain) for the next frame's comparison.
+ *
+ * Local change (see README.md): upstream runs a thread per 2×2 block, which
+ * resolves each 4×4 block four times over, and loads its neighbours one texel at
+ * a time. A thread per 4×4 block resolves it once, gathers read four texels at
+ * once, and the block memory is only searched for a block that looks changed.
  *
  * Bindings:
  * - 1: scene color, render size (linear HDR, host domain)
@@ -50,11 +54,14 @@ import { assembleShader } from './wgsl.ts';
  * - 4: exposure, 1×1 (r = conditioning, b = host pre-exposure)
  * - 5: previous frame's exposure, 1×1
  * - 6: luma history out (r32float storage, render size)
- * - 7: shading-change response out (r32float storage, ceil(render/2))
+ * - 7: out (rgba16float storage, ⌈render/4⌉): r = shading-change response, g =
+ *      how much brighter the block's light is than last frame, less one (0 where
+ *      nothing shows it changed)
  * - 8: reconstruct's masks, render size (.r = disocclusion; neutralizes texels)
  * - 9: block memory in (rgba32uint, ⌈w/4⌉ × (⌈h/4⌉ + ⌈h/8⌉): the 4×4 blocks'
  *      rows, then the 8×8 blocks' rows; 8 f16 means per texel)
  * - 10: block memory out (rgba32uint storage, same layout)
+ * - 11: nearest sampler, for the gathers
  */
 export const SHADING_CHANGE_SHADER = assembleShader(
     WGSL_CONSTANTS,
@@ -66,12 +73,13 @@ export const SHADING_CHANGE_SHADER = assembleShader(
 @group(0) @binding(4) var exposureTex : texture_2d<f32>;
 @group(0) @binding(5) var exposurePrevTex : texture_2d<f32>;
 @group(0) @binding(6) var lumaHistoryOut : texture_storage_2d<r32float, write>;
-@group(0) @binding(7) var shadingChangeOut : texture_storage_2d<r32float, write>;
+@group(0) @binding(7) var shadingChangeOut : texture_storage_2d<rgba16float, write>;
 @group(0) @binding(8) var masks : texture_2d<f32>;
 @group(0) @binding(9) var blockMemoryIn : texture_2d<u32>;
 @group(0) @binding(10) var blockMemoryOut : texture_storage_2d<rgba32uint, write>;
+@group(0) @binding(11) var nearestSampler : sampler;
 
-// Per-thread block state: x = current-luma sum, y = reprojected previous-luma
+// Per-thread 4×4 block state: x = current-luma sum, y = reprojected previous-luma
 // sum, z = current-luma² sum, w = previous-luma² sum (each frame's own
 // within-block spread, for the block's coefficient of variation).
 // Luma is averaged BEFORE taking any ratio: per-texel relative differences are
@@ -79,13 +87,11 @@ export const SHADING_CHANGE_SHADER = assembleShader(
 // larger ratio), so their signed mean carries a coherent bias on
 // high-frequency content — measured as a 0.07–0.10 still-scene floor.
 var<workgroup> tileSums : array<vec4f, 64>;
-// 1 where any texel of the thread's 2×2 moved, was disoccluded or reset: the
+// 1 where any texel of the block moved, was disoccluded or reset: the
 // block's memory describes other content and restarts.
 var<workgroup> tileMoving : array<f32, 64>;
-// This frame's reset: the CPU flag or the exposure pass's resolved reset (.a,
-// which folds in the app's GPU reset signal), or this pass's own priming.
-// Set once at the top of main.
-var<private> frameReset : bool;
+// The sum of the votes of each block's quads on how the light changed (relightVote).
+var<workgroup> tileVotes : array<vec4f, 64>;
 
 // The detector's first frame after turning on mid-history (a late compile or
 // a runtime toggle — UpscalerCore never restarts history for either): its
@@ -127,43 +133,100 @@ const SHADING_MEMORY_JUMP_GAIN : f32 = 1.5;
 // Render-px motion above which a block's stored means describe other content.
 const SHADING_MEMORY_STILL_PX : f32 = 0.05;
 
-// Sums this texel's current luma, the previous frame's luma reprojected to the
+//* Relight (local change, see README.md).
+// The ratio of this frame's light to the last one's, for accumulate to scale
+// its history by. The variance box is as wide as the texture is contrasty, so
+// it lets stale light through on exactly the busy texels and rings them.
+// Contrast at which a flat quad's weight stops growing.
+const RELIGHT_GRAIN : f32 = 0.02;
+// Weight the wider area's reading carries against a block's own: about that of
+// one flat quad, so plain wall speaks for the busy blocks beside it.
+const RELIGHT_PRIOR : f32 = 2000.0;
+// Share of the change that must lie outside what jitter alone could show...
+const RELIGHT_PROOF_LO : f32 = 0.15;
+const RELIGHT_PROOF_HI : f32 = 0.45;
+// ...or how far a 16×16 tile's quads must agree on its direction: light moves
+// them all one way, jitter some up and some down. Counted only above the noise
+// a tile of that contrast has.
+const RELIGHT_AGREE_LO : f32 = 0.5;
+const RELIGHT_AGREE_HI : f32 = 0.8;
+const RELIGHT_NOISE : f32 = 1.0;
+// Stops too small to act on, and the most to act on.
+const RELIGHT_LO : f32 = 0.003;
+const RELIGHT_HI : f32 = 0.009;
+const RELIGHT_MAX : f32 = 4.0;
+
+// The texels of a 2×2 quad in the order textureGather returns them. The four are
+// worked out side by side and never indexed: on an iPhone, writing a vector's
+// components in a loop made the whole pass half as slow again.
+const QUAD_X = vec4i(0, 1, 1, 0);
+const QUAD_Y = vec4i(1, 1, 0, 0);
+
+struct Quad {
+    sums : vec4f,   // as tileSums
+    votes : vec4f,  // relightVote's
+    moving : bool,  // any texel moved, was disoccluded or reset
+}
+
+struct FrameState {
+    reset : bool,         // the CPU flag, the exposure pass's resolved reset (.a,
+                          // which folds in the app's GPU signal), or priming
+    hostRatio : f32,
+    conditioning : f32,
+}
+
+// This frame's luma of a texel, which it also writes to the history.
+fn readLuma(origin : vec2i, coord : vec2i, offset : vec2i) -> f32 {
+    let hostLuma = luma(textureLoad(inputColor, coord, 0).rgb);
+    textureStore(lumaHistoryOut, origin + offset, vec4f(hostLuma, 0.0, 0.0, 0.0));
+    return hostLuma;
+}
+
+// Last frame's luma of the four texels from (x, y) on.
+fn readHistory(x : f32, y : f32) -> vec4f {
+    return textureGather(0, lumaHistoryIn, nearestSampler, (vec2f(x, y) + 1.0) * C.renderSizeInv);
+}
+
+// Sums a quad's current luma, the previous frame's luma reprojected to the
 // same world position (jitter-delta compensated; the compared value is clamped
 // into the bilinear footprint's tap range — see below), and both squared.
 // Reset/offscreen texels contribute neutrally
 // (prev = cur), and disoccluded texels are neutralized toward it — their
 // previous luma belongs to another surface, and disocclusion already discards
 // that history downstream.
-fn lumaPair(
-    coord : vec2i,
-    currentLuma : f32,
-    hostRatio : f32,
-    conditioning : f32,
-    motion : vec2f,
-    disocclusion : f32,
-) -> vec4f {
-    let currentSq = currentLuma * currentLuma;
-    let neutral = vec4f(currentLuma, currentLuma, currentSq, currentSq);
-    if (frameReset) { return neutral; }
-    let uv = (vec2f(coord) + 0.5) * C.renderSizeInv;
+fn readQuad(origin : vec2i, state : FrameState) -> Quad {
+    let maxCoord = vec2i(C.renderSize) - 1;
+    let x = clamp(origin.x + QUAD_X, vec4i(0), vec4i(maxCoord.x));
+    let y = clamp(origin.y + QUAD_Y, vec4i(0), vec4i(maxCoord.y));
+    // Halfway between the quad's texels; the sampler clamps to the edge as x and y do.
+    let middle = vec2f(origin + 1) * C.renderSizeInv;
+    let motionX = textureGather(0, dilatedMotion, nearestSampler, middle);
+    let motionY = textureGather(1, dilatedMotion, nearestSampler, middle);
+    let disocclusion = clamp(textureGather(0, masks, nearestSampler, middle), vec4f(0.0), vec4f(1.0));
+
     // Off-screen tested on the motion-only reprojection, as in reconstruct.ts:
     // the jitter shift alone must not push border texels out of detection.
-    let motionUv = uv - motion;
-    if (any(motionUv < vec2f(0.0)) || any(motionUv > vec2f(1.0))) {
-        return neutral;
-    }
+    let motionU = (vec4f(x) + 0.5) * C.renderSizeInv.x - motionX;
+    let motionV = (vec4f(y) + 0.5) * C.renderSizeInv.y - motionY;
+    let unknown = vec4<bool>(state.reset) | (motionU < vec4f(0.0)) | (motionV < vec4f(0.0)) |
+        (motionU > vec4f(1.0)) | (motionV > vec4f(1.0));
     // Texel i samples the scene at i + jitter, so the previous frame's
     // equivalent position shifts by the jitter delta.
-    let previousUv = motionUv + (C.jitter - C.jitterPrev) * C.renderSizeInv;
-    let pos = previousUv * C.renderSize - 0.5;
-    let base = floor(pos);
-    let maxCoord = vec2i(C.renderSize) - 1;
-    let p00 = clamp(vec2i(base), vec2i(0), maxCoord);
-    let p11 = clamp(vec2i(base) + 1, vec2i(0), maxCoord);
-    let l00 = textureLoad(lumaHistoryIn, p00, 0).r;
-    let l10 = textureLoad(lumaHistoryIn, vec2i(p11.x, p00.y), 0).r;
-    let l01 = textureLoad(lumaHistoryIn, vec2i(p00.x, p11.y), 0).r;
-    let l11 = textureLoad(lumaHistoryIn, p11, 0).r;
+    let shift = (C.jitter - C.jitterPrev) * C.renderSizeInv;
+    let posX = (motionU + shift.x) * C.renderSize.x - 0.5;
+    let posY = (motionV + shift.y) * C.renderSize.y - 0.5;
+    let baseX = floor(posX);
+    let baseY = floor(posY);
+    let fractionX = posX - baseX;
+    let fractionY = posY - baseY;
+
+    // History stays in the caller's host domain; host + conditioning are
+    // applied to both sides of the comparison only.
+    let scale = state.hostRatio * state.conditioning;
+    var current = vec4f(
+        readLuma(origin, vec2i(x.x, y.x), vec2i(0, 1)), readLuma(origin, vec2i(x.y, y.y), vec2i(1, 1)),
+        readLuma(origin, vec2i(x.z, y.z), vec2i(1, 0)), readLuma(origin, vec2i(x.w, y.w), vec2i(0, 0)),
+    );
     // Last frame never sampled this exact position — only the four texels
     // around it, under a different jitter. An aliased edge between them can
     // land on either side, so no interpolation recovers the true value; the
@@ -173,17 +236,38 @@ fn lumaPair(
     // Interpolating instead left a measured ~0.7% still-scene firing floor on
     // edges and ~2% under SSGI's rotating pattern (example 09); this reads 0%
     // and 0.06%, with light-step detection unchanged.
-    let scale = hostRatio * conditioning;
-    let tapMin = min(min(l00, l10), min(l01, l11)) * scale;
-    let tapMax = max(max(l00, l10), max(l01, l11)) * scale;
-    let previousLuma = mix(clamp(currentLuma, tapMin, tapMax), currentLuma, disocclusion);
+    let taps = transpose(mat4x4f(
+        readHistory(baseX.x, baseY.x), readHistory(baseX.y, baseY.y),
+        readHistory(baseX.z, baseY.z), readHistory(baseX.w, baseY.w),
+    ));
+    var least = min(min(taps[0], taps[1]), min(taps[2], taps[3]));
+    var most = max(max(taps[0], taps[1]), max(taps[2], taps[3]));
     // The spread term keeps the interpolated value: it measures last frame's
     // own within-block contrast (issue #22's two-sided floor), which the
     // closest-value prior would collapse toward the current frame.
-    let fraction = pos - base;
-    let reprojected = mix(mix(l00, l10, fraction.x), mix(l01, l11, fraction.x), fraction.y) * scale;
-    let previousSq = mix(reprojected * reprojected, currentSq, disocclusion);
-    return vec4f(currentLuma, previousLuma, currentSq, previousSq);
+    var between = mix(mix(taps[3], taps[2], fractionX), mix(taps[0], taps[1], fractionX), fractionY);
+    current *= state.conditioning;
+    least = select(least * scale, current, unknown);
+    most = select(most * scale, current, unknown);
+    between = select(between * scale, current, unknown);
+    let previous = mix(clamp(current, least, most), current, disocclusion);
+    let previousSq = mix(between * between, current * current, disocclusion);
+
+    var quad : Quad;
+    quad.sums = vec4f(dot(current, vec4f(1.0)), dot(previous, vec4f(1.0)), dot(current, current), dot(previousSq, vec4f(1.0)));
+    let moveX = motionX * C.renderSize.x;
+    let moveY = motionY * C.renderSize.y;
+    let still = (moveX * moveX + moveY * moveY < vec4f(SHADING_MEMORY_STILL_PX * SHADING_MEMORY_STILL_PX)) &
+        (disocclusion < vec4f(0.5));
+    quad.moving = state.reset || !all(still);
+    least = mix(least, current, disocclusion);
+    most = mix(most, current, disocclusion);
+    between = mix(between, current, disocclusion);
+    quad.votes = relightVote(
+        quad.sums.x, vec2f(min(min(current.x, current.y), min(current.z, current.w)), max(max(current.x, current.y), max(current.z, current.w))),
+        dot(between, vec4f(1.0)), vec2f(min(min(least.x, least.y), min(least.z, least.w)), max(max(most.x, most.y), max(most.z, most.w))),
+    );
+    return quad;
 }
 
 // Relative distance of two non-negative values (1 − min/max); 0 for two blacks.
@@ -259,16 +343,46 @@ fn memoryUpdate(words : vec4u, current : f32, restart : bool) -> vec4u {
 // same artefact was most of the still-scene block speckle on Q1/Q12 and the
 // motion false positives on Q4). The between-frame shift is deliberately left
 // out of the spread, so a genuine change on a flat surface does not raise its
-// own floor. The memory distance can only lower the difference.
-fn scaleResponse(sums : vec4f, count : f32, floorBase : f32, memory : f32) -> f32 {
+// own floor. The memory distance can only lower the difference, so it is not
+// looked up for a block that is under its floor without it: nearly all of them.
+fn scaleResponse(sums : vec4f, count : f32, floorBase : f32, words : vec4u, mean : f32, moving : bool) -> f32 {
     let maximum = max(sums.x, sums.y);
     if (maximum <= 1.0e-5) { return 0.0; }
     let means = sums.xy / count;
     let variances = max(sums.zw / count - means * means, vec2f(0.0));
     let cv = sqrt(0.5 * (variances.x + variances.y)) / max(0.5 * (means.x + means.y), 1.0e-4);
     let floorValue = floorBase + SHADING_FLOOR_CV * cv;
-    let relative = min(1.0 - min(sums.x, sums.y) / maximum, memory);
+    var relative = 1.0 - min(sums.x, sums.y) / maximum;
+    if (relative <= floorValue) { return 0.0; }
+    if (!moving) { relative = min(relative, memoryDistance(words, mean)); }
     return smoothstep(floorValue, floorValue * 3.0, relative);
+}
+
+// A quad's weighted vote: the stops it changed by, the part of that its two
+// frames' ranges leave no overlap for, its size, and the weight. Both frames'
+// contrast sets the weight. Judged by one alone, a speck that appears counts
+// and one that vanishes does not, and a still picture drifts darker.
+fn relightVote(now : f32, nowRange : vec2f, was : f32, wasRange : vec2f) -> vec4f {
+    let black = 1.0e-5;
+    let spread = (nowRange.y - nowRange.x) / max(now * 0.25, black) + (wasRange.y - wasRange.x) / max(was * 0.25, black);
+    let ratios = log2(max(vec3f(now, nowRange), vec3f(black)) / max(vec3f(was, wasRange.yx), vec3f(black)));
+    let stops = ratios.x;
+    let apart = max(ratios.y, 0.0) + min(ratios.z, 0.0);
+    return vec4f(stops, apart, abs(stops), 1.0) / (spread * spread + RELIGHT_GRAIN * RELIGHT_GRAIN);
+}
+
+// A block's change of light in stops, from its own votes and those around it.
+fn relightStops(mid : vec4f, coarse : vec4f, wide : vec4f) -> f32 {
+    var votes = wide / max(wide.w, 1.0e-6);
+    let agreement = abs(votes.x) / max(votes.z, 1.0e-6);
+    let noise = RELIGHT_NOISE * inverseSqrt(max(wide.w, 1.0));
+    let heard = smoothstep(noise, 2.0 * noise, abs(votes.x));
+    votes = (coarse + RELIGHT_PRIOR * votes) / (coarse.w + RELIGHT_PRIOR);
+    votes = (mid + RELIGHT_PRIOR * votes) / (mid.w + RELIGHT_PRIOR);
+    let stops = votes.x;
+    let apart = smoothstep(RELIGHT_PROOF_LO, RELIGHT_PROOF_HI, votes.y / select(stops, 1.0, abs(stops) < 1.0e-4));
+    let agreed = smoothstep(RELIGHT_AGREE_LO, RELIGHT_AGREE_HI, agreement) * heard;
+    return clamp(stops, -RELIGHT_MAX, RELIGHT_MAX) * max(apart, agreed) * smoothstep(RELIGHT_LO, RELIGHT_HI, abs(stops));
 }
 
 @compute @workgroup_size(8, 8)
@@ -280,89 +394,73 @@ fn main(
     // Hoisted once per invocation — the source-style candidate reloaded these
     // 1×1 texels inside every reduction tap, which dominated its cost.
     let frameInfo = textureLoad(exposureTex, vec2i(0), 0);
-    frameReset = hasFlag(FLAG_RESET) || hasFlag(FLAG_SHADING_PRIME) || frameInfo.a > 0.5;
     let hostPrev = textureLoad(exposurePrevTex, vec2i(0), 0).b;
-    let hostRatio = select(1.0, frameInfo.b / hostPrev, hostPrev > 1.0e-4 && frameInfo.b > 1.0e-4);
-    let conditioning = max(frameInfo.r, 1.0e-4);
+    var state : FrameState;
+    state.reset = hasFlag(FLAG_RESET) || hasFlag(FLAG_SHADING_PRIME) || frameInfo.a > 0.5;
+    state.hostRatio = select(1.0, frameInfo.b / hostPrev, hostPrev > 1.0e-4 && frameInfo.b > 1.0e-4);
+    state.conditioning = max(frameInfo.r, 1.0e-4);
     // Block memory is kept free of both exposures, so it survives their changes.
-    let memoryScale = 1.0 / (conditioning * select(1.0, frameInfo.b, frameInfo.b > 1.0e-4));
+    let memoryScale = 1.0 / (state.conditioning * select(1.0, frameInfo.b, frameInfo.b > 1.0e-4));
 
-    //* Fine Sums + Luma History (2×2 render block per thread)
-    let origin = vec2i(gid.xy) * 2;
-    let maxCoord = vec2i(C.renderSize) - 1;
-    var sums0 = vec4f(0.0);
-    var moving = select(0.0, 1.0, frameReset);
-    for (var y = 0; y < 2; y++) {
-        for (var x = 0; x < 2; x++) {
-            let coord = clamp(origin + vec2i(x, y), vec2i(0), maxCoord);
-            // History stays in the caller's host domain; host + conditioning
-            // are applied to both sides of the comparison only.
-            let hostLuma = luma(textureLoad(inputColor, coord, 0).rgb);
-            textureStore(lumaHistoryOut, origin + vec2i(x, y), vec4f(hostLuma, 0.0, 0.0, 0.0));
-            let motion = textureLoad(dilatedMotion, coord, 0).xy;
-            let disocclusion = clamp(textureLoad(masks, coord, 0).r, 0.0, 1.0);
-            let still = length(motion * C.renderSize) < SHADING_MEMORY_STILL_PX && disocclusion < 0.5;
-            moving = max(moving, select(1.0, 0.0, still));
-            sums0 += lumaPair(coord, hostLuma * conditioning, hostRatio, conditioning, motion, disocclusion);
-        }
+    //* Block Sums + Luma History (4×4 render block per thread, by quads)
+    var sums1 = vec4f(0.0);
+    var votes1 = vec4f(0.0);
+    var moving1 = false;
+    for (var i = 0; i < 4; i++) {
+        let quad = readQuad(vec2i(gid.xy) * 4 + vec2i(i & 1, i >> 1u) * 2, state);
+        sums1 += quad.sums;
+        votes1 += quad.votes;
+        moving1 = moving1 || quad.moving;
     }
-    tileSums[lidx] = sums0;
-    tileMoving[lidx] = moving;
+    tileSums[lidx] = sums1;
+    tileMoving[lidx] = select(0.0, 1.0, moving1);
+    tileVotes[lidx] = votes1;
     workgroupBarrier();
 
-    // Grid guards sit AFTER the barrier: every invocation must reach it
+    // The grid guard sits AFTER the barrier: every invocation must reach it
     // (uniform control flow), and out-of-range texture writes above are no-ops.
-    if (any(vec2f(gid.xy) >= C.renderSize)) { return; }
-    let outputSize = vec2u(textureDimensions(shadingChangeOut));
-    if (any(gid.xy >= outputSize)) { return; }
+    if (any(gid.xy >= textureDimensions(shadingChangeOut))) { return; }
 
-    //* Coarse Sums (workgroup-local: 4×4 render per mid, 8×8 per coarse)
-    let base1 = (lid.xy / 2u) * 2u;
-    var sums1 = vec4f(0.0);
-    var moving1 = 0.0;
-    for (var y = 0u; y < 2u; y++) {
-        for (var x = 0u; x < 2u; x++) {
-            let index = (base1.y + y) * 8u + base1.x + x;
-            sums1 += tileSums[index];
-            moving1 = max(moving1, tileMoving[index]);
-        }
-    }
-
-    let base2 = (lid.xy / 4u) * 4u;
+    //* Coarse Sums (workgroup-local: 8×8 render)
+    let base2 = (lid.xy / 2u) * 2u;
     var sums2 = vec4f(0.0);
     var moving2 = 0.0;
-    for (var y = 0u; y < 4u; y++) {
-        for (var x = 0u; x < 4u; x++) {
-            let index = (base2.y + y) * 8u + base2.x + x;
-            sums2 += tileSums[index];
-            moving2 = max(moving2, tileMoving[index]);
-        }
+    var votes2 = vec4f(0.0);
+    for (var i = 0u; i < 4u; i++) {
+        let index = (base2.y + (i >> 1u)) * 8u + base2.x + (i & 1u);
+        sums2 += tileSums[index];
+        moving2 = max(moving2, tileMoving[index]);
+        votes2 += tileVotes[index];
     }
 
-    //* Block Memory — every thread reads its blocks; one thread per block
-    //* (the block's top-left) advances them. Ping-ponged, so no read races a write.
+    //* Block Memory — one thread per block advances it. Ping-ponged, so no
+    //* read races a write.
     let midRows = i32(ceil(C.renderSize.y / 4.0));
-    let midCoord = vec2i(gid.xy / 2u);
-    let coarseCoord = vec2i(gid.xy / 4u) + vec2i(0, midRows);
+    let midCoord = vec2i(gid.xy);
+    let coarseCoord = vec2i(gid.xy / 2u) + vec2i(0, midRows);
     let midWords = textureLoad(blockMemoryIn, midCoord, 0);
     let coarseWords = textureLoad(blockMemoryIn, coarseCoord, 0);
     let midMean = sums1.x / 16.0 * memoryScale;
     let coarseMean = sums2.x / 64.0 * memoryScale;
-    let midMemory = select(memoryDistance(midWords, midMean), 1.0, moving1 > 0.5);
-    let coarseMemory = select(memoryDistance(coarseWords, coarseMean), 1.0, moving2 > 0.5);
+    textureStore(blockMemoryOut, midCoord, memoryUpdate(midWords, midMean, moving1));
     if (all((lid.xy & vec2u(1u)) == vec2u(0u))) {
-        textureStore(blockMemoryOut, midCoord, memoryUpdate(midWords, midMean, moving1 > 0.5));
-    }
-    if (all((lid.xy & vec2u(3u)) == vec2u(0u))) {
         textureStore(blockMemoryOut, coarseCoord, memoryUpdate(coarseWords, coarseMean, moving2 > 0.5));
     }
 
+    //* Relight — from the 16×16 tile around the block as well.
+    let base3 = (lid.xy / 4u) * 4u;
+    var votes3 = vec4f(0.0);
+    for (var i = 0u; i < 16u; i++) {
+        votes3 += tileVotes[(base3.y + (i >> 2u)) * 8u + base3.x + (i & 3u)];
+    }
+    let brighter = exp2(relightStops(votes1, votes2, votes3)) - 1.0;
+
     //* Resolve — strongest floor-gated mean-ratio across the coarse scales.
     let response = max(
-        scaleResponse(sums1, 16.0, SHADING_FLOOR_MID, midMemory),
-        scaleResponse(sums2, 64.0, SHADING_FLOOR_COARSE, coarseMemory),
+        scaleResponse(sums1, 16.0, SHADING_FLOOR_MID, midWords, midMean, moving1),
+        scaleResponse(sums2, 64.0, SHADING_FLOOR_COARSE, coarseWords, coarseMean, moving2 > 0.5),
     );
-    textureStore(shadingChangeOut, vec2i(gid.xy), vec4f(response, 0.0, 0.0, 1.0));
+    textureStore(shadingChangeOut, midCoord, vec4f(response, brighter, 0.0, 1.0));
 }
 `,
 );

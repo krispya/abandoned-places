@@ -130,6 +130,29 @@ export interface UpscalerCoreOptions<THandle = GPUTexture> {
 const DISPLAY_PASSES: ReadonlySet<string> = new Set(['accumulate', 'rcas', 'spatialRcas', 'blit', 'easu', 'debug']);
 type DisplayPass = ComputePass | RasterPass;
 
+// The shading-change pass gathers from the luma history, which is r32float: an
+// automatic layout would ask for a filterable format there.
+function shadingChangeLayout(device: GPUDevice): { layout: GPUPipelineLayout; layoutKey: string } {
+    const read = (binding: number, sampleType: GPUTextureSampleType = 'unfilterable-float') =>
+        ({ binding, visibility: GPUShaderStage.COMPUTE, texture: { sampleType } });
+    const write = (binding: number, format: GPUTextureFormat) =>
+        ({ binding, visibility: GPUShaderStage.COMPUTE, storageTexture: { format } });
+    const group = device.createBindGroupLayout({
+        label: 'upscale-shading-change',
+        entries: [
+            { binding: 0, visibility: GPUShaderStage.COMPUTE, buffer: {} },
+            read(1), read(2), read(3), read(4), read(5),
+            write(6, 'r32float'),
+            write(7, 'rgba16float'),
+            read(8),
+            read(9, 'uint'),
+            write(10, 'rgba32uint'),
+            { binding: 11, visibility: GPUShaderStage.COMPUTE, sampler: { type: 'non-filtering' } },
+        ],
+    });
+    return { layout: device.createPipelineLayout({ bindGroupLayouts: [group] }), layoutKey: 'shading-change' };
+}
+
 /** Bench-only exposure metering forms (EveryTexelExposure, NEXT-STEPS §17). */
 type ExposureMetering = 'taps' | 'every-texel' | 'every-texel-no-deadband' | 'every-quad' | 'every-quad-no-deadband';
 
@@ -294,6 +317,7 @@ export class UpscalerCore<THandle = GPUTexture> {
     private _timer: GpuTimer | null = null;
     private _gpuTiming: boolean;
     private _linearSampler!: GPUSampler;
+    private _nearestSampler!: GPUSampler;
 
     private readonly _rasterDisplay: boolean;
     private _blitPass!: DisplayPass;
@@ -523,6 +547,7 @@ export class UpscalerCore<THandle = GPUTexture> {
         this._constantsEarly = new ConstantsBuffer(device, 'upscale-constants-early');
         this._constantsLate = new ConstantsBuffer(device, 'upscale-constants-late');
         if (this._gpuTiming) this._timer = new GpuTimer(device);
+        this._nearestSampler = device.createSampler({ label: 'upscale-nearest-clamp' });
         this._linearSampler = device.createSampler({
             label: 'upscale-linear-clamp', magFilter: 'linear', minFilter: 'linear',
             addressModeU: 'clamp-to-edge', addressModeV: 'clamp-to-edge',
@@ -623,7 +648,8 @@ export class UpscalerCore<THandle = GPUTexture> {
         const generation = this._generation;
         const created: Promise<DisplayPass> = this._rasterDisplay && DISPLAY_PASSES.has(name)
             ? RasterPass.create(this._device, label, code)
-            : ComputePass.create(this._device, label, code);
+            : ComputePass.create(this._device, label, code,
+                name === 'shadingChange' ? shadingChangeLayout(this._device) : {});
         const request = created.then(pass => {
             if (generation !== this._generation || this._deviceLost) {
                 throw new Error('@pmndrs/upscaler: preparation cancelled by disposal or device loss.');
@@ -1534,18 +1560,19 @@ export class UpscalerCore<THandle = GPUTexture> {
                 this._masks!.createView(),
                 shadingMemoryIn.createView(),
                 this._shadingBlockMemory![1 - this._historyIndex].createView(),
+                this._nearestSampler,
             ]);
             const shadingPass = encoder.beginComputePass({
                 label: 'upscale-shading-change',
                 timestampWrites: this._timer?.passDescriptor('shadingChange'),
             });
-            // Half-resolution grid: one thread per 2×2 render block (the pass
-            // covers a 16×16 render tile per workgroup — see shadingChange.ts).
+            // One thread per 4×4 render block (the pass covers a 32×32 render
+            // tile per workgroup — see shadingChange.ts).
             this._shadingChangePass.dispatch(
                 shadingPass,
                 shadingBindGroup,
-                Math.max(1, Math.ceil(this._renderWidth / 2)),
-                Math.max(1, Math.ceil(this._renderHeight / 2)),
+                Math.max(1, Math.ceil(this._renderWidth / 4)),
+                Math.max(1, Math.ceil(this._renderHeight / 4)),
             );
             shadingPass.end();
             shadingSignalView = this._shadingSignal!.createView();
@@ -1825,9 +1852,9 @@ export class UpscalerCore<THandle = GPUTexture> {
             ];
             const shadingSignal = this._createSharedTexture(
                 'shading-signal',
-                Math.max(1, Math.ceil(rw / 2)),
-                Math.max(1, Math.ceil(rh / 2)),
-                'r32float',
+                Math.max(1, Math.ceil(rw / 4)),
+                Math.max(1, Math.ceil(rh / 4)),
+                'rgba16float',
             );
             this._guideTex.shadingSignal = shadingSignal;
             this._shadingSignal = shadingSignal.gpu;

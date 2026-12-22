@@ -131,7 +131,10 @@ export class ComputePass {
 
     private readonly _device: GPUDevice;
 
-    static async create(device: GPUDevice, label: string, code: string, options: ComputePassOptions = {}): Promise<ComputePass> {
+    static async create(
+        device: GPUDevice, label: string, code: string,
+        options: ComputePassOptions & Partial<Pick<ExplicitPipelineOptions, 'layout' | 'layoutKey'>> = {},
+    ): Promise<ComputePass> {
         const snapshot = {
             ...options, constants: { ...options.constants },
             assembledChunks: [...(options.assembledChunks ?? [])],

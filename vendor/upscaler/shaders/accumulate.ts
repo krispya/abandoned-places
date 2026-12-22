@@ -46,8 +46,9 @@ import { assembleShader } from './wgsl.ts';
  * - 11: previous frame's exposure, 1×1 (b = last frame's host pre-exposure,
  *       for FSR3-style DeltaPreExposure history correction; r = last frame's
  *       conditioning exposure, corrected for when fixed or app-supplied)
- * - 12: shading-change response, ceil(render/2) (r32float from
- *       shadingChange.ts; 1×1 zero dummy when the detector is off)
+ * - 12: shading-change response, ⌈render/4⌉ (rgba16float from shadingChange.ts;
+ *       r = response, g = how much brighter the light is than last frame, less
+ *       one; 1×1 zero dummy when the detector is off)
  */
 export const ACCUMULATE_SHADER = assembleShader(
     WGSL_CONSTANTS,
@@ -295,12 +296,27 @@ fn main(@builtin(global_invocation_id) gid : vec3u) {
     // uncorrected: it tracks the scene's own brightness, so decoding old
     // history at the new exposure moves it toward the new lighting, and
     // correcting it measured 55 % more drift lag (bench/docs/NEXT-STEPS.md §23).
+    // Local change: with the relight below tracking the light itself, that no
+    // longer holds. An uncorrected exposure only leaves busy texels, whose box is
+    // too wide to clip them, half a stop off while it adapts.
     let framePrev = textureLoad(exposurePrevTex, vec2i(0), 0);
     var historyRatio = 1.0;
     if (framePrev.b > 1.0e-4 && frameInfo.b > 1.0e-4) { historyRatio = frameInfo.b / framePrev.b; }
-    if ((!hasFlag(FLAG_AUTO_EXPOSURE) || hasFlag(FLAG_EXTERNAL_EXPOSURE)) && framePrev.r > 1.0e-4) {
+    if ((hasFlag(FLAG_SHADING_CHANGE) || !hasFlag(FLAG_AUTO_EXPOSURE) || hasFlag(FLAG_EXTERNAL_EXPOSURE)) && framePrev.r > 1.0e-4) {
         historyRatio = historyRatio * (exposure / framePrev.r);
     }
+    //* Shading Change (from the signed-difference pyramid pass; local change)
+    // r = response in [0,1]; g = how much brighter the light is than last frame,
+    // less one, which brings history to this frame's light and so leaves
+    // rectification only detail to judge. A zero dummy is bound when the detector
+    // is disabled. A texel per 4×4 render block, filtered between blocks.
+    var shading = vec2f(0.0);
+    if (hasFlag(FLAG_SHADING_CHANGE)) {
+        let blocks = uv * C.renderSize / (4.0 * vec2f(textureDimensions(shadingChangeTex)));
+        shading = textureSampleLevel(shadingChangeTex, linearSampler, blocks, 0.0).rg;
+    }
+    let shadingChange = clamp(shading.r, 0.0, 1.0);
+    historyRatio = historyRatio * (1.0 + shading.g);
     if (abs(historyRatio - 1.0) > 1.0e-3) {
         history = vec4f(tonemapInvertible(tonemapInvert(history.rgb) * historyRatio), history.a);
     }
@@ -312,16 +328,6 @@ fn main(@builtin(global_invocation_id) gid : vec3u) {
     let variance = max(m2 / 9.0 - mean * mean, vec3f(0.0));
     let curY = rgbToYCoCg(current).x;
     let contrast = boxMax.x - boxMin.x;
-
-    //* Shading Change (from the signed-difference pyramid pass)
-    // Half-render-resolution response in [0,1]; a zero dummy is bound when the
-    // detector is disabled.
-    var shadingChange = 0.0;
-    if (hasFlag(FLAG_SHADING_CHANGE)) {
-        let scDim = vec2i(textureDimensions(shadingChangeTex));
-        let scCoord = clamp(renderCoord / 2, vec2i(0), scDim - 1);
-        shadingChange = clamp(textureLoad(shadingChangeTex, scCoord, 0).r, 0.0, 1.0);
-    }
 
     //* Luminance-Stability Lock
     // Detect a thin feature (a luminance outlier vs the neighborhood) that is
