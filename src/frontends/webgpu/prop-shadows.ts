@@ -3,7 +3,7 @@ import { CELL, CHUNK_CELLS } from '../../level/maze.ts';
 import { Chunk, ChunkCells, Model } from '../../level/traits.ts';
 import { WorldMatrix } from '../../spatial/traits.ts';
 import { VERTEX_LAYOUT } from './gpu.ts';
-import type { LoadedModel } from './renderer.ts';
+import type { LoadedModel } from './models.ts';
 
 // One depth pass. The sun gets the top left quarter of the atlas. The
 // window and a five-by-five neighbourhood of panels each get one tile.
@@ -34,6 +34,8 @@ export function createShadowPlan() {
   const sizes: number[] = [];
   /** The depth the sun's map was last drawn for. */
   let drawnDepth = -1;
+  /** The models' geometry it was last drawn with. */
+  let drawnStamp = 0;
 
   function gatherLights(world: World, x: number, z: number) {
     const cx = Math.floor((x / CELL - 0.5) / 2 + 0.5);
@@ -82,7 +84,15 @@ export function createShadowPlan() {
     return skylight;
   }
 
-  return function prepare(world: World, count: number, x: number, z: number, depth: number) {
+  return function prepare(
+    world: World,
+    count: number,
+    x: number,
+    z: number,
+    depth: number,
+    /** Changes when a model's geometry does. */
+    stamp = 0
+  ) {
     const skylight = gatherLights(world, x, z);
     rows.length = count * VIEWS;
     // Do not camera-cull the casters. A chair behind the player can still
@@ -141,10 +151,11 @@ export function createShadowPlan() {
         data[out + 16] = id;
       }
     }
-    changed ||= !lastSources.every((v, i) => v === sources[i]);
+    changed ||= stamp !== drawnStamp || !lastSources.every((v, i) => v === sources[i]);
     if (changed) {
       lastSources.set(sources);
       drawnDepth = depth;
+      drawnStamp = stamp;
     }
     return { sources, sizes, data, upload: changed ? cursor * STRIDE : 0 };
   };
@@ -284,10 +295,11 @@ export function createPropShadows(
       models: LoadedModel[],
       x: number,
       z: number,
-      depth: number
+      depth: number,
+      stamp: number
     ) {
       const count = models.length;
-      const { sources, sizes, data, upload } = prepare(world, count, x, z, depth);
+      const { sources, sizes, data, upload } = prepare(world, count, x, z, depth, stamp);
       if (!upload) return sources;
       if (!buffer || buffer.size < data.byteLength) {
         buffer?.destroy();

@@ -4,7 +4,8 @@ import { readFileSync } from 'node:fs';
 import { test } from 'node:test';
 import { loadGltf } from '../src/frontends/webgpu/gltf.ts';
 import { VERTEX_FLOATS } from '../src/frontends/webgpu/gpu.ts';
-import { buildModelIndices, DETAIL_LEVELS } from '../src/frontends/webgpu/model-mesh.ts';
+import { DETAIL_LEVELS } from '../src/frontends/webgpu/mesh-file.ts';
+import { buildModelIndices } from '../src/frontends/webgpu/model-mesh.ts';
 import { MODELS } from '../src/level/catalog.ts';
 
 await test('the clock face and both edges of its rim stay round and aligned at every level', async (t) => {

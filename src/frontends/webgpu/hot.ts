@@ -2,12 +2,12 @@ import { levelActions } from '../../level/actions.ts';
 import { materialList, modelList } from '../../level/catalog.ts';
 import { attachControls } from '../controls.ts';
 import { exposeDebug } from './debug.ts';
-import { loadGltf } from './gltf.ts';
 import { leafHinges } from './leaf-hinges.ts';
 import type { Game } from './main.ts';
 import { createMaterialFactory } from './materials.ts';
-import { createModelMesh } from './model-mesh.ts';
+import { createModelLoader } from './models.ts';
 import {
+  attachLoaders,
   bindCatalog,
   createRenderer,
   createTargets,
@@ -25,9 +25,8 @@ const code = {
   assets: [
     materialList,
     modelList,
-    loadGltf,
     leafHinges,
-    createModelMesh,
+    createModelLoader,
     createMaterialFactory,
     createTextureLoader,
   ],
@@ -58,6 +57,7 @@ function release(renderer: RendererContext, keepModels: boolean) {
     mesh.indexBuffer.destroy();
   }
   if (!keepModels) {
+    renderer.streaming.destroy();
     for (const model of renderer.models) {
       for (const part of model.parts) {
         part.vertexBuffer.destroy();
@@ -78,19 +78,27 @@ async function replaceRenderer(live: Live) {
   try {
     next = await createRenderer(canvas, current.gpu, current.quality);
     next.step = current.step;
-    if (reuse) bindCatalog(next, current.materials, current.models);
-    else await loadCatalog(next, materialList, modelList);
+    if (reuse) {
+      // What is kept goes on being fetched and replaced by the loaders that made it.
+      next.streaming.destroy();
+      const { textures, createMaterial, modelLoader, streaming } = current;
+      Object.assign(next, { textures, createMaterial, modelLoader, streaming });
+      bindCatalog(next, current.materials, current.models);
+    } else loadCatalog(next, materialList, modelList);
     // Validate the auto-generated bind group layouts for post effects too.
     if (current.targets)
       next.targets = createTargets(next, current.targets.width, current.targets.height);
   } catch (error) {
     await device.popErrorScope();
     if (next) release(next, reuse);
+    // The loaders may already have been handed to the renderer that failed.
+    attachLoaders(current);
     throw error;
   }
   const error = await device.popErrorScope();
   if (error) {
     release(next, reuse);
+    attachLoaders(current);
     throw new Error(error.message);
   }
 
@@ -101,6 +109,7 @@ async function replaceRenderer(live: Live) {
   live.defaults = defaults;
   release(current, reuse);
   Object.assign(current, next);
+  attachLoaders(current);
 }
 
 async function update(live: Live) {

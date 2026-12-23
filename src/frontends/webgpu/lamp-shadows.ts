@@ -3,7 +3,7 @@ import type { Vec3 } from 'math';
 import { Model } from '../../level/traits.ts';
 import { WorldMatrix } from '../../spatial/traits.ts';
 import { VERTEX_LAYOUT } from './gpu.ts';
-import type { LoadedModel } from './renderer.ts';
+import type { LoadedModel } from './models.ts';
 
 /** Floor lamps whose shadows are drawn, the nearest ones. Keep in step with lamp-shadows.wgsl. */
 export const SHADOWED_LAMPS = 2;
@@ -108,7 +108,8 @@ export function createLampShadows(
             const values = Array.from(m.subarray(at, at + 16) as Float32Array);
             const id = model.id[row]!;
             casters.push({ model: id, matrix: values, own: table.entities[row] === entity });
-            key.push(id, ...values);
+            // Its level is in the key, so shadows are drawn again when its geometry arrives.
+            key.push(id, models[id]!.level, ...values);
           }
         }
         const before = drawn[slot]!;

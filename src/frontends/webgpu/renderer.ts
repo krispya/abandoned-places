@@ -5,10 +5,8 @@ import { IsActive, View } from '../../camera/traits.ts';
 import { ENTRY, openFraction, thresholdPosition, YELLOW } from '../../level/bedroom.ts';
 import { Dream } from '../../dream/traits.ts';
 import {
-  MODELS,
   PANEL_RADIANCE,
   materialId,
-  modelId,
   type MaterialDescription,
   type ModelDescription,
 } from '../../level/catalog.ts';
@@ -49,9 +47,7 @@ import { createDome } from './dome/dome.ts';
 import { createFigure } from './figure.ts';
 import { createContacts } from './contact.ts';
 import { CHUNK_OVERHANG, buildChunkMesh, type Batch } from './geometry.ts';
-import { loadGltf } from './gltf.ts';
 import { createGpu, drawFullscreen, VERTEX_LAYOUT, type Gpu } from './gpu.ts';
-import { leafHinges } from './leaf-hinges.ts';
 import { createLighting, FOG_RANGE } from './lighting.ts';
 import { createLampTracker, type LampTracker } from './lamp-tracker.ts';
 import { createLampShadows, SHADOWED_LAMPS } from './lamp-shadows.ts';
@@ -63,7 +59,7 @@ import {
   type MaterialFactory,
 } from './materials.ts';
 import { createModelBatches, MODEL_RANGE } from './model-batches.ts';
-import { createModelMesh } from './model-mesh.ts';
+import { createModelLoader, type LoadedModel, type ModelLoader } from './models.ts';
 import {
   createMotionHistory,
   INSTANCE_FLOATS,
@@ -74,7 +70,8 @@ import {
 import { createPropShadows, SHADOW_FLOATS } from './prop-shadows.ts';
 import { getRenderSize, pickQuality, type Quality } from './quality.ts';
 import { createTelevision } from './television.ts';
-import { createTextureLoader, type TextureLoader, type Track } from './textures.ts';
+import { createStreaming, type Streaming } from './streaming.ts';
+import { createTextureLoader, type TextureLoader } from './textures.ts';
 import { createTextureStream } from './texture-stream.ts';
 import { createVisibility, type Visibility, type Wall } from './visibility.ts';
 
@@ -94,8 +91,6 @@ const CHROMA_OFFSET = 60;
 const TV_OFFSET = 64;
 const SHADOW_OFFSET = TV_OFFSET + 12;
 const LAMP_OFFSET = SHADOW_OFFSET + SHADOW_FLOATS;
-/** The parts of a floor lamp that shine, by the names of their materials. */
-const LAMP_PATTERNS: Record<string, 10 | 11 | undefined> = { shade: 10, bulb: 11 };
 /** Floor lamps that light the scene at once, the nearest ones. Keep in step with scene.wgsl. */
 const LAMPS = 6;
 const HOME_OFFSET = LAMP_OFFSET + LAMPS * 12;
@@ -106,19 +101,7 @@ if (GRID_SIZE & (GRID_SIZE - 1)) throw new Error('The light grid must be a power
 const CELL_FLOATS = 28;
 const POST_FLOATS = 16;
 
-export type ModelPart = Awaited<ReturnType<typeof createModelMesh>> & {
-  material: Material;
-  /** The shade or the bulb of a lamp, which stands in no way of its own light. */
-  shines: boolean;
-};
-
-export type LoadedModel = {
-  parts: ModelPart[];
-  min: Vec3;
-  max: Vec3;
-  /** For a lamp, the light that comes through its shade. */
-  glow?: Vec3;
-};
+export type { LoadedModel, ModelPart } from './models.ts';
 
 type Targets = {
   fog: ReturnType<RendererContext['lighting']['createFog']>;
@@ -166,6 +149,8 @@ type Targets = {
 
 type ChunkMesh = {
   circuit?: Float32Array;
+  /** Which of its lights were off when they were last written. See `Streaming.dark`. */
+  dark: number;
   /** Its place in the grid of chunks. */
   chunk: readonly [number, number];
   vertexBuffer: GPUBuffer;
@@ -188,9 +173,14 @@ export type RendererContext = {
   textures: TextureLoader;
   television: ReturnType<typeof createTelevision>;
   createMaterial: MaterialFactory;
+  modelLoader: ModelLoader;
+  /** Sends for the images and geometry the place around the walker needs. */
+  streaming: Streaming;
   /** Materials and models by their id in the level's catalog. */
   materials: Material[];
   models: LoadedModel[];
+  /** Counts each time a model's geometry arrives, for what is drawn once and kept. */
+  modelStamp: number;
   drawModels?: ReturnType<typeof createModelBatches>;
   contacts?: ReturnType<typeof createContacts>;
   figure: ReturnType<typeof createFigure>;
@@ -277,10 +267,10 @@ export async function createRenderer(
   const compress =
     compression && compression.canCompress(device) ? compression.createCompressor(device) : undefined;
   const textures = createTextureLoader(device, postModule, {
-    small: (url) => url.replace(ASSETS, `${ASSETS}small/`),
+    base: ASSETS,
     decodes: quality.textureDecodes,
     compress,
-    // Full-size images in blocks are made by a worker, as the chunks that use them load.
+    // Bigger copies of images kept in blocks are made by a worker, as they are sent for.
     stream: compress && quality.sharpTextures === 'nearby' ? createTextureStream() : undefined,
   });
   // Only a tier that draws below the display size downloads the upscaler. It compiles
@@ -436,6 +426,8 @@ export async function createRenderer(
   );
   const lightLists = createLightLists(device, GRID_SIZE);
   const television = createTelevision(device);
+  const createMaterial = createMaterialFactory(device, materialLayout, textures, quality.anisotropy);
+  const modelLoader = createModelLoader(device, createMaterial, ASSETS);
   const bindFrame = () =>
     device.createBindGroup({
       layout: frameLayout,
@@ -484,9 +476,18 @@ export async function createRenderer(
     }),
     television,
     textures,
-    createMaterial: createMaterialFactory(device, materialLayout, textures, quality.anisotropy),
+    createMaterial,
+    modelLoader,
+    streaming: createStreaming(
+      textures,
+      modelLoader,
+      quality.sharpTextures ? 3 : 2,
+      quality.textureMemory * 2 ** 20,
+      ASSETS
+    ),
     materials: [],
     models: [],
+    modelStamp: 0,
     settings: {
       gi: 1,
       bounce: 1.4,
@@ -587,32 +588,21 @@ export async function createRenderer(
 /** Paths in the catalog are relative to this folder. */
 const ASSETS = 'assets/';
 
-const assetUrl = (path: string | undefined) => (path === undefined ? undefined : ASSETS + path);
-
-/** Loads the level's catalog, so that ids in the world's traits index straight into the renderer's lists. */
-export async function loadCatalog(
+/**
+ * Takes on the level's catalog, so that ids in the world's traits index straight into the
+ * renderer's lists. Nothing is fetched here: every material starts as its mean colour and
+ * every model with no geometry, and `renderer.streaming` sends for what is needed.
+ */
+export function loadCatalog(
   renderer: RendererContext,
   materials: MaterialDescription[],
-  models: ModelDescription[],
-  track: Track = (work) => work
+  models: ModelDescription[]
 ) {
-  renderer.textures.track = track;
-  const loadedMaterials = materials.map((description) =>
-    renderer.createMaterial({
-      ...description,
-      color: assetUrl(description.color),
-      normal: assetUrl(description.normal),
-      roughness: assetUrl(description.roughness),
-      ao: assetUrl(description.ao),
-      arm: assetUrl(description.arm),
-    })
+  bindCatalog(
+    renderer,
+    materials.map((description) => renderer.createMaterial(description)),
+    models.map((description, index) => renderer.modelLoader.create(description, index))
   );
-  const loadedModels = models.map((description) => loadModel(renderer, description, track));
-  const [materialsById, modelsById] = await Promise.all([
-    Promise.all(loadedMaterials),
-    Promise.all(loadedModels),
-  ]);
-  bindCatalog(renderer, materialsById, modelsById);
 }
 
 /** Meshes and materials belong to the device. The draw batches and contact
@@ -630,48 +620,16 @@ export function bindCatalog(renderer: RendererContext, materials: Material[], mo
     renderer.samples,
     MAX_INSTANCES
   );
+  attachLoaders(renderer);
 }
 
-async function loadModel(
-  renderer: RendererContext,
-  description: ModelDescription,
-  track: Track
-): Promise<LoadedModel> {
-  const { device } = renderer.gpu;
-  const gltf = await track(loadGltf(ASSETS + description.url, description.nodes));
-  const parts: ModelPart[] = [];
-  for (const primitive of gltf.primitives) {
-    // Glass needs a pass of its own, which does not exist yet
-    if (primitive.material.blend) continue;
-    const { lamp } = description;
-    const pattern =
-      description === MODELS.bedroom
-        ? primitive.material.name === 'Rain'
-          ? 14
-          : 13
-        : description === MODELS.bedroomDoor
-          ? 15
-          : lamp && LAMP_PATTERNS[primitive.material.name ?? ''];
-    const [r, g, b] =
-      lamp && pattern === 10 ? lamp.shade : (description.tint ?? primitive.material.tint);
-    const material = await renderer.createMaterial({
-      hinges:
-        description === MODELS.tree && primitive.material.name === 'pachira_aquatica_01_leaves'
-          ? leafHinges(primitive.vertices, primitive.indices)
-          : undefined,
-      color: primitive.material.color ?? undefined,
-      normal: primitive.material.normal ?? undefined,
-      arm: primitive.material.arm ?? undefined,
-      tint: [r, g, b],
-      roughnessFactor: primitive.material.roughness,
-      metallic: primitive.material.metallic,
-      cutout: primitive.material.cutout,
-      pattern,
-    });
-    const mesh = await createModelMesh(device, primitive);
-    parts.push({ ...mesh, material, shines: !!pattern });
-  }
-  return { parts, min: gltf.min, max: gltf.max, glow: description.lamp?.glow };
+/** Points the loaders at the renderer that draws with what they fetch. */
+export function attachLoaders(renderer: RendererContext) {
+  renderer.streaming.catalog = renderer;
+  renderer.modelLoader.changed = (model) => {
+    renderer.modelStamp++;
+    renderer.contacts?.bake(renderer.models.indexOf(model));
+  };
 }
 
 // A rolling light grid, indexed by world cell coordinates modulo the grid width.
@@ -681,7 +639,9 @@ function writeLights(
   plan: ChunkPlan,
   x: number,
   z: number,
-  circuit?: Float32Array
+  circuit?: Float32Array,
+  /** The cells whose lights are off, while what they hold is on its way. */
+  dark?: Uint8Array
 ) {
   const { device } = renderer.gpu;
   const wrap = (v: number) => ((v % GRID_SIZE) + GRID_SIZE) % GRID_SIZE;
@@ -697,10 +657,16 @@ function writeLights(
       const index = j * CHUNK_CELLS + i;
       const cell = plan.cells[index]!;
       const at = i * CELL_FLOATS;
-      row.set(plan.ambient.subarray(index * 4, index * 4 + 3), at);
-      if (plan.reserveBounce) row.set(plan.reserveBounce.subarray(index * 4, index * 4 + 3), at + 12);
-      row[at + 15] = cell.reserve ?? 0;
-      if (circuit) row.set(circuit.subarray(index * 4, index * 4 + 4), at + 16);
+      // A cell under the sky has no light to turn off.
+      const off = !!dark?.[index] && cell.light >= 0;
+      const light = off ? 0 : cell.light;
+      if (!off) {
+        row.set(plan.ambient.subarray(index * 4, index * 4 + 3), at);
+        if (plan.reserveBounce)
+          row.set(plan.reserveBounce.subarray(index * 4, index * 4 + 3), at + 12);
+        row[at + 15] = cell.reserve ?? 0;
+        if (circuit) row.set(circuit.subarray(index * 4, index * 4 + 4), at + 16);
+      }
       const ramp = cell.descent;
       row.set(ramp ? [ramp.x, ramp.z, ramp.depth, ramp.steps] : [0, 0, 0, 0], at + 20);
       // Store the breeze flag in the spare high byte of the floor colour.
@@ -718,16 +684,16 @@ function writeLights(
         cell.north,
         pillar,
         cell.height,
-        cell.light
+        light
       );
       const color = lightColor(cell.hue);
-      const energy = PANEL_RADIANCE * cell.intensity;
+      const energy = off ? 0 : PANEL_RADIANCE * cell.intensity;
       row.set(
         [
           color[0] * energy,
           color[1] * energy,
           color[2] * energy,
-          cell.light,
+          light,
           cell.east,
           cell.north,
           pillar,
@@ -761,6 +727,7 @@ function loadChunk(
   return {
     vertexBuffer: upload(mesh.vertices, GPUBufferUsage.VERTEX),
     indexBuffer: upload(mesh.indices, GPUBufferUsage.INDEX),
+    dark: -1,
     batches: mesh.batches,
     walls: mesh.walls,
     chunk: [x, z],
@@ -777,8 +744,9 @@ function gatherLamps({ frameData, lamps, models }: RendererContext, world: World
   const near: { entity: Entity; bulb: Vec3; axis: Vec3; glow: Vec3; distance: number }[] = [];
   world.query(R(WorldMatrix, Model), FloorLamp, Self).each(({ value: m }, model, entity) => {
     // It gives no light until its model has loaded.
-    const glow = models[model.id]?.glow;
-    if (!glow) return;
+    const shape = models[model.id];
+    const glow = shape?.glow;
+    if (!glow || !shape.level) return;
     const axis: Vec3 = [m.at(4), m.at(5), m.at(6)];
     const bulb: Vec3 = [
       m.at(12) + axis[0] * BULB_HEIGHT,
@@ -809,28 +777,24 @@ function syncChunks(renderer: RendererContext, world: World, activeCircuit: numb
   const built: ChunkMesh[] = [];
   world.query(R(Chunk, ChunkCells)).each((chunk, plan) => {
     loaded.add(plan);
-    let mesh = renderer.chunks.get(plan);
+    if (renderer.chunks.has(plan)) return;
+    const mesh = loadChunk(renderer, plan, chunk.x, chunk.z, world.get(FloorPlan)!);
+    renderer.chunks.set(plan, mesh);
+    built.push(mesh);
+  });
+  // What a new chunk is waiting for is known before its lights are written, so a room that
+  // is not ready is never seen lit.
+  renderer.streaming.update(world, built.length > 0);
+  world.query(R(Chunk, ChunkCells)).each((chunk, plan) => {
+    const mesh = renderer.chunks.get(plan)!;
     const circuit = plan.circuits?.get(activeCircuit);
-    if (!mesh || mesh.circuit !== circuit) {
-      renderer.lighting.invalidate();
-      writeLights(renderer, plan, chunk.x, chunk.z, circuit);
-      if (!mesh) {
-        mesh = loadChunk(renderer, plan, chunk.x, chunk.z, world.get(FloorPlan)!);
-        // A chunk loads well before anyone reaches it: the time to send for the full-size
-        // images of what stands in it.
-        if (renderer.textures.streams) {
-          const used = new Set(mesh.batches.map((batch) => renderer.materials[batch.material]!));
-          for (const cell of plan.cells)
-            for (const prop of cell.props)
-              for (const part of renderer.models[modelId(prop.name)]!.parts) used.add(part.material);
-          void renderer.textures.sharpen([...used].flatMap((material) => material.textures));
-        }
-        renderer.lightLists.load(chunk.x, chunk.z);
-        renderer.chunks.set(plan, mesh);
-        built.push(mesh);
-      }
-      mesh.circuit = circuit;
-    }
+    const dark = renderer.streaming.dark(plan);
+    if (mesh.dark === dark.stamp && mesh.circuit === circuit) return;
+    renderer.lighting.invalidate();
+    writeLights(renderer, plan, chunk.x, chunk.z, circuit, dark.cells);
+    if (mesh.dark < 0) renderer.lightLists.load(chunk.x, chunk.z);
+    mesh.circuit = circuit;
+    mesh.dark = dark.stamp;
   });
   let rebuilt = false;
   for (const [plan, mesh] of renderer.chunks) {
@@ -1154,6 +1118,7 @@ export function drawFrame(renderer: RendererContext, world: World) {
   // A room swapped behind a door is new everywhere at once. Frames remembered from before
   // it would show through the new one for a second.
   const swapped = syncChunks(renderer, world, outage.circuit);
+  renderer.createMaterial.fade();
 
   // Reject offscreen chunks before projecting their walls. Use the current
   // meshes so removed walls disappear as soon as a chunk regrows.
@@ -1213,7 +1178,8 @@ export function drawFrame(renderer: RendererContext, world: World) {
       renderer.models,
       _cameraPosition[0],
       _cameraPosition[2],
-      frame[22]!
+      frame[22]!,
+      renderer.modelStamp
     ),
     SHADOW_OFFSET
   );

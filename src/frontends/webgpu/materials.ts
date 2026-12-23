@@ -2,13 +2,20 @@ import type { MaterialDescription } from '../../level/catalog.ts';
 import type { LoadedTexture, TextureLoader } from './textures.ts';
 
 export type Material = {
-  /** Replaced when one of its textures arrives at full size, so read it at each draw. */
-  bindGroup: GPUBindGroup;
+  /** Replaced when another copy of one of its images arrives, so read it at each draw. */
+  readonly bindGroup: GPUBindGroup;
+  /**
+   * A material drawn in this one's place, while none of this one's images can be had. It is
+   * one that has its images. See streaming.ts.
+   */
+  standIn?: Material;
   /** Mean surface colour in linear space, what the surface bounces back in the bake. */
   average: [number, number, number];
   tile: number;
-  /** The images it draws with, for whoever decides which deserve their full size. */
+  /** The images it draws with, for whoever decides how much of each to fetch. */
   textures: LoadedTexture[];
+  /** Lets go of what it holds on the GPU, once nothing draws with it. */
+  release: () => void;
 };
 
 export const MATERIAL_UNIFORM_FLOATS = 32;
@@ -32,9 +39,16 @@ export function createMaterialLayout(device: GPUDevice): GPUBindGroupLayout {
   });
 }
 
-export type MaterialFactory = (
-  description: MaterialDescription & { hinges?: Float32Array<ArrayBuffer> }
-) => Promise<Material>;
+export type MaterialFactory = {
+  (description: MaterialDescription & { hinges?: Float32Array<ArrayBuffer> }): Material;
+  /** Brings on the sharper images that arrived lately a little more. Called once a frame. */
+  fade: (now?: number) => void;
+};
+
+/** Seconds a sharper image takes to come into focus. */
+const FADE = 0.7;
+/** Steps to a level of detail that the focus is pulled in. */
+const STEPS = 4;
 
 export function createMaterialFactory(
   device: GPUDevice,
@@ -42,40 +56,45 @@ export function createMaterialFactory(
   textures: TextureLoader,
   anisotropy = 8
 ): MaterialFactory {
-  const sampler = device.createSampler({
-    addressModeU: 'repeat',
-    addressModeV: 'repeat',
-    minFilter: 'linear',
-    magFilter: 'linear',
-    mipmapFilter: 'linear',
-    maxAnisotropy: anisotropy,
-  });
+  // An image that arrives sharper than the one it replaces is first drawn no sharper than
+  // that one was, from its own smaller copies, and comes into focus from there. The sampler
+  // holds it back, so no shader knows of it.
+  const samplers = new Map<number, GPUSampler>();
+  function samplerAt(step: number) {
+    let sampler = samplers.get(step);
+    if (!sampler) {
+      sampler = device.createSampler({
+        addressModeU: 'repeat',
+        addressModeV: 'repeat',
+        minFilter: 'linear',
+        magFilter: 'linear',
+        mipmapFilter: 'linear',
+        maxAnisotropy: anisotropy,
+        lodMinClamp: step / STEPS,
+      });
+      samplers.set(step, sampler);
+    }
+    return sampler;
+  }
+  /** Each material coming into focus: from how many levels out, since when, and how to redraw it. */
+  const fading = new Map<
+    Material,
+    { from: number; since: number; step: number; rebind: () => void }
+  >();
   const white = textures.solid(1, 1, 1);
   const flatNormal = textures.solid(0.5, 0.5, 1);
   const fixed = device.createBuffer({ size: 16, usage: GPUBufferUsage.STORAGE });
 
-  return async (description) => {
-    const pending: Promise<LoadedTexture>[] = [
-      description.color ? textures.load(description.color, true) : Promise.resolve(white),
-      description.normal ? textures.load(description.normal, false) : Promise.resolve(flatNormal),
-    ];
-    if (description.arm) {
-      const arm = textures.load(description.arm, false);
-      pending.push(arm, arm);
-    } else {
-      pending.push(
-        description.roughness
-          ? textures.load(description.roughness, false, 1)
-          : Promise.resolve(white),
-        description.ao ? textures.load(description.ao, false, 1) : Promise.resolve(white)
-      );
-    }
-    const [color, normal, rough, ao] = (await Promise.all(pending)) as [
-      LoadedTexture,
-      LoadedTexture,
-      LoadedTexture,
-      LoadedTexture,
-    ];
+  const create = (description: Parameters<MaterialFactory>[0]): Material => {
+    const color = description.color ? textures.load(description.color, true) : white;
+    // A normal map's mean is no normal. Until it arrives the surface is flat.
+    const normal = description.normal
+      ? textures.load(description.normal, false, 4, [0.5, 0.5, 1])
+      : flatNormal;
+    const arm = description.arm ? textures.load(description.arm, false) : undefined;
+    const rough =
+      arm ?? (description.roughness ? textures.load(description.roughness, false, 1) : white);
+    const ao = arm ?? (description.ao ? textures.load(description.ao, false, 1) : white);
 
     const tint = description.tint ?? [1, 1, 1];
     const metallic = description.metallic ?? 0;
@@ -114,24 +133,59 @@ export function createMaterialFactory(
     device.queue.writeBuffer(buffer, 0, data);
 
     const sources = [color, normal, rough, ao];
-    const bind = () =>
+    const bind = (step = 0) =>
       device.createBindGroup({
         layout,
         entries: [
           { binding: 0, resource: { buffer } },
-          { binding: 1, resource: sampler },
+          { binding: 1, resource: samplerAt(step) },
           ...sources.map((source, i) => ({ binding: 2 + i, resource: source.view })),
           { binding: 6, resource: { buffer: hinges } },
         ],
       });
+    let width = color.texture.width;
+    const rebind = () => {
+      // The colour is what is seen to sharpen. The other maps follow it.
+      const sharper = Math.log2(color.texture.width / width);
+      width = color.texture.width;
+      const held = fading.get(material);
+      if (sharper > 0) {
+        const left = held ? held.step / STEPS : 0;
+        const from = Math.max(sharper, left);
+        const fade = { from, since: performance.now(), step: Math.ceil(from * STEPS), rebind };
+        fading.set(material, fade);
+      }
+      own = bind(fading.get(material)?.step);
+    };
+    let own = bind();
     const material: Material = {
-      bindGroup: bind(),
+      get bindGroup() {
+        return material.standIn?.bindGroup ?? own;
+      },
       average: [color.average[0] * tint[0], color.average[1] * tint[1], color.average[2] * tint[2]],
       tile: description.tile ?? 1,
       textures: sources,
+      release() {
+        for (const source of sources) source.users.delete(rebind);
+        fading.delete(material);
+        buffer.destroy();
+        if (hinges !== fixed) hinges.destroy();
+      },
     };
-    const rebind = () => (material.bindGroup = bind());
     for (const source of sources) source.users.add(rebind);
     return material;
   };
+
+  return Object.assign(create, {
+    fade(now = performance.now()) {
+      for (const [material, fade] of fading) {
+        const left = fade.from * Math.max(0, 1 - (now - fade.since) / (FADE * 1000));
+        const step = Math.ceil(left * STEPS);
+        if (step === fade.step) continue;
+        fade.step = step;
+        if (step === 0) fading.delete(material);
+        fade.rebind();
+      }
+    },
+  });
 }

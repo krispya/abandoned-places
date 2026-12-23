@@ -1,14 +1,18 @@
 import { drawFullscreen, VERTEX_LAYOUT } from './gpu.ts';
 import { VELOCITY_FORMAT } from './motion.ts';
-import type { LoadedModel } from './renderer.ts';
+import type { LoadedModel } from './models.ts';
 import type { Visibility } from './visibility.ts';
 import shader from './shaders/contact.wgsl?raw';
 
 const SIZE = 192;
 const GRID = 12;
 
-/** Bake once per model so that loading a new chunk never needs another shadow pass. */
-function bakeContacts(device: GPUDevice, module: GPUShaderModule, models: LoadedModel[]) {
+/**
+ * One layer per model, baked from its geometry so that loading a new chunk never needs
+ * another shadow pass. A model with no geometry yet has an empty layer, baked again when
+ * some arrives.
+ */
+function createBaker(device: GPUDevice, module: GPUShaderModule, models: LoadedModel[]) {
   const format = 'r8unorm';
   const usage = GPUTextureUsage.RENDER_ATTACHMENT | GPUTextureUsage.TEXTURE_BINDING;
   const project = device.createRenderPipeline({
@@ -21,59 +25,64 @@ function bakeContacts(device: GPUDevice, module: GPUShaderModule, models: Loaded
     vertex: { module, entryPoint: 'vsAverage' },
     fragment: { module, entryPoint: 'fsAverage', targets: [{ format }], constants: { GRID } },
   });
-  const scratch = device.createTexture({ size: [SIZE * GRID, SIZE * GRID], format, usage });
-  const silhouettes = scratch.createView();
-  const source = device.createBindGroup({
-    layout: average.getBindGroupLayout(0),
-    entries: [{ binding: 1, resource: silhouettes }],
-  });
   const contacts = device.createTexture({
     size: [SIZE, SIZE, Math.max(1, models.length)],
     format,
     usage,
   });
-  const encoder = device.createCommandEncoder();
-  const begin = (view: GPUTextureView) =>
-    encoder.beginRenderPass({
-      colorAttachments: [{ view, loadOp: 'clear', storeOp: 'store' }],
-    });
-  const extents = models.map(({ parts, min, max }, layer) => {
+  const extents = models.map(({ min, max }) => {
     const margin = (max[1] - min[1]) * 0.68;
-    const extent = [Math.max(-min[0], max[0]) + margin, Math.max(-min[2], max[2]) + margin] as const;
-    const buffer = device.createBuffer({
-      size: 8,
-      usage: GPUBufferUsage.UNIFORM | GPUBufferUsage.COPY_DST,
-    });
-    device.queue.writeBuffer(buffer, 0, new Float32Array(extent));
-    const pass = begin(silhouettes);
-    pass.setPipeline(project);
-    pass.setBindGroup(
-      0,
-      device.createBindGroup({
-        layout: project.getBindGroupLayout(0),
-        entries: [{ binding: 0, resource: { buffer } }],
-      })
-    );
-    for (const part of parts) {
-      pass.setVertexBuffer(0, part.vertexBuffer);
-      pass.setIndexBuffer(part.indexBuffer, part.indexFormat);
-      const range = part.levels[1]!;
-      pass.drawIndexed(range.count, GRID * GRID, range.first);
-    }
-    pass.end();
-
-    const reduce = begin(
-      contacts.createView({ dimension: '2d', baseArrayLayer: layer, arrayLayerCount: 1 })
-    );
-    reduce.setPipeline(average);
-    reduce.setBindGroup(0, source);
-    drawFullscreen(reduce);
-    reduce.end();
-    return extent;
+    return [Math.max(-min[0], max[0]) + margin, Math.max(-min[2], max[2]) + margin] as const;
   });
-  device.queue.submit([encoder.finish()]);
-  scratch.destroy();
-  return { extents, contacts };
+
+  function bake(layers: Iterable<number>) {
+    const scratch = device.createTexture({ size: [SIZE * GRID, SIZE * GRID], format, usage });
+    const silhouettes = scratch.createView();
+    const source = device.createBindGroup({
+      layout: average.getBindGroupLayout(0),
+      entries: [{ binding: 1, resource: silhouettes }],
+    });
+    const encoder = device.createCommandEncoder();
+    const begin = (view: GPUTextureView) =>
+      encoder.beginRenderPass({
+        colorAttachments: [{ view, loadOp: 'clear', storeOp: 'store' }],
+      });
+    for (const layer of layers) {
+      const buffer = device.createBuffer({
+        size: 8,
+        usage: GPUBufferUsage.UNIFORM | GPUBufferUsage.COPY_DST,
+      });
+      device.queue.writeBuffer(buffer, 0, new Float32Array(extents[layer]!));
+      const pass = begin(silhouettes);
+      pass.setPipeline(project);
+      pass.setBindGroup(
+        0,
+        device.createBindGroup({
+          layout: project.getBindGroupLayout(0),
+          entries: [{ binding: 0, resource: { buffer } }],
+        })
+      );
+      for (const part of models[layer]!.parts) {
+        pass.setVertexBuffer(0, part.vertexBuffer);
+        pass.setIndexBuffer(part.indexBuffer, part.indexFormat);
+        const range = part.levels[1]!;
+        pass.drawIndexed(range.count, GRID * GRID, range.first);
+      }
+      pass.end();
+
+      const reduce = begin(
+        contacts.createView({ dimension: '2d', baseArrayLayer: layer, arrayLayerCount: 1 })
+      );
+      reduce.setPipeline(average);
+      reduce.setBindGroup(0, source);
+      drawFullscreen(reduce);
+      reduce.end();
+    }
+    device.queue.submit([encoder.finish()]);
+    scratch.destroy();
+  }
+  bake(models.keys());
+  return { extents, contacts, bake };
 }
 
 /** One instanced draw over the floor. Use the same depth buffer as the opaque scene. */
@@ -87,7 +96,7 @@ export function createContacts(
   capacity: number
 ) {
   const module = device.createShaderModule({ code: shader });
-  const { contacts, extents } = bakeContacts(device, module, models);
+  const { contacts, extents, bake } = createBaker(device, module, models);
   const pipeline = device.createRenderPipeline({
     layout: 'auto',
     vertex: {
@@ -142,6 +151,8 @@ export function createContacts(
       buffer.destroy();
       contacts.destroy();
     },
+    /** Bakes a model's layer again, from the geometry it has now. */
+    bake: (id: number) => bake([id]),
     // The centre and two half axes preserve the orientation and scale of each instance.
     add(id: number, mat: ArrayLike<number>, at: number, visible: Visibility['visible']) {
       // A prop can sink partway into the carpet. Its shadow stays on the floor.

@@ -86,11 +86,32 @@ A computer draws the full picture: every pixel up to 1440p, multisampled. A phon
 
 The upscaler's core is vendored in `vendor/upscaler` from v0.6.1, so the game can change it. Its display-size passes are drawn as fullscreen triangles here instead of dispatched as compute passes, which an iPhone's GPU does about a fifth faster. `vendor/upscaler/README.md` lists every change and what was measured.
 
-Every device loads the half-size images in `public/assets/small` first, behind a spinner and a percentage. A computer then swaps in the full-size ones while the game runs. On the mobile tier each image is re-encoded on the GPU as it loads, with [gputex](https://www.npmjs.com/package/gputex), into ASTC blocks the phone samples directly: a quarter of the memory, from the same JPEGs. As each chunk loads, a worker with a GPU device of its own fetches the full-size images of what stands in it, encodes them a tile at a time and sends back the finished blocks, so the phone ends up with full-size textures too without a frame waiting on them. A device without ASTC keeps the half-size images as decoded. After adding or changing an image, run `node scripts/shrink-assets.mjs` to write its half-size copy (it needs `sips`, which comes with macOS).
+On the mobile tier each image is re-encoded on the GPU as it arrives, with [gputex](https://www.npmjs.com/package/gputex), into ASTC blocks the phone samples directly: a quarter of the memory, from the same JPEGs. The bigger copies are fetched and encoded by a worker with a GPU device of its own, a tile at a time, so no frame waits on them. A device without ASTC keeps its images as decoded.
 
 While it runs, a governor moves along a ladder of sizes. It starts with the scene at the size of the page's own pixels, drops a step as soon as frames arrive late, and climbs when the time the GPU spends on a frame shows room for more. Safari reports a whole refresh of GPU time for every frame, so there it climbs after half a minute of smooth frames instead. Safari also goes on handing out frames on time while its GPU falls behind, and the picture then trails the hand by a tenth of a second with no frame late. So the governor also drops a step when a frame's work comes back more than three refreshes after it was sent. A step that had to be left is tried again after twice as long each time, up to several minutes. The last steps shrink the display buffer as well as the scene.
 
 Add `?quality=full` or `?quality=mobile` to the URL to pick a tier yourself, and `?upscaling=spatial` to try the upscaler's spatial path on the mobile tier. `?passes=compute` runs the upscaler's display-size passes as compute passes, the way the published package does. `?stats` shows a line of frame times, the GPU time, how far behind the GPU is running and the governor's step, for reading on a phone. The tiers are defined in `src/frontends/webgpu/quality.ts`.
+
+## Streaming
+
+The game starts the way a film does on a phone: a short wait, then it plays, and the picture sharpens as the rest arrives. About 1.4 MB is fetched before the first frame, where it used to be 24 MB.
+
+Every image comes in three sizes, 256 pixels across, half size and whole, and every model's geometry is packed with [meshoptimizer](https://meshoptimizer.org) into a file a seventh the size of its glTF, with a coarse copy beside the big ones. `src/stream/manifest.ts` lists every file with its sizes and a mark that changes when the file does. Before anything is fetched an image is drawn as its mean colour, and a model is only its bounds.
+
+`src/frontends/webgpu/streaming.ts` works out how long the walk is to each loaded cell, through doorways and round walls, and asks for what stands there: whole images within two cells, half size within seven and the smallest beyond. `src/stream/scheduler.ts` decides what to fetch next, as a video player picks its next piece and its bit rate. It measures the line from what arrives, fetches first what is reached soonest, takes the biggest copy that can arrive in time, and leaves an image as it is when a bigger one would take more than eight seconds. The first frame waits only for the smallest copies of what is within five seconds' walk.
+
+When things go wrong the game goes on with what it has:
+
+- A room still waiting for the first copy of its surfaces or of what stands in it has its lights off. They come on when it is ready, and nobody sees a room of flat colour.
+- A sharper image comes into focus over most of a second.
+- A fetch that fails is tried again after a wait that doubles each time. After four failures a room stops waiting for that file and lights without it. Lights that have come on stay on.
+- A connection that goes silent, as when a phone loses its signal, is given up after ten seconds and asked for again.
+- When the line slows down, a big copy already on its way is dropped if it would take too long and something else has no copy at all.
+- With the line down, a floor, wall or ceiling that has none of its own images is drawn as the nearest one that has. The maze repeats what it has shown, in rooms of the shape they always had, and takes on its own look again when the line is back.
+- What was fetched is kept in the browser's Cache Storage under its marked address. A second visit fetches none of it again.
+- Images take up a set amount of memory on the GPU, 512 MB on a computer and 96 MB on a phone. Where the images wanted would take more, the furthest from the walker are drawn from smaller copies, made from the ones held. The whole ones come back out of what the browser kept.
+
+After adding or changing an image or a model, run `node scripts/shrink-assets.mjs` and then `node scripts/pack-assets.mjs`. The first writes the half-size images, and saves any image over 5 MB again at a quality that cannot be told apart in the game. The second writes the smallest ones, packs the models and rewrites the manifest. Both need `sips`, which comes with macOS, and the first needs `cjpeg` and `djpeg` for an image that big (`brew install jpeg-turbo`).
 
 ## Project Architecture
 

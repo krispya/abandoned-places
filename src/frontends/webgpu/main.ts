@@ -1,3 +1,4 @@
+import type { World } from 'koota';
 import wasm from 'tumble.js/tumble.wasm?url';
 import { Dream } from '../../dream/traits.ts';
 import { levelActions } from '../../level/actions.ts';
@@ -26,17 +27,14 @@ const app = document.getElementById('app')!;
 async function start() {
   const canvas = document.createElement('canvas');
   app.replaceChildren(canvas);
-  // The renderer, the physics, every image a material names, and each model with about three more.
-  const images = materialList.flatMap((m) => [m.color, m.normal, m.roughness, m.ao, m.arm]);
-  const loading = showLoading(app, 2 + new Set(images.filter(Boolean)).size + 4 * modelList.length);
+  // The renderer, the physics, and then what the room the walk starts in is drawn with.
+  const loading = showLoading(app, 3);
   const { track } = loading;
   const [renderer, physics] = await Promise.all([
     track(createRenderer(canvas)),
     track(createPhysics(wasm)),
   ]);
-  await loadCatalog(renderer, materialList, modelList, track);
-  // The first frame is drawn with half-size images. A computer swaps in the full ones as it goes.
-  if (renderer.quality.sharpTextures === 'all') void renderer.textures.sharpen();
+  loadCatalog(renderer, materialList, modelList);
 
   // A shared seed lets two walks start on the same floor plan.
   const params = new URLSearchParams(location.search);
@@ -58,6 +56,7 @@ async function start() {
     levelActions(world).loadAround(CELL / 2, z, 1);
     playerActions(world).teleport([CELL / 2, 0, z], Math.PI);
   } else startInShaft(world);
+  await track(firstSight(renderer, world));
   loading.remove();
   world.get(Idle)!.lastInput = performance.now();
   world.add(WebGPURenderer(renderer), FramePacer(createPacer()));
@@ -105,6 +104,22 @@ async function start() {
     showError(new Error('The graphics device was lost. Reload to try again.'));
   });
   return game;
+}
+
+/** The longest the walk waits to begin, in milliseconds. After that it begins with what has come. */
+const LONGEST_WAIT = 12000;
+
+/**
+ * Waits for the smallest copies of what is seen from where the walk starts, and nothing more.
+ * The rest arrives as the walk goes on. See streaming.ts.
+ */
+async function firstSight(renderer: Awaited<ReturnType<typeof createRenderer>>, world: World) {
+  await renderer.streaming.ready;
+  const began = performance.now();
+  do {
+    renderer.streaming.update(world, true, 1);
+    await new Promise((resolve) => setTimeout(resolve, 30));
+  } while (renderer.streaming.behind > 0 && performance.now() - began < LONGEST_WAIT);
 }
 
 export type Game = Awaited<ReturnType<typeof start>>;

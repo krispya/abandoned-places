@@ -2,8 +2,9 @@ import { R, type Entity, type World } from 'koota';
 import { IsActive, View } from '../../camera/traits.ts';
 import { Model } from '../../level/traits.ts';
 import { WorldMatrix } from '../../spatial/traits.ts';
-import { DETAIL_LEVELS } from './model-mesh.ts';
-import type { LoadedModel, RendererContext } from './renderer.ts';
+import { DETAIL_LEVELS } from './mesh-file.ts';
+import type { LoadedModel } from './models.ts';
+import type { RendererContext } from './renderer.ts';
 
 // The scene shader fades to black at 40 m. Include models whose centres
 // sit beyond that fade but whose canopy or shadow can still be seen.
@@ -11,7 +12,7 @@ export const MODEL_RANGE = 45;
 const PIXEL_ERROR = 1.25;
 
 export function createModelBatches(models: LoadedModel[]) {
-  const bounds = models.map(({ min, max, parts }) => ({
+  const bounds = models.map(({ min, max }) => ({
     x: (min[0] + max[0]) / 2,
     y: (min[1] + max[1]) / 2,
     z: (min[2] + max[2]) / 2,
@@ -19,10 +20,6 @@ export function createModelBatches(models: LoadedModel[]) {
     hy: (max[1] - min[1]) / 2,
     hz: (max[2] - min[2]) / 2,
     radius: Math.hypot(max[0] - min[0], max[1] - min[1], max[2] - min[2]) / 2,
-    // Keep the bark and leaves of a tree on the same level.
-    errors: Array.from({ length: DETAIL_LEVELS }, (_, level) =>
-      Math.max(0, ...parts.map((part) => part.levels[level]!.error))
-    ),
   }));
   // Visit the most detailed plants first to let their depth hide more distant ones.
   const batches = Array.from({ length: DETAIL_LEVELS }, (_, level) =>
@@ -57,7 +54,10 @@ export function createModelBatches(models: LoadedModel[]) {
         if (dx * dx + dz * dz > MODEL_RANGE * MODEL_RANGE) continue;
         const id = model.id[row]!;
         const b = bounds[id];
-        if (!b) continue;
+        // One whose geometry has yet to arrive is not there to draw.
+        if (!b || !models[id]!.parts.length) continue;
+        // The greatest error among its parts keeps the bark and leaves of a tree on the same level.
+        const { errors } = models[id]!;
         // Plain shapes are stretched along their own axes. Everything else is one scale.
         const scale = Math.sqrt(
           Math.max(
@@ -90,7 +90,7 @@ export function createModelBatches(models: LoadedModel[]) {
         let level = 0;
         while (level + 1 < DETAIL_LEVELS) {
           const bias = last === undefined ? 1 : last > level ? 1.08 : 0.92;
-          if (b.errors[level + 1]! * scale * focalPixels > allowed * bias) break;
+          if (errors[level + 1]! * scale * focalPixels > allowed * bias) break;
           level++;
         }
         current.set(entity, level);

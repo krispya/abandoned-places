@@ -1,8 +1,10 @@
 import { VERTEX_FLOATS } from './gpu.ts';
 import type { GltfPrimitive } from './gltf.ts';
+import { DETAIL_LEVELS } from './mesh-file.ts';
 
-// Compile the simplifier alongside the GPU and asset requests. The original
-// mesh is always usable if the optimiser cannot be loaded.
+// Works out a model's coarser levels of detail. scripts/pack-assets.mjs runs this when it
+// packs the models, so the page never has to. The original mesh is always usable if the
+// optimiser cannot be loaded.
 const simplifier = import('meshoptimizer/simplifier')
   .then(async ({ MeshoptSimplifier }) => {
     if (!MeshoptSimplifier.supported) return;
@@ -20,7 +22,8 @@ const REDUCTIONS = [
   [0.14, 0.016],
   [0.055, 0.03],
 ] as const;
-export const DETAIL_LEVELS = REDUCTIONS.length + 1;
+if (REDUCTIONS.length + 1 !== DETAIL_LEVELS)
+  throw new Error('One reduction for each level but the whole.');
 
 // The clock's dial and case share 96 spokes around Z. Keep every second, third
 // or fourth spoke on both edges so the dial can't show through the rim.
@@ -78,30 +81,4 @@ export async function buildModelIndices({ vertices, indices, material }: GltfPri
   }
   while (levels.length < DETAIL_LEVELS) levels.push(levels[0]!);
   return { levels, blocks, count };
-}
-
-export async function createModelMesh(device: GPUDevice, primitive: GltfPrimitive) {
-  const { vertices } = primitive;
-  const { levels, blocks, count } = await buildModelIndices(primitive);
-  const vertexBuffer = device.createBuffer({
-    size: vertices.byteLength,
-    usage: GPUBufferUsage.VERTEX | GPUBufferUsage.COPY_DST,
-  });
-  device.queue.writeBuffer(vertexBuffer, 0, vertices);
-  // WebGPU buffer sizes and uploads are aligned to four bytes.
-  const small = vertices.length / VERTEX_FLOATS <= 65535;
-  const indexFormat: GPUIndexFormat = small ? 'uint16' : 'uint32';
-  const indexBuffer = device.createBuffer({
-    size: small ? Math.ceil(count / 2) * 4 : count * 4,
-    usage: GPUBufferUsage.INDEX,
-    mappedAtCreation: true,
-  });
-  const packed = new (small ? Uint16Array : Uint32Array)(indexBuffer.getMappedRange());
-  let at = 0;
-  for (const block of blocks) {
-    packed.set(block, at);
-    at += block.length;
-  }
-  indexBuffer.unmap();
-  return { vertexBuffer, indexBuffer, indexFormat, levels };
 }
