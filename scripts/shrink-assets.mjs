@@ -1,20 +1,34 @@
 // Writes a half-size copy of every image in public/assets to public/assets/small, keeping its
-// path. The game loads these first, and a phone loads nothing else.
-// Needs sips, which comes with macOS.
+// path, and saves again any image whose own file is far bigger than it need be. Run
+// scripts/pack-assets.mjs after it.
+// Needs sips, which comes with macOS, and for the second part djpeg and cjpeg, from
+// `brew install jpeg-turbo`.
 // Usage: node scripts/shrink-assets.mjs
 import { execFileSync } from 'node:child_process';
-import { existsSync, mkdirSync, readdirSync, statSync } from 'node:fs';
+import { existsSync, mkdirSync, readdirSync, statSync, utimesSync, writeFileSync } from 'node:fs';
 import { dirname, join, relative } from 'node:path';
 import { fileURLToPath } from 'node:url';
 
 const root = join(dirname(fileURLToPath(import.meta.url)), '..', 'public', 'assets');
 const out = join(root, 'small');
+/** Copies the scripts made, and the dome's stones, which come in one size. */
+const skipped = [out, join(root, 'tiny'), join(root, 'stones')];
 const QUALITY = '85';
+/**
+ * Bytes past which an image is saved again. ambientCG's 2K normal maps come as files of 6 to 9 MB,
+ * a third of all there is to stream.
+ */
+const TOO_BIG = 5_000_000;
+/**
+ * What it is saved again at. Every pixel keeps a colour of its own: a normal map's colours are
+ * directions, and sharing them between four pixels, as JPEGs mostly do, turns those by degrees.
+ */
+const RESAVED = ['-quality', '90', '-sample', '1x1', '-optimize'];
 
 function* images(folder) {
   for (const name of readdirSync(folder)) {
     const path = join(folder, name);
-    if (path === out) continue;
+    if (skipped.includes(path)) continue;
     if (statSync(path).isDirectory()) yield* images(path);
     else if (/\.jpe?g$/i.test(name)) yield path;
   }
@@ -42,6 +56,20 @@ for (const source of images(root)) {
       target,
     ]);
     console.log('  +', relative(root, target));
+  }
+  const size = statSync(source).size;
+  if (size > TOO_BIG) {
+    const pixels = execFileSync('djpeg', ['-ppm', source], { maxBuffer: 2 ** 28 });
+    const saved = execFileSync('cjpeg', RESAVED, { input: pixels, maxBuffer: 2 ** 28 });
+    if (saved.length < size) {
+      writeFileSync(source, saved);
+      // The half was made from the image as it came, and is still the better for it.
+      const later = new Date(statSync(source).mtimeMs + 1000);
+      utimesSync(target, later, later);
+      console.log(
+        `  ${relative(root, source)}: ${(size / 1e6).toFixed(1)} to ${(saved.length / 1e6).toFixed(1)} MB`
+      );
+    }
   }
   before += statSync(source).size;
   after += statSync(target).size;
