@@ -40,19 +40,19 @@ const setup = (async () => {
 
 const HALVE = /* wgsl */ `
 @group(0) @binding(0) var source: texture_2d<f32>;
-@group(0) @binding(1) var smooth: sampler;
+@group(0) @binding(1) var filtering: sampler;
 @vertex fn vs(@builtin(vertex_index) index: u32) -> @builtin(position) vec4f {
   return vec4f(f32(i32(index & 1u) * 4 - 1), f32(i32(index >> 1u) * 4 - 1), 0.0, 1.0);
 }
 @fragment fn fs(@builtin(position) at: vec4f) -> @location(0) vec4f {
   let size = vec2f(textureDimensions(source)) * 0.5;
-  return textureSampleLevel(source, smooth, at.xy / size, 0.0);
+  return textureSampleLevel(source, filtering, at.xy / size, 0.0);
 }`;
 
 /** Draws an image into one half its size, averaging as light where its bytes are sRGB. */
 function createHalver(device: GPUDevice) {
   const module = device.createShaderModule({ code: HALVE });
-  const smooth = device.createSampler({ minFilter: 'linear', magFilter: 'linear' });
+  const filtering = device.createSampler({ minFilter: 'linear', magFilter: 'linear' });
   const pipelines = new Map<GPUTextureFormat, GPURenderPipeline>();
   return (source: GPUTexture, srgb: boolean) => {
     const format: GPUTextureFormat = srgb ? 'rgba8unorm-srgb' : 'rgba8unorm';
@@ -77,7 +77,7 @@ function createHalver(device: GPUDevice) {
         layout: pipeline.getBindGroupLayout(0),
         entries: [
           { binding: 0, resource: source.createView({ format }) },
-          { binding: 1, resource: smooth },
+          { binding: 1, resource: filtering },
         ],
       })
     );
@@ -126,6 +126,10 @@ async function encode(
     throw error;
   });
   const { width, height } = bitmap;
+  // A shader or a texture the GPU turns down makes black pixels and says nothing. Its errors
+  // are gathered here, so that the page hears of it and makes the image itself.
+  device.pushErrorScope('validation');
+  let fault: GPUError | null = null;
   let image = createImage(device, width, height);
   try {
     device.queue.copyExternalImageToTexture({ source: bitmap }, { texture: image }, [width, height]);
@@ -181,7 +185,9 @@ async function encode(
     }
   } finally {
     image.destroy();
+    fault = await device.popErrorScope();
   }
+  if (fault) throw new Error(fault.message);
   scope.postMessage({ id, done: true });
 }
 
