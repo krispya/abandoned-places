@@ -21,8 +21,8 @@ importers:
         specifier: 0.7.0-canary.b6d5d2c
         version: 0.7.0-canary.b6d5d2c(vite@8.4.3(@types/node@26.6.12))
       math:
-        specifier: 0.0.0-canary-20261216-4fdbb02a
-        version: 0.0.0-canary-20261216-4fdbb02a
+        specifier: 0.2.0
+        version: 0.2.0
       meshoptimizer:
         specifier: ^1.3.0
         version: 1.3.0
@@ -587,8 +587,8 @@ packages:
   math@0.0.0-canary-20261203-14f51529:
     resolution: {integrity: sha512-+ysu+iNSobIGsXbAnCjUFDchzasNSnpxOC7ZstMj65I4GtX5GzxaYienAyGYHOsmRU7BrFKHmAoGmRrsQZWTFw==}
 
-  math@0.0.0-canary-20261216-4fdbb02a:
-    resolution: {integrity: sha512-ASlupk9Awx+EirwGhpMDS2501Qou5cZtO8fBPI1M+lXJUho/1H0JLP6vtC/AAN6J2Cxt0E+DpH5K87IO7oWufQ==}
+  math@0.2.0:
+    resolution: {integrity: sha512-RMsD7CsNgZa2v3ZwTMDb+zp36su72rjn8q3AOcbOXoD6CcPjuQgfcwC/3+/fKraP9r2SX6q6PRCq6w4vKDEOIg==}
 
   meshoptimizer@1.3.0:
     resolution: {integrity: sha512-2oZqMAcEEiCtXWUjIGtZ71oPx1B0ZxYGTqIKsXB1wzWFhleNsCFxQuUJzgCV706bRcwPWtMGf1odmQvAcqKkIw==}
@@ -973,7 +973,7 @@ snapshots:
 
   math@0.0.0-canary-20261203-14f51529: {}
 
-  math@0.0.0-canary-20261216-4fdbb02a: {}
+  math@0.2.0: {}
 
   meshoptimizer@1.3.0: {}
 
