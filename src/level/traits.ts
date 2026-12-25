@@ -91,6 +91,12 @@ export const Topple = trait({
   landed: false,
 });
 
+/**
+ * A heap of shopping carts, by the middle of its foot. `time` is the seconds since it gave way,
+ * below zero while it stands.
+ */
+export const CartPile = trait({ x: 0, z: 0, time: -1 });
+
 /** Ties a thing to the chunk it stands in, so it goes when the chunk does. */
 export const InChunk = relation({ autoDestroy: 'orphan' });
 

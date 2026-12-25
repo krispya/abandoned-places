@@ -140,6 +140,47 @@ await test('the director follows power cuts and blends timed and held cues back 
   assert.deepEqual(player.get(Look), { yaw: 0, pitch: 0 });
 });
 
+await test('the actor watches a point of interest the more the director wants them to', async (t) => {
+  async function watch(interest?: number, behindWall = false) {
+    const { world, player, step } = await scene(t);
+    world.set(Activity, { changed: true });
+    step(0);
+    for (let i = 0; i < IDLE_DELAY / 50; i++) step();
+    const [x, , z] = player.get(Transform)!.position;
+    const angle = player.get(Look)!.yaw + 0.6;
+    const reach = behindWall ? 60 : 4;
+    const point = { x: x - reach * Math.sin(angle), y: 1, z: z - reach * Math.cos(angle) };
+    const { direct } = directorActions(world);
+    direct({ tension: 0, point, ...(interest === undefined ? {} : { interest }) });
+    let watched = 0,
+      walked = 0;
+    const run = (seconds: number) => {
+      watched = walked = 0;
+      for (let i = 0; i < seconds * 20; i++) {
+        const [ax, , az] = player.get(Transform)!.position;
+        step();
+        const [bx, , bz] = player.get(Transform)!.position;
+        walked += Math.hypot(bx - ax, bz - az);
+        const toward = Math.atan2(bx - point.x, bz - point.z);
+        if (Math.cos(player.get(Look)!.yaw - toward) > 0.95) watched += 0.05;
+        // They turn to it as they would to anything else.
+        assert.ok(Math.abs(world.get(Guidance)!.yaw) <= 2.4 * 0.05);
+      }
+      return { watched, walked };
+    };
+    return { ...run(20), after: () => (direct(), run(8)) };
+  }
+  const passing = await watch(0.2);
+  const keen = await watch(0.8);
+  const rapt = await watch();
+  assert.ok(passing.watched > 1.5 && passing.walked > 8);
+  assert.ok(keen.watched > 2 * passing.watched && keen.walked > 1);
+  assert.ok(rapt.watched > 19 && rapt.walked < 0.5);
+  // Released, they go on their way. What cannot be seen from here does not hold them up.
+  assert.ok(rapt.after().walked > 3);
+  assert.ok((await watch(1, true)).walked > 8);
+});
+
 await test('a passing glance falls short of the subject and returns to the path mid-stride', async (t) => {
   const { world, player, step } = await scene(t, 9);
   const start = player.get(Transform)!.position[2];

@@ -22,6 +22,8 @@ export function beginWalk(probes: Probes, here: Point, plan: Layout, first: bool
     lookTime: 0,
     nextLook: 0,
     nextGlance: 0,
+    /** When to look back at the director's point of interest. */
+    nextWatch: 0,
     nextRoute: 0,
     detourAfter: 0,
     warmup: first ? 0 : 1,
@@ -41,6 +43,10 @@ export function beginWalk(probes: Probes, here: Point, plan: Layout, first: bool
     anteroom: plan.anteroom,
     progress: here,
     stalled: 0,
+    /** Whether the way it is on leads through things it has to push aside. */
+    shoving: false,
+    /** Where it just pushed at something that would not budge. */
+    jammed: undefined as Point | undefined,
     followingLight: false,
     passedHall: false,
     reachedDome: false,

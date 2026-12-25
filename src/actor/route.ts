@@ -17,8 +17,8 @@ export const wrap = (angle: number) => Math.atan2(Math.sin(angle), Math.cos(angl
 // Leave a shoulder's breadth at walls, except when starting up against one.
 const CLEARANCE = 1.65;
 const TIGHT_CLEARANCE = 1.1;
-export function clear(probes: Probes, a: Point, b: Point, scale = CLEARANCE) {
-  return probes.clear([a.x, 0.05, a.z], [b.x, 0.05, b.z], scale);
+export function clear(probes: Probes, a: Point, b: Point, scale = CLEARANCE, shove = false) {
+  return probes.clear([a.x, 0.05, a.z], [b.x, 0.05, b.z], scale, shove);
 }
 
 // Half a cell puts a sample in the centre of every doorway and one on either side.
@@ -33,8 +33,8 @@ function route(
   yaw: number,
   mystery: number,
   clearance = CLEARANCE
-) {
-  const { probes, trail } = walk;
+): Point[] {
+  const { probes, trail, shoving, jammed } = walk;
   const turn = walk.sequence++;
   const door = plan.blueDoor && thresholdPosition(plan.blueDoor);
   const through = door && { x: door.x, z: door.z + plan.entrance!.direction * STEP };
@@ -62,12 +62,13 @@ function route(
     rand(walk, col, row, turn + 300) < 0.35 + 0.4 * mystery;
   if (detour) walk.detourAfter = 22 + 16 * rand(walk, col, row, turn + 301);
   const horizon = (detour ? 7 : 12) + Math.floor(5 * rand(walk, col, row, turn));
-  const scale = clear(probes, start, start, clearance) ? clearance : 1;
+  const scale = clear(probes, start, start, clearance, shoving) ? clearance : 1;
   function visit(i: number, j: number, previous?: Step) {
     const key = cellKey(i, j);
     if (reached.has(key)) return;
     const point = { x: i * STEP, z: j * STEP };
-    if (!clear(probes, previous ?? start, point, previous ? clearance : scale)) return;
+    if (jammed && distance(point, jammed) < 0.5) return;
+    if (!clear(probes, previous ?? start, point, previous ? clearance : scale, shoving)) return;
     reached.add(key);
     const retraced = trail.some((p) => distance(p, point) < 1.9) ? 1 : 0;
     queue.push({
@@ -141,6 +142,14 @@ function route(
     }
   }
 
+  // Fallen carts can close off a corner with every place in it closer than the horizon. There is
+  // no way round those, so go through them.
+  if (!shoving && queue.every((step) => step.depth < horizon)) {
+    walk.shoving = true;
+    walk.sequence = turn;
+    return route(walk, plan, start, yaw, mystery, clearance);
+  }
+
   // Pull the path taut where the body fits. Most of the grid disappears, leaving the
   // occasional bend around furniture, a pillar or the jamb of a door.
   const path: Point[] = [];
@@ -149,7 +158,7 @@ function route(
   let from = start;
   for (let i = path.length - 1; i >= 0;) {
     let j = 0;
-    while (j < i && !clear(probes, from, path[j]!, from === start ? scale : clearance)) j++;
+    while (j < i && !clear(probes, from, path[j]!, from === start ? scale : clearance, shoving)) j++;
     from = path[j]!;
     result.push({ x: from.x, z: from.z });
     i = j - 1;
@@ -200,12 +209,18 @@ export function followRoute(
     walk.nextRoute = 0;
     return;
   }
-  while (path.length > 1 && distance(eye, path[0]!) < 0.55 && clear(probes, eye, path[1]!, 1.2))
+  while (
+    path.length > 1 &&
+    distance(eye, path[0]!) < 0.55 &&
+    clear(probes, eye, path[1]!, 1.2, walk.shoving)
+  )
     path.shift();
   const blocked = walk.stalled > 2;
   const nearEnd = !path.length || (path.length === 1 && distance(eye, path[0]!) < 2);
   const extend = nearEnd && elapsed >= walk.nextRoute;
   if (!blocked && !extend && walk.anteroom === plan.anteroom) return;
+  walk.jammed = blocked && walk.shoving ? path[0] : undefined;
+  walk.shoving = false;
   walk.path = route(walk, plan, eye, yaw, mystery, blocked ? TIGHT_CLEARANCE : undefined);
   walk.anteroom = plan.anteroom;
   walk.nextRoute = elapsed + 1;

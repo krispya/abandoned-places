@@ -6,13 +6,17 @@ import { vec3 } from 'math';
 import { rigidBody } from 'tumble.js';
 import { loadGltf } from '../src/frontends/webgpu/gltf.ts';
 import { VERTEX_FLOATS } from '../src/frontends/webgpu/gpu.ts';
-import { MoveInput } from '../src/input/traits.ts';
+import { Idle } from '../src/actor/traits.ts';
+import { Direction } from '../src/director/traits.ts';
+import { Activity, MoveInput } from '../src/input/traits.ts';
 import { cartPile } from '../src/level/cart-pile.ts';
 import { MODELS } from '../src/level/catalog.ts';
 import { CELL, cellAt, CHUNK_SIZE, createMaze, Edge } from '../src/level/maze.ts';
+import { CartPile, FloorPlan } from '../src/level/traits.ts';
 import { createPhysics } from '../src/physics/context.ts';
 import { DynamicCollider, RigidBody } from '../src/physics/traits.ts';
 import { playerActions } from '../src/player/actions.ts';
+import { IsPlayer, Look } from '../src/player/traits.ts';
 import { runSchedule } from '../src/schedule.ts';
 import { Transform } from '../src/spatial/traits.ts';
 import { createWorld } from '../src/world.ts';
@@ -71,33 +75,83 @@ await test('the quantized cart mesh fits the pile against the wall and leaves th
   assert.ok(peak > 5 && cell.height - peak < 0.25);
 });
 
-await test('the heap sleeps until contact, tumbles under a shove and unloads together', async () => {
+await test('the heap stands until it is seen, comes down by itself and unloads together', async () => {
   const physics = await createPhysics();
   const world = createWorld(physics, 47);
   try {
-    const player = playerActions(world);
-    player.teleport([-6 * CELL + 4, 0, -2 * CELL + 1], Math.PI / 2);
-    let frame = 0;
-    const advance = (frames: number) => {
-      for (let i = 0; i < frames; i++) runSchedule(world, (frame++ * 1000) / 60);
+    const { teleport } = playerActions(world);
+    let now = 0;
+    const advance = (seconds: number) => {
+      for (let i = 0; i < seconds * 60; i++) runSchedule(world, (now += 1000 / 60));
     };
-    advance(30);
+    const spot = [-6 * CELL + 4, 0, -2 * CELL + 1.2] as [number, number, number];
+    // A hand on the controls keeps the idle actor out of it.
+    world.set(Activity, { held: true });
+    // Facing away, with the heap behind.
+    teleport(spot, -Math.PI / 2);
+    advance(2);
     const carts = Array.from(world.query(DynamicCollider, RigidBody));
     const bodies = carts.map((e) => e.get(RigidBody)!.id);
+    const places = () => carts.map((e) => [...e.get(Transform)!.position]);
+    const pile = world.queryFirst(CartPile)!;
     assert.equal(bodies.length, cartPile.length);
     assert.ok(bodies.every((id) => rigidBody.isSleeping(physics.world, id)));
-    const before = carts.map((e) => e.get(Transform)!.position);
-    world.set(MoveInput, { y: 1, sprint: true });
-    advance(126);
-    world.set(MoveInput, { y: -1 });
-    advance(80);
-    const fallen = carts.filter((e, i) => before[i]![1] - e.get(Transform)!.position[1] > 2);
-    assert.ok(fallen.length > 1);
+    assert.equal(pile.get(CartPile)!.time, -1);
 
-    player.teleport([40 * CHUNK_SIZE, 0, 0], 0);
+    const before = places();
+    teleport(spot, Math.PI / 2);
     advance(1);
+    const { point, interest } = world.get(Direction)!;
+    assert.ok(point && Math.abs(point.x - pile.get(CartPile)!.x) < 0.01 && interest > 0.8);
+    advance(11);
+    assert.equal(world.get(Direction)!.point, undefined);
+    const after = places();
+    assert.ok(after.filter(([, y], i) => before[i]![1]! - y! > 2).length > 5);
+    assert.ok(after.every(([, y, z]) => y! > -0.1 && z! > -2 * CELL));
+    assert.ok(bodies.every((id) => rigidBody.isSleeping(physics.world, id)));
+
+    // Whoever walks into them pushes them along.
+    world.set(MoveInput, { y: 1 });
+    advance(5);
+    world.set(MoveInput, { y: 0 });
+    const moved = ([x, , z]: number[], i: number) =>
+      Math.hypot(x! - after[i]![0]!, z! - after[i]![2]!);
+    assert.ok(places().some((place, i) => moved(place, i) > 0.3));
+
+    teleport([40 * CHUNK_SIZE, 0, 0], 0);
+    advance(1 / 60);
     assert.equal(world.query(DynamicCollider).length, 0);
+    assert.equal(world.query(CartPile).length, 0);
     assert.ok(bodies.every((id) => !rigidBody.exists(physics.world, id)));
+  } finally {
+    world.destroy();
+  }
+});
+
+await test('the idle actor stops to watch the heap come down and then finds a way out', async () => {
+  const world = createWorld(await createPhysics(), 47);
+  try {
+    world.get(Idle)!.seed = 47;
+    let now = 0;
+    const step = () => runSchedule(world, (now += 1000 / 60));
+    step();
+    // From the far end of the room, too far off to set it going.
+    playerActions(world).teleport([-CELL - 0.9, 0, -2 * CELL + 3], Math.PI / 2);
+    const player = world.queryFirst(IsPlayer)!;
+    const { room } = world.get(FloorPlan)!.at(-6, -2);
+    const pile = world.queryFirst(CartPile)!;
+    let watched = 0;
+    let left = false;
+    for (let i = 0; i < 60 * 60 && !left; i++) {
+      step();
+      const [x, , z] = player.get(Transform)!.position;
+      const { x: px, z: pz, time } = pile.get(CartPile)!;
+      const toward = Math.atan2(x - px, z - pz);
+      if (time >= 0 && time < 6 && Math.cos(player.get(Look)!.yaw - toward) > 0.9) watched += 1 / 60;
+      left = world.get(FloorPlan)!.at(Math.floor(x / CELL), Math.floor(z / CELL)).room !== room;
+    }
+    assert.ok(watched > 4);
+    assert.ok(left);
   } finally {
     world.destroy();
   }

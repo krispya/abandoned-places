@@ -39,7 +39,7 @@ export const createColliders = system((world) => {
 const position: Vec3 = [0, 0, 0];
 const rotation: Quat = [0, 0, 0, 1];
 
-/** Character contact wakes a body. Stop stepping once everything has come to rest. */
+/** Whatever touches a body wakes it. Stop stepping once everything has come to rest. */
 export const updateDynamics = system((world) => {
   world.query(R(Global(Physics, Time))).each(({ world: physics }, { delta }) => {
     if (delta <= 0 || !getNumActiveBodies(physics)) return;

@@ -49,6 +49,7 @@ import {
 import {
   Bedroom,
   BedroomDoor,
+  CartPile,
   DoorCycle,
   Outage,
   Chroma,
@@ -309,6 +310,8 @@ export const levelActions = createActions((world) => {
         );
         if (isFailing(here.light)) light.add(Flicker({ seed: lightSeed(x, z) }));
       }
+      if (here.props.some((prop) => prop.name === 'shoppingCart'))
+        world.spawn(CartPile({ x: middleX + CELL / 2, z: middleZ - CELL / 2 + 1 }), InChunk(chunk));
       for (const prop of here.props) {
         const rotation = prop.rotation ?? yawOf(prop.yaw ?? 0);
         if (prop.roll && !prop.rotation) quat.rotateZ(rotation, rotation, prop.roll);

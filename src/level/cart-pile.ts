@@ -2,7 +2,7 @@ import type { Quat } from 'math';
 
 // Piled in Tumble against a wall, with temporary supports for the overhang.
 // Metres from the join between two wall panels, then the wheel frame's
-// orientation. Loading a chunk never has to simulate the fall.
+// orientation. Without the supports it cannot stand: see `dropCarts` in systems.ts.
 export const cartPile: [number, number, number, Quat][] = [
   [0.724014, 0.465091, 0.850953, [0.33413, 0.637651, -0.592591, 0.361379]],
   [0.511617, 0.4644, 1.318303, [0.540665, 0.449341, -0.413278, 0.578771]],

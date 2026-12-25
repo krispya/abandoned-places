@@ -36,13 +36,15 @@ Click, touch the screen, move or look to take over where they are. After you've 
 
 The director responds to the rooms and the lights. Tension slows the walk and sharpens turns. Interest draws the character closer to objects and holds their gaze. Mystery encourages detours and longer looks into adjoining spaces. Fear interrupts an inspection. If it persists, the actor can break into a run on clear ground, slow for corners and catch their breath. The repeating bare rooms build fear on their own.
 
+The director can also pick out a point of interest. The more interest there is, the longer the actor watches it and the sooner they look back. Above 0.6 they stop for it, and at full interest they never look away. When a lamp or a heap of shopping carts starts to fall nearby, the director points to it until it has come down.
+
 During development, try a cue in the browser console while the character is exploring. Each value runs from 0 to 1. This cue raises tension and mystery for 12 seconds while interest follows the scene.
 
 ```js
 game.direct({ tension: 0.9, mystery: 0.8 }, 12)
 ```
 
-Try `game.direct({ fear: 1 }, 8)` for a sustained scare. Use `game.direction()` to read the current values. Each cue replaces the last. Omit the duration to hold a cue or call `game.direct()` to release it. In a headless world the same commands are available through `directorActions(world).direct` and `world.get(Direction)`.
+Try `game.direct({ fear: 1 }, 8)` for a sustained scare. Use `game.direct({ point: { x: 2, y: 1, z: -4 } }, 10)` to have a place in the maze watched, in metres. It holds full interest unless the cue also gives `interest`, and only counts while it is in view. Use `game.direction()` to read the current values. Each cue replaces the last. Omit the duration to hold a cue or call `game.direct()` to release it. In a headless world the same commands are available through `directorActions(world).direct` and `world.get(Direction)`.
 
 ## Sound
 

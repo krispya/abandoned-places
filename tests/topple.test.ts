@@ -2,6 +2,7 @@
 import { strict as assert } from 'node:assert';
 import { test } from 'node:test';
 import { quat, type Quat } from 'math';
+import { Direction } from '../src/director/traits.ts';
 import { chairsOf, lampsOf } from '../src/level/lamps.ts';
 import { CELL, cellAt, createMaze } from '../src/level/maze.ts';
 import { FloorLamp, Topple } from '../src/level/traits.ts';
@@ -147,8 +148,14 @@ await test('a lamp waits until somebody comes in and looks its way', async () =>
         .filter((e) => Math.hypot(e.get(Topple)!.x - found.x, e.get(Topple)!.z - found.z) < 0.1);
     assert.equal(lamps().length, 1);
     assert.equal(lamps()[0]!.get(Topple)!.time, -1);
+    assert.equal(world.get(Direction)!.point, undefined);
     teleport([found.x, 0, found.far], 0);
-    advance(60 * 12);
+    advance(60 * 3);
+    const { point, interest } = world.get(Direction)!;
+    assert.ok(point && Math.hypot(point.x - found.x, point.z - found.z) < 1.6);
+    assert.ok(interest > 0.95, 'the director wants it watched');
+    advance(60 * 9);
+    assert.equal(world.get(Direction)!.point, undefined);
     const lying = lamps()[0]!;
     assert.ok(lying.get(Topple)!.landed);
     assert.ok(lying.get(Transform)!.position[1] > 0.1, 'its foot is on edge');

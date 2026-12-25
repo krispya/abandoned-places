@@ -22,6 +22,8 @@ export type Focus = {
   side: number;
   /** How fast to go to the stop, next to a usual walk. */
   gait?: number;
+  /** The director's point of interest rather than something they noticed themselves. */
+  directed?: boolean;
 };
 
 // Aim at the part worth seeing, measured up the model's own axis. A lamp may
@@ -214,6 +216,47 @@ export function survey(
   };
 }
 
+/**
+ * Keep an eye on the director's point of interest while it is in view. The more interest, the
+ * longer each look and the sooner the next. Past a certain point they stop for it, turning round
+ * if they have to, and at full interest they do not look away.
+ */
+function attend(
+  walk: Walk,
+  eye: Position,
+  yaw: number,
+  roll: () => number,
+  { point, interest }: Direction
+) {
+  const { probes, seen, lookTime } = walk;
+  const rapt = interest > 0.6;
+  let focus = walk.focus?.directed ? walk.focus : undefined;
+  if (focus && focus.age >= focus.duration) {
+    focus = walk.focus = undefined;
+    walk.nextWatch = lookTime + (interest > 0.9 ? 0 : 8 * (1 - interest));
+  }
+  if (
+    !point ||
+    lookTime < walk.nextWatch ||
+    (!focus && !rapt && Math.cos(bearing(eye, point) - yaw) < 0.22) ||
+    !probes.overlooks([eye.x, eye.y, eye.z], [point.x, point.y, point.z])
+  ) {
+    if (focus) walk.focus = undefined;
+    return;
+  }
+  if (!focus) {
+    const side = roll() < 0.5 ? -1 : 1;
+    focus = walk.focus = { point, duration: 0, age: 0, side, directed: true };
+    // It has had its look. Afterwards, something else can catch their eye.
+    if (!seen.some((other) => distance(other, point) < 1)) seen.push(point);
+    if (seen.length > 8) seen.shift();
+  }
+  focus.point = point;
+  focus.duration = 2 + 4 * interest;
+  focus.stop = rapt ? { x: eye.x, z: eye.z } : undefined;
+  walk.nextLook = walk.nextGlance = lookTime + 3;
+}
+
 /** Follow a moving subject until the glance ends or something blocks it. */
 export function lookAround(
   world: World,
@@ -227,6 +270,7 @@ export function lookAround(
   // A slower opening look should leave the same pause before the next one.
   walk.lookTime += delta;
   const elapsed = walk.lookTime;
+  attend(walk, eye, yaw, roll, direction);
   if (elapsed >= walk.nextLook && !walk.focus) {
     walk.focus = notice(world, walk, eye, yaw, roll, direction, elapsed >= walk.nextGlance);
     // Let a new sight catch the eye between the less frequent looks down side aisles.
@@ -239,6 +283,7 @@ export function lookAround(
   const focus = walk.focus;
   if (!focus) return;
   focus.age += delta;
+  if (focus.directed) return focus;
   const { subject } = focus;
   const gone = subject && !subject.entity.isAlive();
   const point = subject && !gone ? target(subject)! : focus.point;

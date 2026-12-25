@@ -30,6 +30,8 @@ export type PhysicsContext = {
   gravity: Vec3;
   /** Hits everything, for the character's sweeps. */
   everything: ReturnType<typeof filter.create>;
+  /** Passes over the bodies that can be pushed out of the way. */
+  lasting: ReturnType<typeof filter.create>;
   characterSettings: ReturnType<typeof kcc.createDefaultUpdateSettings>;
 };
 
@@ -59,11 +61,15 @@ export async function createPhysics(wasm?: InitOptions['wasm']): Promise<Physics
   characterSettings.walkStairsStepUp = [0, 0.2, 0];
   characterSettings.stickToFloorStepDown = [0, -0.25, 0];
 
+  const lasting = filter.create(world);
+  filter.disableObjectLayer(lasting, world, moving);
+
   return {
     world,
     layers: { moving, fixed },
     gravity,
     everything: filter.create(world),
+    lasting,
     characterSettings,
   };
 }
@@ -94,7 +100,7 @@ export type DynamicShape = {
   boxes: { center: Vec3; halfExtents: Vec3 }[];
 };
 
-/** Keep the authored pose until something touches the object. */
+/** Keep the authored pose until something touches or wakes the object. */
 export function createDynamicBody(
   physics: PhysicsContext,
   position: Vec3,
@@ -122,6 +128,11 @@ export function createDynamicBody(
   releaseShape(shape);
   rigidBody.sleep(physics.world, body);
   return body;
+}
+
+/** Leaves a body that kept its authored pose to gravity. */
+export function wakeBody(physics: PhysicsContext, body: number) {
+  rigidBody.wake(physics.world, body);
 }
 
 /** A static mesh of triangles, given in world space. Returns the id of its body. */
@@ -156,7 +167,8 @@ export function createCharacter(
   const standingCapsule = capsule.create({ halfHeightOfCylinder: halfHeight, radius: shape.radius });
   const standing = transformed.create({ shape: standingCapsule, position: [0, shape.height / 2, 0] });
   const character = kcc.create(
-    { shape: standing, maxSlopeAngle: (45 * Math.PI) / 180 },
+    // A firm shove, enough to plough through a few loose shopping carts.
+    { shape: standing, maxSlopeAngle: (45 * Math.PI) / 180, maxStrength: 400 },
     position,
     [0, 0, 0, 1]
   );

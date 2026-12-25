@@ -14,8 +14,8 @@ import {
   doorAhead,
   openFraction,
 } from './bedroom.ts';
-import { placeCharacter } from '../physics/context.ts';
-import { BoxCollider, Character, Physics } from '../physics/traits.ts';
+import { placeCharacter, wakeBody } from '../physics/context.ts';
+import { BoxCollider, Character, DynamicCollider, Physics, RigidBody } from '../physics/traits.ts';
 import { IsPlayer, Look, Stature, Velocity } from '../player/traits.ts';
 import { Transform } from '../spatial/traits.ts';
 import { Time } from '../time/traits.ts';
@@ -29,6 +29,7 @@ import { forgottenAt } from './forgotten.ts';
 import {
   Bedroom,
   BedroomDoor,
+  CartPile,
   InChunk,
   DoorStop,
   Stepped,
@@ -522,6 +523,35 @@ export const updatePassage = system((world) => {
 const _foot: [number, number, number] = [0, 0, 0];
 const _turned = quat.create();
 
+/** The inside of a room in metres, a shoulder's breadth off its walls. */
+function insideOf({ x, z, width, length }: Room) {
+  return {
+    minX: x * CELL + 0.45,
+    maxX: (x + width) * CELL - 0.45,
+    minZ: z * CELL + 0.45,
+    maxZ: (z + length) * CELL - 0.45,
+  };
+}
+
+/** Whether somebody in the same room, this near and facing its way, sees it. Nobody should miss a fall. */
+function watched(
+  bounds: ReturnType<typeof insideOf>,
+  at: { x: number; z: number },
+  px: number,
+  pz: number,
+  yaw: number,
+  near: number,
+  far: number
+) {
+  const dx = at.x - px;
+  const dz = at.z - pz;
+  const distance = Math.hypot(dx, dz);
+  if (distance > far || distance < near) return false;
+  if (px < bounds.minX || px > bounds.maxX || pz < bounds.minZ || pz > bounds.maxZ) return false;
+  // Forward is -Z at a yaw of zero.
+  return -(dx * Math.sin(yaw) + dz * Math.cos(yaw)) / distance >= 0.6;
+}
+
 /** Waits for somebody to walk in and see the lamp, then lets it fall and roll. */
 export const toppleLamps = system((world) => {
   world
@@ -531,21 +561,9 @@ export const toppleLamps = system((world) => {
       const pz = position.$2;
       world.query(Transform, Topple).each((transform, lamp) => {
         if (lamp.time < 0) {
-          const dx = lamp.x - px;
-          const dz = lamp.z - pz;
-          const distance = Math.hypot(dx, dz);
-          if (distance > 14 || distance < 1.5) return;
           const { room } = plan.at(Math.floor(lamp.x / CELL), Math.floor(lamp.z / CELL));
-          const bounds = {
-            minX: room.x * CELL + 0.45,
-            maxX: (room.x + room.width) * CELL - 0.45,
-            minZ: room.z * CELL + 0.45,
-            maxZ: (room.z + room.length) * CELL - 0.45,
-          };
-          const inside = px > bounds.minX && px < bounds.maxX && pz > bounds.minZ && pz < bounds.maxZ;
-          // Forward is -Z at a yaw of zero. Nobody should miss it.
-          const seen = -(dx * Math.sin(look.yaw) + dz * Math.cos(look.yaw)) / distance;
-          if (!inside || seen < 0.6) return;
+          const bounds = insideOf(room);
+          if (!watched(bounds, lamp, px, pz, look.yaw, 1.5, 14)) return;
           const fall = chooseFall(
             lamp.x,
             lamp.z,
@@ -566,6 +584,27 @@ export const toppleLamps = system((world) => {
         poseTopple(lamp, _foot, _turned);
         transform.position.write(_foot);
         transform.rotation.write(_turned);
+      });
+    });
+});
+
+/** Waits for somebody to walk in and see the heap of carts, then lets go of it. */
+export const dropCarts = system((world) => {
+  world
+    .query(R(Transform, Look, Global(FloorPlan, Physics, Time)), IsPlayer)
+    .each(({ position }, look, plan, physics, { delta }) => {
+      world.query(CartPile, Self).each((pile, entity) => {
+        if (pile.time >= 0) {
+          pile.time += delta;
+          return;
+        }
+        const { room } = plan.at(Math.floor(pile.x / CELL), Math.floor(pile.z / CELL));
+        if (!watched(insideOf(room), pile, position.$0, position.$2, look.yaw, 0, 9)) return;
+        pile.time = 0;
+        const chunk = entity.targetFor(InChunk)!;
+        world.query(R(RigidBody), DynamicCollider, InChunk(chunk)).each((body) => {
+          wakeBody(physics, body.id);
+        });
       });
     });
 });
