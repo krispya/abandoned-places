@@ -9,7 +9,7 @@ import { IsActive, View } from '../src/camera/traits.ts';
 import { Dream } from '../src/dream/traits.ts';
 import { buildChunkMesh } from '../src/frontends/webgpu/geometry.ts';
 import { VERTEX_FLOATS } from '../src/frontends/webgpu/gpu.ts';
-import { CUT, CUTS, fallAt, sectionAt } from '../src/frontends/webgpu/shaft.ts';
+import { CUT, CUTS, fallAt, lean, sectionAt, START } from '../src/frontends/webgpu/shaft.ts';
 import { Guidance, LookInput, MoveInput } from '../src/input/traits.ts';
 import { materialId } from '../src/level/catalog.ts';
 import { CELL, WALL_THICKNESS, cellAt, createMaze } from '../src/level/maze.ts';
@@ -61,7 +61,7 @@ await test('the chute cuts both office surfaces and has no metal casing', () => 
   assert.ok(!batches.some((b) => b.material === materialId('metal')));
 });
 
-await test('the fall has a clear way and a clear view down, and nothing shows through the sides', () => {
+await test('the slide has a clear way and a clear view down, and nothing shows through the sides', () => {
   const { points } = shaftFaces();
   assert.ok(points.every((p) => p.every(Number.isFinite)));
   const edge1 = vec3.create();
@@ -91,40 +91,44 @@ await test('the fall has a clear way and a clear view down, and nothing shows th
   }
   function eye(h: number): vec3.Vec3 {
     const [x, z] = fallAt(h);
-    return [x, SHAFT.ceiling + h, z];
+    return lean([x, SHAFT.ceiling + h, z]);
   }
 
-  const top = SHAFT.height + SHAFT.bank.y - SHAFT.ceiling;
-  const start = eye(top);
-  assert.ok(CUTS.length > 8 && CUTS.every((cut) => cut.h < top));
-  for (const floor of [1, 1.2, 1.3])
-    assert.equal(reach(start, [floor - start[0], -start[1], 1.7 - start[2]], true), Infinity);
+  const start = eye(START);
+  const end: vec3.Vec3 = [SHAFT.bank.x, SHAFT.bank.y, SHAFT.bank.z];
+  assert.ok(vec3.distance(eye(START - SHAFT.length), end) < 0.001);
+  assert.ok(CUTS.length > 8 && CUTS.every((cut) => cut.h < START));
+  // The light at the bottom is in plain view from the top.
+  assert.equal(reach(start, vec3.subtract(vec3.create(), end, start), true), Infinity);
   const step = 0.5;
-  for (let h = top; h > 2; h -= step) {
+  for (let h = START; h > 2; h -= step) {
     const here = eye(h);
-    const next = eye(h - step);
-    assert.ok(
-      reach(here, [next[0] - here[0], -step, next[2] - here[2]], true) > 1,
-      `the way is blocked below ${h.toFixed(1)} m`
-    );
+    const ahead = vec3.subtract(vec3.create(), eye(h - step), here);
+    assert.ok(reach(here, ahead, true) > 1, `the way is blocked below ${h.toFixed(1)} m`);
+    const [across, over] = fallAt(h);
     for (let i = 0; i < 48; i++) {
       const [x, z] = sectionAt(h, i);
-      assert.ok(Math.hypot(x - here[0], z - here[2]) > 0.25);
+      assert.ok(Math.hypot(x - across, z - over) > 0.25);
     }
-    // Sideways and up there is only the shaft. The office is out of sight from here.
+    // To the sides and back up there is only the shaft. The office is out of sight from here.
     for (let i = 0; i < 40; i++) {
       const a = i * 2.39996 + h;
       const y = -0.3 + (0.55 * i) / 40;
       const level = Math.sqrt(1 - y * y);
+      const side = lean([
+        across + level * Math.cos(a),
+        SHAFT.ceiling + h + y,
+        over + level * Math.sin(a),
+      ]);
       assert.ok(
-        reach(here, [level * Math.cos(a), y, level * Math.sin(a)]) < Infinity,
+        reach(here, vec3.subtract(vec3.create(), side, here)) < Infinity,
         `a gap shows from ${h.toFixed(1)} m`
       );
     }
   }
 });
 
-await test('it is black until the light appears, and the fall starts with it', async (t) => {
+await test('it is black until the light appears, and the slide starts with it', async (t) => {
   const { world, at } = await opening(t);
   const wake = () => world.get(Dream)!.wake;
   const start = at(0);
@@ -136,11 +140,13 @@ await test('it is black until the light appears, and the fall starts with it', a
   assert.equal(wake(), 1);
 });
 
-await test('the bank deflects the fall through the torn corner without a camera cut', async (t) => {
+await test('the last wall throws the slide out through the torn corner without a camera cut', async (t) => {
   const { world, camera, at } = await opening(t);
   const start = at(DARK);
-  const down = vec3.transformQuat(vec3.create(), [0, 0, -1], camera.get(View)!.rotation);
-  assert.ok(down[1] < -0.98);
+  // Head first, looking down a slope that drops further than it goes along.
+  const ahead = vec3.transformQuat(vec3.create(), [0, 0, -1], camera.get(View)!.rotation);
+  const slope = [-Math.sin(SHAFT.lean), -Math.cos(SHAFT.lean), 0] as const;
+  assert.ok(vec3.dot(ahead, slope) > 0.98 && ahead[1] < ahead[0]);
   const halfway = at((DARK + BANK_HIT) / 2);
   const x = () => camera.get(View)!.position[0];
   const before = at(BANK_HIT - 0.1);
@@ -150,7 +156,7 @@ await test('the bank deflects the fall through the torn corner without a camera 
   assert.ok(halfway - bank > 2 * (start - halfway));
   assert.ok(Math.abs(bank - SHAFT.bank.y) < 0.001);
   const deflected = at(BANK_HIT + 0.1);
-  assert.ok(contact > approach && x() < approach);
+  assert.ok(contact - x() < (approach - contact) / 2);
   assert.ok(bank - deflected < (before - bank) / 3);
   const lip = at(EXIT - 0.001);
   const office = at(EXIT + 0.001);
@@ -229,7 +235,7 @@ await test('left alone, the actor looks slowly round the first room and gathers 
 });
 
 await test('a dazed head comes round in separate turns with a rest between them', async (t) => {
-  const { world, player, at } = await opening(t);
+  const { player, at } = await opening(t);
   // From the rest on hands and knees, before the head comes up.
   let now = IMPACT + 4;
   at(now);

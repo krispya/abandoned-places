@@ -1,4 +1,4 @@
-import { BANK_HIT, DARK, DRIFT, GRAVITY, SHAFT } from '../../arrival/config.ts';
+import { DRIFT, SHAFT } from '../../arrival/config.ts';
 import type { MaterialName, Vector } from '../../level/catalog.ts';
 import type { Surface } from './bevels.ts';
 import { VERTEX_FLOATS } from './gpu.ts';
@@ -27,7 +27,7 @@ export const Kind = {
 } as const;
 type Kind = (typeof Kind)[keyof typeof Kind];
 
-const { center, ceiling, bank, height } = SHAFT;
+const { center, ceiling, bank, foot, length } = SHAFT;
 /** Points round the passage, with one at each corner. */
 const N = 48;
 const SIDE = N / 4;
@@ -40,7 +40,7 @@ const TILE = 0.022;
 type Hung = (points: Vector[], run: [number, number], front: Vector, back: Vector) => void;
 
 type Cut = {
-  /** Metres from the office ceiling to the upper face of the wall. */
+  /** Metres up the passage from the office ceiling to the upper face of the wall. */
   h: number;
   /** Studs run along x, or along z. */
   along: 'x' | 'z';
@@ -53,22 +53,26 @@ type Cut = {
 
 // The walls the passage was cut through, from the last to the first.
 export const CUTS: readonly Cut[] = [
-  { h: 2.55, along: 'z', depth: 0.11, build: 'studs', tilt: [0.16, 0.05] },
-  { h: 4.0, along: 'x', depth: 0.09, build: 'lath', tilt: [-0.12, 0.1] },
-  { h: 5.7, along: 'z', depth: 0.11, build: 'studs', tilt: [0.08, -0.14] },
-  { h: 6.35, along: 'x', depth: 0.09, build: 'studs', tilt: [0.1, -0.12] },
-  { h: 8.2, along: 'z', depth: 0.2, build: 'solid', tilt: [-0.15, 0.04] },
-  { h: 9.9, along: 'x', depth: 0.11, build: 'studs', tilt: [0.13, 0.12] },
-  { h: 11.6, along: 'z', depth: 0.09, build: 'lath', tilt: [-0.06, -0.15] },
-  { h: 12.3, along: 'x', depth: 0.11, build: 'studs', tilt: [-0.1, -0.1] },
-  { h: 14.2, along: 'x', depth: 0.2, build: 'solid', tilt: [0.15, 0.07] },
-  { h: 15.9, along: 'z', depth: 0.11, build: 'studs', tilt: [-0.12, 0.13] },
-  { h: 17.3, along: 'x', depth: 0.09, build: 'lath', tilt: [0.08, 0.1] },
-  { h: 18.6, along: 'z', depth: 0.11, build: 'studs', tilt: [-0.14, -0.06] },
+  { h: 2.5, along: 'z', depth: 0.11, build: 'studs', tilt: [0.16, 0.05] },
+  { h: 3.75, along: 'x', depth: 0.09, build: 'lath', tilt: [-0.12, 0.1] },
+  { h: 5.15, along: 'z', depth: 0.11, build: 'studs', tilt: [0.08, -0.14] },
+  { h: 5.75, along: 'x', depth: 0.09, build: 'studs', tilt: [0.1, -0.12] },
+  { h: 7.4, along: 'z', depth: 0.2, build: 'solid', tilt: [-0.15, 0.04] },
+  { h: 8.8, along: 'x', depth: 0.11, build: 'studs', tilt: [0.13, 0.12] },
+  { h: 10.2, along: 'z', depth: 0.09, build: 'lath', tilt: [-0.06, -0.15] },
+  { h: 10.85, along: 'x', depth: 0.11, build: 'studs', tilt: [-0.1, -0.1] },
+  { h: 12.4, along: 'x', depth: 0.2, build: 'solid', tilt: [0.15, 0.07] },
+  { h: 13.8, along: 'z', depth: 0.11, build: 'studs', tilt: [-0.12, 0.13] },
+  { h: 15.0, along: 'x', depth: 0.09, build: 'lath', tilt: [0.08, 0.1] },
+  { h: 16.1, along: 'z', depth: 0.11, build: 'studs', tilt: [-0.14, -0.06] },
 ];
-const TOP = 20.6;
-/** Where the floor starts to come round under the fall. */
-const SLIDE = 2.1;
+const TOP = 18;
+/** Over this much of it the passage folds from the hole in the ceiling to its slant. */
+const FOLD = 1.05;
+/** Where it has opened out from the hole to its full size. */
+const FULL = 1.6;
+/** From the floor of the passage to its ceiling. */
+const HEIGHT = 1.74;
 // The room behind the office starts just past this.
 const BACK = 2.31;
 
@@ -78,34 +82,47 @@ function hash(i: number) {
 }
 const mix = (a: number, b: number, t: number) => a + (b - a) * t;
 
-/** Where the fall is, seen from above, on its way past a height over the ceiling. */
-export function fallAt(h: number): Point {
-  const remaining = Math.min(height, h - (bank.y - ceiling));
-  if (remaining <= 0) return [bank.x, bank.z];
-  const bend = DARK + Math.sqrt((2 * (height - remaining)) / GRAVITY) - BANK_HIT;
-  return [bank.x + DRIFT.x * bend, bank.z + DRIFT.z * bend];
+/**
+ * The passage is worked out standing straight up from the ceiling, then leaned over. It turns
+ * about the edge of the hole at the foot of its floor, so the floor is one straight slope.
+ */
+export function lean([x, y, z]: Vector): Vector {
+  const h = y - ceiling;
+  const across = foot - x;
+  const turn = SHAFT.lean * Math.min(1, Math.max(0, (h - TILE) / (FOLD - TILE)));
+  const along = Math.max(0, h - FOLD);
+  return [
+    foot - across * Math.cos(turn) + along * Math.sin(SHAFT.lean),
+    ceiling + Math.min(h, TILE) + across * Math.sin(turn) + along * Math.cos(SHAFT.lean),
+    z,
+  ];
 }
 
-/**
- * A point round the passage at one height, seen from above: a corridor's width across and a room's
- * height from its floor to its ceiling. It leaves room for the fall, and a clear line down to
- * the light.
- */
+/** How far up the passage the slide hits the last wall, and how far over the floor it is. */
+const hit = (() => {
+  const [x, y] = [bank.x - foot, bank.y - ceiling - TILE];
+  const [s, c] = [Math.sin(SHAFT.lean), Math.cos(SHAFT.lean)];
+  return { h: FOLD + x * s + y * c, over: y * s - x * c };
+})();
+/** How far up the passage the slide starts. */
+export const START = hit.h + length;
+
+/** Where the slide goes through the passage before it is leaned over. */
+export function fallAt(h: number): Point {
+  const remaining = Math.min(1, Math.max(0, (h - hit.h) / length));
+  return [foot - hit.over, bank.z - DRIFT * remaining];
+}
+
+/** A point round the passage: a corridor from floor to ceiling, with clear sight down to the light. */
 export function sectionAt(h: number, i: number): Point {
-  const top = height + bank.y - ceiling;
-  const [fx, fz] = fallAt(h);
-  const [sx, sz] = fallAt(top);
-  const t = Math.min(1, h / top);
-  const lx = mix(center, sx, t);
-  const lz = mix(1.8, sz, t);
   const a = (2 * Math.PI * i) / N;
   const c = Math.cos(a);
   const s = Math.sin(a);
   const k = 1 / Math.max(Math.abs(c), Math.abs(s));
   // The boards have bowed. Nothing in here is quite straight any more.
   const bow = 0.03 * Math.sin(3 * a + 1.1 * h) + 0.02 * Math.sin(5 * a - 1.7 * h + 2);
-  const x = (fx + lx) / 2 + c * k * (Math.abs(fx - lx) / 2 + 0.52 + bow);
-  const z = (fz + lz) / 2 + s * k * (Math.abs(fz - lz) / 2 + 0.48 + bow);
+  const x = foot - 0.06 - HEIGHT / 2 + c * k * (HEIGHT / 2 + bow);
+  const z = 1.74 + s * k * (0.54 + bow);
   return [x, Math.min(BACK - 0.02, z)];
 }
 
@@ -143,18 +160,19 @@ function crossing(ring: readonly Point[], along: 'x' | 'z', at: number) {
 }
 
 /**
- * A corridor that goes the wrong way: straight down, with its floor on one side and its ceiling on
- * the other. It was cut through every wall it met. At the end its floor comes round under the
- * fall, and it breaks out through the corner of the office.
+ * A corridor that goes the wrong way: down, at a steep slant, floor and ceiling and all. It was cut
+ * through every wall it met, and at the end it breaks out through the corner of the office.
  */
 export function buildShaft(polygon: Polygon, surface: (name: MaterialName) => Surface, wall: number) {
   // Only one side of a face is drawn: the one that can be seen from `from`, or without it the one
   // from which the points go round to the left.
-  function sheet(kind: Kind, points: Vector[], at: Coordinates[], from?: Vector) {
+  let place = lean;
+  function sheet(kind: Kind, flat: Vector[], at: Coordinates[], from?: Vector) {
+    const points = flat.map(place);
     const coordinates = at.map(([u, v, open]): Coordinates => [u + kind * BAND, v, open]);
     if (!from) return polygon('shaft', points, coordinates);
-    const [a, b, c] = points as [Vector, Vector, Vector];
-    const last = points.at(-1)!;
+    const [a, b, c] = flat as [Vector, Vector, Vector];
+    const last = flat.at(-1)!;
     const [ax, ay, az] = [c[0] - a[0], c[1] - a[1], c[2] - a[2]];
     const [bx, by, bz] = [last[0] - b[0], last[1] - b[1], last[2] - b[2]];
     const facing =
@@ -327,7 +345,7 @@ export function buildShaft(polygon: Polygon, surface: (name: MaterialName) => Su
   // The outline of the way out, taken in the same directions as the end of the passage.
   const { rim } = outline;
   const middle = centreOf(rim, 0);
-  const end = Array.from({ length: N }, (_, i) => sectionAt(SLIDE, i));
+  const end = Array.from({ length: N }, (_, i) => sectionAt(FULL, i));
   const exit = end.map((p): Point => {
     const want = angle(p, centreOf(end, 0));
     const turn = (q: Point) => {
@@ -343,11 +361,10 @@ export function buildShaft(polygon: Polygon, surface: (name: MaterialName) => Su
     }
     throw new Error('The way out does not go all the way round.');
   });
-  // Straight down until the last wall, then in along a curve that flattens towards the room.
+  // The same all the way down to the last wall. From there it narrows to the hole.
   function sideAt(h: number, i: number): Point {
-    const p = sectionAt(Math.max(h, bank.y - ceiling), i);
-    if (h >= SLIDE) return p;
-    const t = 1 - (1 - Math.max(0, h - TILE) / (SLIDE - TILE)) ** 1.4;
+    const p = sectionAt(h, i);
+    const t = Math.min(1, Math.max(0, h - TILE) / (FULL - TILE));
     return [mix(exit[i]![0], p[0], t), mix(exit[i]![1], p[1], t)];
   }
 
@@ -361,6 +378,7 @@ export function buildShaft(polygon: Polygon, surface: (name: MaterialName) => Su
       const [x, z] = sideAt(h, n);
       return [x, ceiling + h, z];
     };
+    const leaned = (i: number, k: number) => lean(at(i, k));
     for (const [side, kind] of [Kind.carpet, Kind.wall, Kind.tiles, Kind.wall].entries()) {
       const first = side * SIDE - SIDE / 2;
       const start = vertices.length / VERTEX_FLOATS;
@@ -368,8 +386,14 @@ export function buildShaft(polygon: Polygon, surface: (name: MaterialName) => Su
         const [a, b] = [at(first, k), at(first + SIDE, k)];
         for (let j = 0; j <= SIDE; j++) {
           const p = at(first + j, k);
-          const [l, r] = [at(first + Math.max(0, j - 1), k), at(first + Math.min(SIDE, j + 1), k)];
-          const [c, d] = [at(first + j, Math.max(0, k - 1)), at(first + j, Math.min(rows, k + 1))];
+          const [l, r] = [
+            leaned(first + Math.max(0, j - 1), k),
+            leaned(first + Math.min(SIDE, j + 1), k),
+          ];
+          const [c, d] = [
+            leaned(first + j, Math.max(0, k - 1)),
+            leaned(first + j, Math.min(rows, k + 1)),
+          ];
           const across = [r[0] - l[0], r[1] - l[1], r[2] - l[2]] as const;
           const up = [d[0] - c[0], d[1] - c[1], d[2] - c[2]] as const;
           const n = [
@@ -385,7 +409,7 @@ export function buildShaft(polygon: Polygon, surface: (name: MaterialName) => Su
             kind === Kind.wall
               ? Math.hypot(p[0] - from[0], p[2] - from[2])
               : p[2] - (a[2] + b[2]) / 2;
-          vertices.push(...p, n[0] * open, n[1] * open, n[2] * open);
+          vertices.push(...lean(p), n[0] * open, n[1] * open, n[2] * open);
           vertices.push((p[1] + kind * BAND) / tile, v / tile);
         }
       }
@@ -591,6 +615,8 @@ export function buildShaft(polygon: Polygon, surface: (name: MaterialName) => Su
     from
   );
 
+  // The hole itself is square to the room.
+  place = (p) => p;
   buildMouth({ polygon, sheet, timber, strip }, wall, outline);
 }
 
