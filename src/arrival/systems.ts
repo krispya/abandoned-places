@@ -5,7 +5,7 @@ import { Dream } from '../dream/traits.ts';
 import { MoveInput } from '../input/traits.ts';
 import { IsPlayer, Look } from '../player/traits.ts';
 import { Time } from '../time/traits.ts';
-import { DROP_SPEED, BANK_HIT, GRAVITY, IMPACT, SHAFT } from './config.ts';
+import { BANK_HIT, DARK, DRIFT, DROP_SPEED, GRAVITY, IMPACT, SHAFT } from './config.ts';
 import { Arrival } from './traits.ts';
 
 function ease(start: number, end: number, t: number) {
@@ -42,27 +42,30 @@ export const frameArrival = system((world) => {
   const look = world.queryFirst(IsPlayer)!.get(Look)!;
   const hit = age - IMPACT;
   const wake = 1 - ease(-0.02, 0.065, hit) * (1 - ease(0.21, 0.87, hit));
-  world.set(Dream, { wake });
+  // Nothing at first. Then the light at the bottom, and the sides as the eye finds them.
+  const light = Math.min(1, Math.max(0, (age - DARK) / 0.8));
+  world.set(Dream, { wake: wake * light });
 
   let pitch: number, roll: number, yaw: number;
-  const bend = age - BANK_HIT;
+  const bend = Math.max(DARK, age) - BANK_HIT;
   if (bend < 0) {
     // Drift diagonally toward the papered bank. The nearer shoulder sees
     // the slope rising across the line of travel before the body hits it.
-    const speed = height / BANK_HIT - (GRAVITY * BANK_HIT) / 2;
-    const remaining = height - age * (speed + (GRAVITY * age) / 2);
+    const fallen = (GRAVITY * (bend + BANK_HIT - DARK) ** 2) / 2;
     const approach = ease(-0.5, 0, bend);
     const drift = 1 - approach;
     vec3.set(
       position,
-      bank.x + 1.09 * bend + drift * 0.08 * Math.sin(4.8 * age),
-      bank.y + remaining,
-      bank.z + 0.59 * bend + drift * 0.06 * Math.cos(6.3 * age)
+      bank.x + DRIFT.x * bend + drift * 0.08 * Math.sin(4.8 * bend + 1.7),
+      bank.y + height - fallen,
+      bank.z + DRIFT.z * bend + drift * 0.06 * Math.cos(6.3 * bend + 4.2)
     );
     pitch =
-      -1.52 + drift * (0.05 * Math.sin(4.2 * age) + 0.07 * Math.tanh(look.pitch)) + 0.17 * approach;
+      -1.52 +
+      drift * (0.05 * Math.sin(4.2 * bend + 0.7) + 0.07 * Math.tanh(look.pitch)) +
+      0.17 * approach;
     yaw = 0.14 + 0.42 * approach;
-    roll = -0.28 + 0.17 * Math.sin(3.8 * age) + 0.36 * age + 0.09 * Math.tanh(look.yaw) * drift;
+    roll = 0.32 + 0.17 * Math.sin(3.8 * bend) + 0.36 * bend + 0.09 * Math.tanh(look.yaw) * drift;
   } else {
     // The slope takes the downward speed and throws us sideways. Travel
     // through the opening and down to the carpet on the same ballistic arc.

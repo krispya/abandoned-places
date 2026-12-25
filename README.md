@@ -2,7 +2,7 @@
 
 [Play Abandoned Places](https://krispya.github.io/abandoned-places/) in a browser with WebGPU, on a computer or a phone.
 
-You begin in free fall. Click or tap during the descent to hear the air rush past and the landing. Once you hit the carpet, look around or hold a movement control to get up sooner.
+You begin in the dark. A light appears far below and you fall towards it, down an office corridor that was built standing on its end. Click or tap during the descent to hear the air rush past and the landing. Once you hit the carpet, look around or hold a movement control to get up sooner.
 
 Click to take control. Move with WASD or the arrow keys, look with the mouse, and hold Shift to sprint. Press Escape to release the mouse.
 

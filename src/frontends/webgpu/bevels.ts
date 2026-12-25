@@ -2,7 +2,7 @@ import { DOOR_HEIGHT, DOOR_WIDTH } from '../../level/maze.ts';
 import { VERTEX_FLOATS } from './gpu.ts';
 
 // The vertex and index lists are shared with the flat faces of the chunk.
-type Surface = {
+export type Surface = {
   vertices: number[];
   group: number[];
   tile: number;

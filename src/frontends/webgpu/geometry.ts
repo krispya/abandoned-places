@@ -20,7 +20,7 @@ import {
 import type { ChunkPlan } from '../../level/traits.ts';
 import { CASING, doorFrame, type Joins, Sides, upright } from './bevels.ts';
 import { VERTEX_FLOATS } from './gpu.ts';
-import { buildShaft, CUT } from './shaft.ts';
+import { buildShaft, type Coordinates, CUT } from './shaft.ts';
 import type { Wall } from './visibility.ts';
 
 const WALL_RADIUS = 0.008;
@@ -50,7 +50,7 @@ export function buildChunkMesh(
     groups.set(id, group);
     return { vertices, group, tile: tileOf(id), folded };
   }
-  function polygon(name: MaterialName, points: Vector[], acrossPaper?: number[]) {
+  function polygon(name: MaterialName, points: Vector[], coordinates?: Coordinates[]) {
     const { group, tile } = surface(name);
     const idx = vertices.length / VERTEX_FLOATS;
     const down = vec3.subtract(vec3.create(), points[1]!, points[0]!);
@@ -59,9 +59,19 @@ export function buildChunkMesh(
     vec3.normalize(normal, normal);
     for (const [i, p] of points.entries()) {
       // Continue the carpet from the landing. The riser has vertical grain.
-      const u = acrossPaper?.[i] ?? (normal[1] ? p[0] : p[0] * normal[2] - p[2] * normal[0]);
-      const v = acrossPaper || !normal[1] ? -p[1] : name === 'ceiling' ? -p[2] : p[2];
-      vertices.push(...p, ...normal, u / tile, v / tile);
+      const own = coordinates?.[i];
+      const u = own?.[0] ?? (normal[1] ? p[0] : p[0] * normal[2] - p[2] * normal[0]);
+      const v = own?.[1] ?? (!normal[1] ? -p[1] : name === 'ceiling' ? -p[2] : p[2]);
+      // In the shaft a normal is only as long as the light that gets to it.
+      const open = own?.[2] ?? 1;
+      vertices.push(
+        ...p,
+        normal[0]! * open,
+        normal[1]! * open,
+        normal[2]! * open,
+        u / tile,
+        v / tile
+      );
     }
     floorIndices(group, idx, points.length);
   }
@@ -255,7 +265,7 @@ export function buildChunkMesh(
       for (const sign of [-1, 1]) side(sign * (width + jamb), jamb);
       wallSection(paper, x, z, width, t, Sides.north | Sides.south, base, drop);
       face(paper, [x, (height + base) / 2, z + t], 2, 1, width, (height - base) / 2);
-      buildShaft(polygon, z - t);
+      buildShaft(polygon, surface, z - t);
     } else if (edge === Edge.wall) side(0, half + t);
     else {
       // The casing hides the end of the trim. Only the frame has faces
@@ -299,6 +309,8 @@ export function buildChunkMesh(
     const sign = (there || Infinity) > (here || Infinity) ? 1 : -1;
     face(open ? 'ceiling' : 'wallpaper', [x, (low + top) / 2, z], axis, sign, half, (top - low) / 2);
   }
+  // Drawn first, because on the way down it hides nearly all of the room.
+  if (torn) surface('shaft');
   plan.cells.forEach((cell, i) => {
     const x = (cx * CHUNK_CELLS + (i % CHUNK_CELLS) + 0.5) * CELL;
     const z = (cz * CHUNK_CELLS + Math.floor(i / CHUNK_CELLS) + 0.5) * CELL;

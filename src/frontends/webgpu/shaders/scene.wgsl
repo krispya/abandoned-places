@@ -440,9 +440,6 @@ fn fs(in: VertexOut, @builtin(front_facing) front: bool) -> SceneOutput {
   }
   let uv = in.uv + roll;
   let colorSample = textureSampleGrad(colorTexture, surfaceSampler, uv, dx, dy);
-  if (material.detail.x == 12.0) {
-    return sceneOutput(in, shaftLight(in.worldPos, in.normal, metres, colorSample.rgb));
-  }
   // Leaves are cards with the leaf painted on
   if (material.detail.w > 0.5 && colorSample.a * material.tint.a < 0.4) {
     discard;

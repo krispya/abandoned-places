@@ -1,4 +1,5 @@
 import { SHAFT } from '../../../arrival/config.ts';
+import { BAND } from '../shaft.ts';
 import bedroom from './bedroom.wgsl?raw';
 import common from './common.wgsl?raw';
 import domeCommon from './dome/common.wgsl?raw';
@@ -31,7 +32,9 @@ import volume from './volume.wgsl?raw';
 export const scene = [
   common,
   surfaces,
+  `const SHAFT_CENTER: f32 = ${SHAFT.center};`,
   `const SHAFT_CEILING: f32 = ${SHAFT.ceiling};`,
+  `const SHAFT_BAND: f32 = ${BAND};`,
   shaft,
   bedroom,
   forgetting,

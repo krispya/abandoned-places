@@ -85,6 +85,7 @@ const BLOOM_LEVELS = 5;
 const COMPOSITE = BLOOM_LEVELS * 2 - 1;
 const MOTE_GRID = 5;
 const MOTES_PER_CELL = 16;
+const SHAFT = materialId('shaft');
 
 const JITTER_OFFSET = 56;
 const CHROMA_OFFSET = 60;
@@ -218,6 +219,8 @@ export type RendererContext = {
   bindFrame: () => GPUBindGroup;
   pipelines: {
     static: GPURenderPipeline;
+    /** The passage the walk begins in. Nothing else in the level is drawn with it. */
+    shaft: GPURenderPipeline;
     dynamic: GPURenderPipeline;
     sky: GPURenderPipeline;
     motes: GPURenderPipeline;
@@ -343,7 +346,7 @@ export async function createRenderer(
     HALL_COLUMN,
     SURFACE_CACHE: Number(!!quality.surfaceCache),
   };
-  const scenePipeline = (singleSided: boolean) =>
+  const scenePipeline = (singleSided: boolean, entryPoint = 'fs') =>
     device.createRenderPipeline({
       layout: device.createPipelineLayout({ bindGroupLayouts: [frameLayout, materialLayout] }),
       vertex: {
@@ -354,7 +357,7 @@ export async function createRenderer(
       },
       fragment: {
         module: sceneModule,
-        entryPoint: 'fs',
+        entryPoint,
         constants: {
           ...surfaceConstants,
           WING_SPAN: SPAN,
@@ -507,6 +510,7 @@ export async function createRenderer(
     bindFrame,
     pipelines: {
       static: scenePipeline(true),
+      shaft: scenePipeline(true, 'fsShaft'),
       dynamic: scenePipeline(false),
       sky: device.createRenderPipeline({
         layout: device.createPipelineLayout({ bindGroupLayouts: [frameLayout, materialLayout] }),
@@ -1237,8 +1241,10 @@ export function drawFrame(renderer: RendererContext, world: World) {
     pass.setVertexBuffer(0, mesh.vertexBuffer);
     pass.setIndexBuffer(mesh.indexBuffer, 'uint32');
     for (const batch of mesh.batches) {
+      if (batch.material === SHAFT) pass.setPipeline(pipelines.shaft);
       pass.setBindGroup(1, renderer.materials[batch.material]!.bindGroup);
       pass.drawIndexed(batch.indexCount, 1, batch.firstIndex);
+      if (batch.material === SHAFT) pass.setPipeline(pipelines.static);
     }
   }
   pass.setPipeline(pipelines.dynamic);
