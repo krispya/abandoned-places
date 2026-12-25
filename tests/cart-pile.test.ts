@@ -14,7 +14,7 @@ import { MODELS } from '../src/level/catalog.ts';
 import { CELL, cellAt, CHUNK_SIZE, createMaze, Edge } from '../src/level/maze.ts';
 import { CartPile, FloorPlan } from '../src/level/traits.ts';
 import { createPhysics } from '../src/physics/context.ts';
-import { DynamicCollider, RigidBody } from '../src/physics/traits.ts';
+import { DynamicCollider, Motion, RigidBody } from '../src/physics/traits.ts';
 import { playerActions } from '../src/player/actions.ts';
 import { IsPlayer, Look } from '../src/player/traits.ts';
 import { runSchedule } from '../src/schedule.ts';
@@ -97,10 +97,17 @@ await test('the heap stands until it is seen, comes down by itself and unloads t
     assert.equal(bodies.length, cartPile.length);
     assert.ok(bodies.every((id) => rigidBody.isSleeping(physics.world, id)));
     assert.equal(pile.get(CartPile)!.time, -1);
+    const knocks = () => carts.map((e) => e.get(Motion)!.knock);
+    assert.ok(knocks().every((knock) => knock === 0));
 
     const before = places();
     teleport(spot, Math.PI / 2);
-    advance(1);
+    let hardest = 0;
+    for (let i = 0; i < 60; i++) {
+      advance(1 / 60);
+      hardest = Math.max(hardest, ...knocks());
+    }
+    assert.ok(hardest > 1, 'some land hard');
     const { point, interest } = world.get(Direction)!;
     assert.ok(point && Math.abs(point.x - pile.get(CartPile)!.x) < 0.01 && interest > 0.8);
     advance(11);
@@ -109,6 +116,7 @@ await test('the heap stands until it is seen, comes down by itself and unloads t
     assert.ok(after.filter(([, y], i) => before[i]![1]! - y! > 2).length > 5);
     assert.ok(after.every(([, y, z]) => y! > -0.1 && z! > -2 * CELL));
     assert.ok(bodies.every((id) => rigidBody.isSleeping(physics.world, id)));
+    assert.ok(knocks().every((knock) => knock < 0.01));
 
     // Whoever walks into them pushes them along.
     world.set(MoveInput, { y: 1 });

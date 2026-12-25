@@ -1,6 +1,7 @@
 import type { Site } from '../../level/layout.ts';
 import { createAnnouncements, type Announcements } from './announcements.ts';
 import { createRoomSound } from './acoustics.ts';
+import type { Carts } from './carts.ts';
 import type { Footsteps } from './footsteps.ts';
 
 export type Hum = {
@@ -24,6 +25,8 @@ export type AudioRig = {
   hums: Hum[] | null;
   /** Footfalls already played. */
   steps?: number;
+  /** The voices of shopping carts, while any are moving. */
+  carts?: Carts;
   airGain: GainNode;
   rain?: Promise<AudioBuffer | null>;
   home?: { source?: AudioBufferSourceNode; taps?: GainNode };

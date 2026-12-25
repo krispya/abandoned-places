@@ -17,6 +17,7 @@ import {
   RectLight,
   Revelation,
 } from '../../level/traits.ts';
+import { Motion } from '../../physics/traits.ts';
 import { Gait, IsPlayer } from '../../player/traits.ts';
 import { Transform } from '../../spatial/traits.ts';
 import { Time } from '../../time/traits.ts';
@@ -24,6 +25,7 @@ import { hearBedroom, leaveBedroom, loadRain } from './bedroom.ts';
 import { announce } from './announcements.ts';
 import { playImpact } from './arrival.ts';
 import { roomSound } from './acoustics.ts';
+import { hearCarts, type CartMotion } from './carts.ts';
 import { playStep, selectFloor } from './footsteps.ts';
 import { createHum, playStrike } from './rig.ts';
 import { Audio } from './traits.ts';
@@ -132,6 +134,20 @@ export const playFootsteps = system((world) => {
       playStep(rig, gait.amount, rig.steps % 2 === 0);
     }
   });
+});
+
+/** The carts are the only things loose enough to be knocked about. */
+export const playCarts = system((world) => {
+  const rig = world.get(Audio);
+  const { delta } = world.get(Time)!;
+  if (rig?.context.state !== 'running' || delta <= 0) return;
+  const moving: CartMotion[] = [];
+  world.query(R(Transform, Motion)).each(({ position }, { velocity, spin, knock, support }) => {
+    const [x, y, z] = position.read();
+    const speed = Math.hypot(velocity.$0, velocity.$1, velocity.$2);
+    moving.push({ x, y, z, speed, spin, knock, support });
+  });
+  hearCarts(rig, moving, delta);
 });
 
 /** The station that can be heard once the place has begun to forget. */

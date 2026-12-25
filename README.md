@@ -56,6 +56,8 @@ Audio starts on the first click or tap. On iPhones with audio session support, t
 
 `carpet.mp3` and `linoleum.mp3` in `public/assets/audio` each contain six walking takes and four heavier takes in 300 ms slots. They were trimmed, filtered and levelled from [mlsulli's carpet footsteps](https://freesound.org/people/mlsulli/sounds/234855/) and SpliceSound's sneakers on tile at a [slow pace](https://freesound.org/people/SpliceSound/sounds/170506/) and a [run](https://freesound.org/people/SpliceSound/sounds/170505/). All three recordings are [CC0](https://creativecommons.org/publicdomain/zero/1.0/).
 
+The shopping carts are synthesized as they move. Every knock the physics gives one sends a burst of noise through a set of short, uneven resonances tuned like welded wire, brighter the harder it was. Dragging one along the carpet hums through the same wires, loose parts chatter, and a caster left in the air ticks to a stop.
+
 The station announcements are spoken by [Piper](https://github.com/OHF-Voice/piper1-gpl)'s `en_US-ljspeech-medium` voice, trained on the public-domain LJ Speech recordings, and made with `scripts/announcements.py`.
 
 Each maze has one television, usually one wing beyond the office. Follow the sound to the next opening. It fades over the last 16 metres of its 48-metre path through the maze. The signal gets clearer as you round each corner.

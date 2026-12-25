@@ -1,6 +1,7 @@
 import { system } from 'koota';
 import {
   playAnnouncements,
+  playCarts,
   playFootsteps,
   updateRoom,
   updateHums,
@@ -23,6 +24,7 @@ const steps = [
   updateListener,
   updateRoom,
   updateHums,
+  playCarts,
   playFootsteps,
   playAnnouncements,
   updateTelevision,
