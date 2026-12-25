@@ -3,13 +3,14 @@ import { strict as assert } from 'node:assert';
 import { test, type TestContext } from 'node:test';
 import { vec3 } from 'math';
 import { Idle } from '../src/actor/traits.ts';
-import { BANK_HIT, DARK, EXIT, IMPACT, SHAFT } from '../src/arrival/config.ts';
+import { DARK, SHAFT } from '../src/arrival/config.ts';
+import { EXIT, IMPACT, KNOCKS, ride } from '../src/arrival/ride.ts';
 import { Arrival } from '../src/arrival/traits.ts';
 import { IsActive, View } from '../src/camera/traits.ts';
 import { Dream } from '../src/dream/traits.ts';
 import { buildChunkMesh } from '../src/frontends/webgpu/geometry.ts';
 import { VERTEX_FLOATS } from '../src/frontends/webgpu/gpu.ts';
-import { CUT, CUTS, fallAt, lean, sectionAt, START } from '../src/frontends/webgpu/shaft.ts';
+import { CUT } from '../src/frontends/webgpu/shaft.ts';
 import { Guidance, LookInput, MoveInput } from '../src/input/traits.ts';
 import { materialId } from '../src/level/catalog.ts';
 import { CELL, WALL_THICKNESS, cellAt, createMaze } from '../src/level/maze.ts';
@@ -90,41 +91,39 @@ await test('the slide has a clear way and a clear view down, and nothing shows t
     }
     return nearest;
   }
-  function eye(h: number): vec3.Vec3 {
-    const [x, z] = fallAt(h);
-    return lean([x, SHAFT.ceiling + h, z]);
-  }
+  const along: vec3.Vec3 = [Math.sin(SHAFT.lean), Math.cos(SHAFT.lean), 0];
+  const over: vec3.Vec3 = [-along[1], along[0], 0];
+  const here = vec3.create();
+  const next = vec3.create();
 
-  const start = eye(START);
-  const end: vec3.Vec3 = [SHAFT.bank.x, SHAFT.bank.y, SHAFT.bank.z];
-  assert.ok(vec3.distance(eye(START - SHAFT.length), end) < 0.001);
-  assert.ok(CUTS.length > 8 && CUTS.every((cut) => cut.h < START));
   // The light at the bottom is in plain view from the top.
-  assert.equal(reach(start, vec3.subtract(vec3.create(), end, start), true), Infinity);
-  const step = 0.5;
-  for (let h = START; h > 2; h -= step) {
-    const here = eye(h);
-    const ahead = vec3.subtract(vec3.create(), eye(h - step), here);
-    assert.ok(reach(here, ahead, true) > 1, `the way is blocked below ${h.toFixed(1)} m`);
-    const [across, over] = fallAt(h);
-    for (let i = 0; i < 48; i++) {
-      const [x, z] = sectionAt(h, i);
-      assert.ok(Math.hypot(x - across, z - over) > 0.25);
+  ride(here, DARK);
+  ride(next, EXIT);
+  assert.equal(reach(here, vec3.subtract(next, next, here), true), Infinity);
+  const step = 0.05;
+  for (let age = DARK; age < IMPACT; age += step) {
+    ride(here, age);
+    ride(next, age + step);
+    const label = `${(age - DARK).toFixed(2)} s down`;
+    if (vec3.distance(here, next) > 0.001) {
+      const way = vec3.subtract(vec3.create(), next, here);
+      assert.ok(reach(here, way, true) > 1, `the way is blocked ${label}`);
     }
-    // To the sides and back up there is only the shaft. The office is out of sight from here.
-    for (let i = 0; i < 40; i++) {
-      const a = i * 2.39996 + h;
-      const y = -0.3 + (0.55 * i) / 40;
+    for (let i = 0; i < 80; i++) {
+      const y = -1 + (2 * (i + 0.5)) / 80;
       const level = Math.sqrt(1 - y * y);
-      const side = lean([
-        across + level * Math.cos(a),
-        SHAFT.ceiling + h + y,
-        over + level * Math.sin(a),
-      ]);
-      assert.ok(
-        reach(here, vec3.subtract(vec3.create(), side, here)) < Infinity,
-        `a gap shows from ${h.toFixed(1)} m`
-      );
+      const [c, s] = [level * Math.cos(i * 2.39996 + age), level * Math.sin(i * 2.39996 + age)];
+      const side: vec3.Vec3 = [
+        c * over[0] + y * along[0],
+        c * over[1] + y * along[1],
+        c * over[2] + s,
+      ];
+      const room = reach(here, side);
+      assert.ok(room > 0.15, `too close to the side ${label}`);
+      // To the sides and back up there is only the shaft. The office is out of sight from here.
+      if (y > -0.3 && age < KNOCKS.at(-1)!.at) {
+        assert.ok(room < Infinity, `a gap shows ${label}`);
+      }
     }
   }
 });
@@ -141,28 +140,39 @@ await test('it is black until the light appears, and the slide starts with it', 
   assert.equal(wake(), 1);
 });
 
-await test('the last wall throws the slide out through the torn corner without a camera cut', async (t) => {
+await test('the slide is knocked from side to side, then drops out of the hole in one fall', async (t) => {
   const { world, camera, at } = await opening(t);
-  const start = at(DARK);
+  at(DARK);
   // Head first, looking down a slope that drops further than it goes along.
-  const ahead = vec3.transformQuat(vec3.create(), [0, 0, -1], camera.get(View)!.rotation);
-  const slope = [-Math.sin(SHAFT.lean), -Math.cos(SHAFT.lean), 0] as const;
-  assert.ok(vec3.dot(ahead, slope) > 0.98 && ahead[1] < ahead[0]);
-  const halfway = at((DARK + BANK_HIT) / 2);
-  const x = () => camera.get(View)!.position[0];
-  const before = at(BANK_HIT - 0.1);
-  const approach = x();
-  const bank = at(BANK_HIT);
-  const contact = x();
-  assert.ok(halfway - bank > 2 * (start - halfway));
-  assert.ok(Math.abs(bank - SHAFT.bank.y) < 0.001);
-  const deflected = at(BANK_HIT + 0.1);
-  assert.ok(contact - x() < (approach - contact) / 2);
-  assert.ok(bank - deflected < (before - bank) / 3);
+  const slope: vec3.Vec3 = [-Math.sin(SHAFT.lean), -Math.cos(SHAFT.lean), 0];
+  const ahead = () => vec3.transformQuat(vec3.create(), [0, 0, -1], camera.get(View)!.rotation);
+  assert.ok(vec3.dot(ahead(), slope) > 0.98 && ahead()[1] < ahead()[0]);
+
+  /** Where it is and how fast it is going. */
+  function moving(age: number) {
+    const [from, to] = [ride(vec3.create(), age - 0.001), ride(vec3.create(), age + 0.001)];
+    return { from, to, speed: vec3.scale(vec3.create(), vec3.subtract(to, to, from), 500) };
+  }
+  assert.ok(KNOCKS.length >= 4 && KNOCKS.at(-1)!.at < EXIT);
+  for (const { at: time } of KNOCKS) {
+    const [before, after] = [moving(time - 0.002).speed, moving(time + 0.002).speed];
+    // Each knock takes some of the speed and changes the direction, and none of them stops it.
+    assert.ok(vec3.length(after) < vec3.length(before));
+    assert.ok(vec3.dot(after, slope) > 3 && vec3.distance(before, after) > 2);
+    at(time);
+    assert.ok(vec3.dot(ahead(), slope) > 0.8);
+  }
+  // From the last one down to the carpet nothing touches it.
+  let [x, y] = [0, 0];
+  for (let age = KNOCKS.at(-1)!.at + 0.05; age < IMPACT - 0.05; age += 0.05) {
+    const { speed } = moving(age);
+    if (y) assert.ok(Math.abs(speed[0] - x) < 0.01 && Math.abs(y - speed[1] - 9.81 * 0.05) < 0.01);
+    [x, y] = [speed[0], speed[1]];
+  }
   const lip = at(EXIT - 0.001);
   const office = at(EXIT + 0.001);
-  assert.ok(lip > SHAFT.ceiling && office < SHAFT.ceiling && lip - office < 0.02);
-  assert.ok(camera.get(View)!.position[2] > 1.5);
+  assert.ok(lip > SHAFT.ceiling && office < SHAFT.ceiling && lip - office < 0.05);
+  assert.ok(Math.abs(camera.get(View)!.position[0] - SHAFT.center) < CUT.width / 2);
   assert.ok(!world.has(Guidance));
 });
 
@@ -186,11 +196,10 @@ await test('the actor recovers on the carpet, gets up in their own time and look
     at((now += 0.05));
   }
   const [x, y, z, dx, dy, dz] = gaze as [number, number, number, number, number, number];
-  // Where the gaze meets the papered wall is inside the hole.
-  const distance = (wall - z) / dz;
-  const height = y + distance * dy;
+  // Where the gaze meets the ceiling or the papered wall is inside the hole.
+  const distance = Math.min((wall - z) / dz, dy > 0 ? (SHAFT.ceiling - y) / dy : Infinity);
   assert.ok(distance > 0 && Math.abs(x + distance * dx - SHAFT.center) < CUT.width / 2);
-  assert.ok(height > SHAFT.ceiling - 0.6 && height < SHAFT.ceiling + 0.4);
+  assert.ok(z + distance * dz > 1.35 && y + distance * dy > SHAFT.ceiling - 0.6);
   const { steps } = player.get(Gait)!;
   at(now + 20);
   assert.ok(player.get(Gait)!.steps > steps + 8);

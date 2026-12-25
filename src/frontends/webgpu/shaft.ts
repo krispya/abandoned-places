@@ -1,4 +1,4 @@
-import { DRIFT, SHAFT } from '../../arrival/config.ts';
+import { SHAFT } from '../../arrival/config.ts';
 import type { MaterialName, Vector } from '../../level/catalog.ts';
 import type { Surface } from './bevels.ts';
 import { VERTEX_FLOATS } from './gpu.ts';
@@ -27,7 +27,7 @@ export const Kind = {
 } as const;
 type Kind = (typeof Kind)[keyof typeof Kind];
 
-const { center, ceiling, bank, foot, length } = SHAFT;
+const { center, ceiling, foot } = SHAFT;
 /** Points round the passage, with one at each corner. */
 const N = 48;
 const SIDE = N / 4;
@@ -86,7 +86,7 @@ const mix = (a: number, b: number, t: number) => a + (b - a) * t;
  * The passage is worked out standing straight up from the ceiling, then leaned over. It turns
  * about the edge of the hole at the foot of its floor, so the floor is one straight slope.
  */
-export function lean([x, y, z]: Vector): Vector {
+function lean([x, y, z]: Vector): Vector {
   const h = y - ceiling;
   const across = foot - x;
   const turn = SHAFT.lean * Math.min(1, Math.max(0, (h - TILE) / (FOLD - TILE)));
@@ -98,23 +98,8 @@ export function lean([x, y, z]: Vector): Vector {
   ];
 }
 
-/** How far up the passage the slide hits the last wall, and how far over the floor it is. */
-const hit = (() => {
-  const [x, y] = [bank.x - foot, bank.y - ceiling - TILE];
-  const [s, c] = [Math.sin(SHAFT.lean), Math.cos(SHAFT.lean)];
-  return { h: FOLD + x * s + y * c, over: y * s - x * c };
-})();
-/** How far up the passage the slide starts. */
-export const START = hit.h + length;
-
-/** Where the slide goes through the passage before it is leaned over. */
-export function fallAt(h: number): Point {
-  const remaining = Math.min(1, Math.max(0, (h - hit.h) / length));
-  return [foot - hit.over, bank.z - DRIFT * remaining];
-}
-
 /** A point round the passage: a corridor from floor to ceiling, with clear sight down to the light. */
-export function sectionAt(h: number, i: number): Point {
+function sectionAt(h: number, i: number): Point {
   const a = (2 * Math.PI * i) / N;
   const c = Math.cos(a);
   const s = Math.sin(a);

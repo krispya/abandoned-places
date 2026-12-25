@@ -1,6 +1,6 @@
 import { Global, R, Self, system } from 'koota';
 import { vec3 } from 'math';
-import { EXIT, BANK_HIT, IMPACT } from '../../arrival/config.ts';
+import { EXIT, IMPACT, KNOCKS } from '../../arrival/ride.ts';
 import { Arrival } from '../../arrival/traits.ts';
 import { IsActive, View } from '../../camera/traits.ts';
 import { Dream } from '../../dream/traits.ts';
@@ -62,7 +62,9 @@ export const updateListener = system((world) => {
   const hit = fall ? fall.age - IMPACT : -1;
   if (fall) {
     const before = fall.age - world.get(Time)!.delta;
-    if (before < BANK_HIT && fall.age >= BANK_HIT) playImpact(rig, 'paper');
+    for (const { at, against, weight } of KNOCKS) {
+      if (before < at && fall.age >= at) playImpact(rig, against, 0.6 * weight);
+    }
     if (before < IMPACT && fall.age >= IMPACT) playImpact(rig, 'carpet');
   }
   rig.master.gain.setTargetAtTime(fall ? 0.9 : wake * 0.9, currentTime, 0.1);
@@ -182,8 +184,7 @@ export const updateRoom = system((world) => {
     const rush =
       age === undefined
         ? 0
-        : Math.min(1, age / BANK_HIT) ** 2 *
-          Math.max(0, Math.min(1, (EXIT - age) / (EXIT - BANK_HIT)));
+        : Math.min(1, age / (EXIT - 0.36)) ** 2 * Math.max(0, Math.min(1, (EXIT - age) / 0.36));
     rig.wind.gain.setTargetAtTime(wind + 1.1 * rush, now, age === undefined ? 0.65 : 0.046);
     rig.draft.gain.setTargetAtTime(
       0.075 + (age === undefined ? (breath - 1) * 0.38 : 0.5 * rush),

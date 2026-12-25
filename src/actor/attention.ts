@@ -179,7 +179,7 @@ export function survey(
     const p = target(subject)!;
     const turn = side * wrap(bearing(eye, p) - yaw);
     const cost = turn - 0.12 * subject.priority;
-    if (turn < 0.7 || cost >= least || distance(eye, p) < 1.2) return;
+    if (turn < 0.5 || cost >= least || distance(eye, p) < 1.2) return;
     if (Math.abs(wrap(bearing(eye, p) - bearing(eye, door))) < 0.45) return;
     if (walk.seen.some((other) => distance(other, p) < 1)) return;
     if (!visible(walk, eye, p, subject)) return;
