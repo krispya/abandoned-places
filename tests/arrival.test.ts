@@ -13,24 +13,25 @@ import { CUT, CUTS, fallAt, lean, sectionAt, START } from '../src/frontends/webg
 import { Guidance, LookInput, MoveInput } from '../src/input/traits.ts';
 import { materialId } from '../src/level/catalog.ts';
 import { CELL, WALL_THICKNESS, cellAt, createMaze } from '../src/level/maze.ts';
-import { DoorCycle } from '../src/level/traits.ts';
+import { DoorCycle, FloorPlan } from '../src/level/traits.ts';
 import { createPhysics } from '../src/physics/context.ts';
 import { Gait, IsPlayer, Look } from '../src/player/traits.ts';
 import { runSchedule } from '../src/schedule.ts';
 import { Transform } from '../src/spatial/traits.ts';
 import { createWorld, startInShaft } from '../src/world.ts';
 
-async function opening(t: TestContext) {
+async function opening(t: TestContext, seed = 47) {
   const world = createWorld(await createPhysics(), 47);
   t.after(() => world.destroy());
-  world.get(Idle)!.seed = 47;
+  world.get(Idle)!.seed = seed;
   startInShaft(world);
   const player = world.queryFirst(IsPlayer)!;
   const camera = world.queryFirst(IsActive)!;
   let now = 0;
   runSchedule(world, now);
   function at(seconds: number) {
-    while (now < seconds * 1000) {
+    // A sliver of a step left by rounding would take the speed out of a walk.
+    while (now < seconds * 1000 - 0.001) {
       now = Math.min(seconds * 1000, now + 25);
       runSchedule(world, now);
     }
@@ -175,85 +176,101 @@ await test('the actor recovers on the carpet, gets up in their own time and look
   assert.ok(at(IMPACT + 5) > 0.5 && world.has(Arrival));
   assert.equal(world.get(DoorCycle)!.remaining, 4.25);
   assert.ok(at(IMPACT + 8) > 1.5 && !world.has(Arrival));
-  at(IMPACT + 20.5);
-  const view = camera.get(View)!;
-  const back = vec3.transformQuat(vec3.create(), [0, 0, -1], view.rotation);
-  const [x, y, z] = view.position;
+  // They look for what flashed up in the hole.
+  let now = IMPACT + 8;
+  let gaze: number[] = [];
+  while (world.get(Idle)!.walk!.daze!.stage !== 'door') {
+    assert.ok(now < 40, 'never turned to the door');
+    const { position, rotation } = camera.get(View)!;
+    gaze = [...position, ...vec3.transformQuat(vec3.create(), [0, 0, -1], rotation)];
+    at((now += 0.05));
+  }
+  const [x, y, z, dx, dy, dz] = gaze as [number, number, number, number, number, number];
   // Where the gaze meets the papered wall is inside the hole.
-  const distance = (wall - z) / back[2];
-  const height = y + distance * back[1];
-  assert.ok(distance > 0 && Math.abs(x + distance * back[0] - SHAFT.center) < CUT.width / 2);
+  const distance = (wall - z) / dz;
+  const height = y + distance * dy;
+  assert.ok(distance > 0 && Math.abs(x + distance * dx - SHAFT.center) < CUT.width / 2);
   assert.ok(height > SHAFT.ceiling - 0.6 && height < SHAFT.ceiling + 0.4);
-  // Only a step or two so far.
   const { steps } = player.get(Gait)!;
-  assert.ok(steps < 6);
-  at(IMPACT + 35);
-  assert.ok(player.get(Gait)!.steps > steps + 4);
+  at(now + 20);
+  assert.ok(player.get(Gait)!.steps > steps + 8);
 });
 
-await test('left alone, the actor looks slowly round the first room and gathers pace on the way out', async (t) => {
+await test('left alone, the actor wanders the first room and sees the place outside change before leaving', async (t) => {
+  for (const seed of [47, 1, 2, 3, 9, 13]) {
+    const { world, player, at } = await opening(t, seed);
+    const plan = world.get(FloorPlan)!;
+    const door = { x: SHAFT.center, z: -2 * CELL };
+    const place = () => {
+      const [x, , z] = player.get(Transform)!.position;
+      return { x, z };
+    };
+    const toDoor = () => Math.hypot(place().x - door.x, place().z - door.z);
+    let now = IMPACT + 5;
+    at(now);
+    let here = place();
+    let walked = 0;
+    let outside = plan.anteroom;
+    /** How far from the door they were when they saw the place past it change. */
+    let seen = 0;
+    let recoil = 0;
+    const stages: string[] = [];
+    while (world.get(Idle)!.walk!.daze) {
+      assert.ok(now < 45, 'never set out');
+      const { stage } = world.get(Idle)!.walk!.daze!;
+      if (stages.at(-1) !== stage) stages.push(stage);
+      if (stage === 'room' || stage === 'hole')
+        walked += Math.hypot(place().x - here.x, place().z - here.z);
+      here = place();
+      if (plan.anteroom !== outside) {
+        outside = plan.anteroom;
+        const off = Math.atan2(here.x - door.x, here.z - door.z) - player.get(Look)!.yaw;
+        if (!seen && stage === 'door' && Math.cos(off) > 0.9) seen = toDoor();
+      }
+      if (seen) recoil = Math.max(recoil, toDoor() - seen);
+      at((now += 0.05));
+    }
+    assert.ok(walked > 1.2, `${seed} only walked ${walked.toFixed(1)} m`);
+    assert.ok(seen > 0 && seen < 4.8 && recoil > 0.3, `seen from ${seen.toFixed(1)} m`);
+    assert.deepEqual(
+      stages.filter((stage) => stage !== 'hole'),
+      ['room', 'door', 'doubt', 'again']
+    );
+    assert.ok(here.z > door.z + 1);
+    // Slow to set out, and at a usual pace later on.
+    assert.ok(world.get(Idle)!.walk!.settled < 0.05);
+    while (world.get(Idle)!.walk!.settled < 1) {
+      assert.ok(now < 70, 'never settled');
+      at((now += 0.25));
+    }
+  }
+});
+
+await test('a dazed head comes round in separate turns, and quickly only for a flash', async (t) => {
   const { world, player, at } = await opening(t);
-  const place = () => {
-    const [x, , z] = player.get(Transform)!.position;
-    return { x, z };
-  };
-  let now = IMPACT + 5;
-  at(now);
-  const start = place();
-  const looks = new Set<object>();
-  let quickest = 0;
-  let last = player.get(Look)!.yaw;
-  while (world.get(Idle)!.walk!.settled === 0) {
-    assert.ok(now < 40, 'never set out');
-    at((now += 0.25));
-    const focus = world.get(Idle)!.walk!.focus;
-    if (focus) looks.add(focus);
-    const { yaw } = player.get(Look)!;
-    quickest = Math.max(quickest, Math.abs(yaw - last) / 0.25);
-    last = yaw;
-  }
-  assert.equal(looks.size, 3);
-  assert.ok(now > 20 && quickest < 1.1);
-  const { x, z } = place();
-  assert.ok(Math.hypot(x - start.x, z - start.z) < 1.5);
-
-  // The first steps are half as quick as those out of the door.
-  function pace(seconds: number) {
-    const from = place();
-    at((now += seconds));
-    const to = place();
-    return Math.hypot(to.x - from.x, to.z - from.z) / seconds;
-  }
-  const first = pace(5);
-  while (world.get(Idle)!.walk!.settled < 1) {
-    assert.ok(now < 60, 'never settled');
-    at((now += 0.25));
-  }
-  let best = 0;
-  for (let i = 0; i < 6; i++) best = Math.max(best, pace(1));
-  assert.ok(first > 0.02 && best > 2 * first);
-});
-
-await test('a dazed head comes round in separate turns with a rest between them', async (t) => {
-  const { player, at } = await opening(t);
   // From the rest on hands and knees, before the head comes up.
   let now = IMPACT + 4;
   at(now);
   let last = player.get(Look)!.yaw;
   let before = 0;
   let turns = 0;
-  let sharpest = 0;
-  while (now < IMPACT + 21) {
+  let calm = 0;
+  let startled = 0;
+  while (world.get(Idle)!.walk?.daze || now < IMPACT + 5) {
     at((now += 0.05));
     const { yaw } = player.get(Look)!;
     const rate = Math.abs(yaw - last) / 0.05;
-    if (rate >= 0.3 && before < 0.3) turns++;
-    sharpest = Math.max(sharpest, Math.abs(rate - before) / 0.05);
+    const jerk = Math.abs(rate - before) / 0.05;
+    if (world.get(Idle)!.walk?.daze?.stage === 'room') {
+      if (rate >= 0.3 && before < 0.3) turns++;
+      calm = Math.max(calm, jerk);
+    } else startled = Math.max(startled, jerk);
     before = rate;
     last = yaw;
   }
-  assert.ok(turns >= 4 && turns <= 9, `${turns} turns`);
-  assert.ok(sharpest < 4, `${sharpest.toFixed(1)} rad/s²`);
+  assert.ok(turns >= 3 && turns <= 9, `${turns} turns`);
+  assert.ok(calm < 4, `${calm.toFixed(1)} rad/s²`);
+  assert.ok(startled > calm && startled < 14, `${startled.toFixed(1)} rad/s²`);
 });
 
 await test('the player can look from the floor and stand early without walking mid-fall', async (t) => {

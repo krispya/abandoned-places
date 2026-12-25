@@ -2,6 +2,7 @@ import { trait } from 'koota';
 import type { Layout } from '../level/layout.ts';
 import type { Probes } from '../physics/queries.ts';
 import type { Focus } from './attention.ts';
+import type { Daze } from './daze.ts';
 import type { Turn } from './gaze.ts';
 import type { Point } from './route.ts';
 
@@ -24,8 +25,10 @@ export function beginWalk(probes: Probes, here: Point, plan: Layout, first: bool
     nextRoute: 0,
     detourAfter: 0,
     warmup: first ? 0 : 1,
-    /** Looks still to take before leaving the first room: at something to the left (1), to the right (-1) or given. */
-    survey: [] as (1 | -1 | Focus)[],
+    /** Still making sense of the first room, straight after the fall. */
+    daze: undefined as Daze | undefined,
+    /** Seconds since the light past the office door flashed. */
+    flash: Infinity,
     /** From 0, dazed by the fall, to 1, at their usual pace. */
     settled: 1,
     turn: undefined as Turn | undefined,

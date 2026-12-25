@@ -20,6 +20,9 @@ export type Focus = {
   duration: number;
   age: number;
   side: number;
+  /** How fast to go to the stop, next to a usual walk, and how quickly to turn to it. */
+  gait?: number;
+  haste?: number;
 };
 
 // Aim at the part worth seeing, measured up the model's own axis. A lamp may
@@ -156,15 +159,19 @@ function notice(
   return { subject: best, point, stop, offset, duration, age: 0, side };
 }
 
-/** Turn to the next thing on one side, with a slow step towards it. */
-function survey(
+/**
+ * Turn to the next thing on one side and wander off that way, not quite straight at it.
+ * What is by the door goes unnoticed.
+ */
+export function survey(
   world: World,
   walk: Walk,
   eye: Position,
   yaw: number,
   side: 1 | -1,
+  door: Point,
   roll: () => number
-): Focus | undefined {
+): Focus {
   let best: Subject | undefined;
   let least = Infinity;
   world.query(R(Transform, Model), Self).each(({ position }, { id }, entity) => {
@@ -174,21 +181,35 @@ function survey(
     const turn = side * wrap(bearing(eye, p) - yaw);
     const cost = turn - 0.12 * subject.priority;
     if (turn < 0.7 || cost >= least || distance(eye, p) < 1.2) return;
+    if (Math.abs(wrap(bearing(eye, p) - bearing(eye, door))) < 0.45) return;
+    if (walk.seen.some((other) => distance(other, p) < 1)) return;
     if (!visible(walk, eye, p, subject)) return;
     least = cost;
     best = subject;
   });
-  if (!best) return;
-  const point = target(best)!;
-  walk.seen.push(point);
-  const reach = Math.min(0.7, distance(eye, point) - 1.1) / distance(eye, point);
-  const step = { x: eye.x + reach * (point.x - eye.x), z: eye.z + reach * (point.z - eye.z) };
+  // With nothing there, look at the wall.
+  const blank = yaw + side * 1.2;
+  const point = best
+    ? target(best)!
+    : { x: eye.x - 2.5 * Math.sin(blank), y: eye.y - 0.2, z: eye.z - 2.5 * Math.cos(blank) };
+  if (best) walk.seen.push(point);
+  const d = distance(eye, point);
+  const dx = (point.x - eye.x) / d,
+    dz = (point.z - eye.z) / d;
+  const reach = Math.min(1.5, d - 1.2);
+  const wide = 0.35 + 0.4 * roll();
+  let stop: Point = { x: eye.x, z: eye.z };
+  for (const aside of [side * wide, -side * wide, 0]) {
+    const step = { x: eye.x + dx * reach - dz * aside, z: eye.z + dz * reach + dx * aside };
+    if (!clear(walk.probes, eye, step)) continue;
+    stop = step;
+    break;
+  }
   return {
-    subject: best,
     point,
-    stop: clear(walk.probes, eye, step) ? step : eye,
+    stop,
     offset: { yaw: 0, pitch: (roll() - 0.5) * 0.1 },
-    duration: 2.1 + 0.9 * roll(),
+    duration: 1.1 + 0.9 * roll(),
     age: 0,
     side,
   };
@@ -207,15 +228,6 @@ export function lookAround(
   // A slower opening look should leave the same pause before the next one.
   walk.lookTime += delta;
   const elapsed = walk.lookTime;
-  if (walk.survey.length && !walk.focus) {
-    const next = walk.survey.shift()!;
-    walk.focus =
-      typeof next === 'number'
-        ? survey(world, walk, eye, yaw, next, roll)
-        : { ...next, stop: { x: eye.x, z: eye.z } };
-    walk.nextLook = elapsed + (walk.focus?.duration ?? 0) + 2.4;
-    walk.nextGlance = walk.nextLook + 4;
-  }
   if (elapsed >= walk.nextLook && !walk.focus) {
     walk.focus = notice(world, walk, eye, yaw, roll, direction, elapsed >= walk.nextGlance);
     // Let a new sight catch the eye between the less frequent looks down side aisles.

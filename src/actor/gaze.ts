@@ -14,8 +14,21 @@ export type Turn = {
 /** Speed up and slow down as a limb does, with no jerk at either end. */
 const reach = (t: number) => t * t * t * (10 - 15 * t + 6 * t * t);
 
+/** How fast a turn is going, in radians per second. */
+export function turnRate({ yaw, pitch, duration, age }: Turn) {
+  const t = Math.min(1, age / duration);
+  const rate = (30 * t * t * (1 - t) ** 2) / duration;
+  return { yaw: yaw * rate, pitch: pitch * rate };
+}
+
 /** A long way round takes several turns. Arriving, the eyes fall a little short and correct. */
-function nextTurn(yaw: number, pitch: number, settled: number, roll: () => number): Turn {
+function nextTurn(
+  yaw: number,
+  pitch: number,
+  settled: number,
+  haste: number,
+  roll: () => number
+): Turn {
   const size = Math.abs(yaw);
   let part = 1;
   // The shoulders come round too when it is behind them, and that takes each turn further.
@@ -27,11 +40,13 @@ function nextTurn(yaw: number, pitch: number, settled: number, roll: () => numbe
     pitch += 0.11 * (roll() - 0.5);
   }
   const angle = Math.hypot(yaw * part, pitch * part);
+  // Only the way there is hurried, not the look round once there.
+  const hurry = size > 0.35 ? haste : 1;
   return {
     yaw: yaw * part,
     pitch: pitch * part,
-    duration: (0.42 + 1.1 * angle) * (1.4 - 0.55 * settled),
-    pause: (0.08 + 0.4 * roll()) * (1 - 0.6 * settled),
+    duration: ((0.42 + 1.1 * angle) * (1.4 - 0.55 * settled)) / hurry,
+    pause: ((0.08 + 0.4 * roll()) * (1 - 0.6 * settled)) / hurry,
     hold: 0.5 + 0.9 * roll(),
     age: 0,
   };
@@ -43,6 +58,7 @@ export function moveHead(
   yaw: number,
   pitch: number,
   settled: number,
+  haste: number,
   delta: number,
   roll: () => number
 ) {
@@ -51,7 +67,7 @@ export function moveHead(
     const rest = Math.abs(yaw) > 0.35 ? turn.pause : turn.hold;
     if (turn.age >= turn.duration + rest) turn = undefined;
   }
-  turn ??= nextTurn(wrap(yaw), pitch, settled, roll);
+  turn ??= nextTurn(wrap(yaw), pitch, settled, haste, roll);
   const before = Math.min(1, turn.age / turn.duration);
   turn.age += delta;
   const after = Math.min(1, turn.age / turn.duration);
