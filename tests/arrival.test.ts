@@ -139,11 +139,15 @@ await test('it is black until the light appears, and by then the slide is under 
   const wake = () => world.get(Dream)!.wake;
   const start = at(0);
   assert.equal(wake(), 0);
-  assert.ok(at(DARK) < start - 2);
+  assert.ok(at(DARK) < start - 1);
   assert.ok(wake() < 1e-9);
-  at(DARK + 0.2);
-  assert.ok(wake() > 0.1 && wake() < 0.5);
-  at(DARK + 0.7);
+  // Only a speck at first. The sides come out of the dark on the way to it.
+  at(DARK + 0.5);
+  const speck = wake();
+  assert.ok(speck > 0.1 && speck < 0.3);
+  at(DARK + 2);
+  assert.ok(Math.abs(wake() - speck) < 1e-9);
+  at(EXIT);
   assert.equal(wake(), 1);
   // Far enough up for the hole to be a pinprick, and not so far that it is not drawn.
   const [top, hole] = [ride(vec3.create(), 0), ride(vec3.create(), EXIT)];

@@ -12,9 +12,9 @@ export const SHAFT = {
   /** How far it leans over from straight down, in radians. */
   lean: (40 * Math.PI) / 180,
   /** From the hole to where it is closed off, far up. */
-  length: 50,
+  length: 52,
   /** Where the slide ends up on the carpet. */
   landing: { x: -0.1, z: 0.9 },
 };
-/** Seconds of black before the light appears far below. By then the slide is well under way. */
-export const DARK = 0.5;
+/** Seconds of black before the light appears far below. By then the slide is under way. */
+export const DARK = 1;

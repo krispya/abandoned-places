@@ -143,7 +143,9 @@ fn shaftLight(p: vec3f, normal: vec3f, metres: vec2f, scan: vec3f) -> vec3f {
   let far = length(p - frame.cameraPos.xyz);
   let climb = max(0.0, 0.5 * (p.y + frame.cameraPos.y) - SHAFT_CEILING);
   let dust = (1.0 - exp(-0.05 * far)) * 0.02 / (1.0 + 0.12 * climb * climb);
-  return vec3f(1.0, 0.8, 0.47) * (albedo * light * open * 1.5 * exp(-0.075 * far) + dust);
+  // From far up there is only the speck of light. The sides come out of the dark on the way to it.
+  let near = 1.0 - smoothstep(6.0, 19.0, frame.cameraPos.y - SHAFT_CEILING);
+  return near * vec3f(1.0, 0.8, 0.47) * (albedo * light * open * 1.5 * exp(-0.075 * far) + dust);
 }
 
 @fragment

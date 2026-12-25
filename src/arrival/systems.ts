@@ -53,9 +53,11 @@ export const frameArrival = system((world) => {
   const look = world.queryFirst(IsPlayer)!.get(Look)!;
   const hit = age - IMPACT;
   const wake = 1 - ease(-0.02, 0.065, hit) * (1 - ease(0.21, 0.87, hit));
-  // Nothing at first. Then the light at the bottom, and the sides as the eye finds them.
-  const light = Math.min(1, Math.max(0, (age - DARK) / 0.6));
-  world.set(Dream, { wake: wake * light });
+  // Nothing at first, then a speck of light at the bottom.
+  const light = Math.min(1, Math.max(0, (age - DARK) / 0.4));
+  // Film is never quite black. Hold that back as well, until there are sides to see.
+  const open = 0.2 + 0.8 * ease(DARK + 2.1, DARK + 3.3, age);
+  world.set(Dream, { wake: wake * light * open });
 
   const impact = Math.max(0, hit);
   const rebound = Math.exp(-impact * 9) * Math.sin(impact * 24);
@@ -82,7 +84,8 @@ export const frameArrival = system((world) => {
   const flare = 1 - ease(EXIT - 0.96, EXIT + 0.09, age);
   // From the top it has to get through forty metres of haze to be seen at all.
   const away = Math.min(1, Math.max(0, (EXIT - age) / (EXIT - DARK)));
-  world.set(Dream, { breath: world.get(Dream)!.breath * (1 + 9 * flare + 70 * away ** 3) });
+  const glow = (1 + 9 * flare + 70 * away ** 3) / (open * open * (3 - 2 * open));
+  world.set(Dream, { breath: world.get(Dream)!.breath * glow });
   quat.setAxisAngle(rotation, [0, 1, 0], yaw);
   quat.rotateX(rotation, rotation, pitch);
   quat.rotateZ(rotation, rotation, roll);
