@@ -20,9 +20,8 @@ export type Focus = {
   duration: number;
   age: number;
   side: number;
-  /** How fast to go to the stop, next to a usual walk, and how quickly to turn to it. */
+  /** How fast to go to the stop, next to a usual walk. */
   gait?: number;
-  haste?: number;
 };
 
 // Aim at the part worth seeing, measured up the model's own axis. A lamp may
@@ -209,7 +208,7 @@ export function survey(
     point,
     stop,
     offset: { yaw: 0, pitch: (roll() - 0.5) * 0.1 },
-    duration: 1.1 + 0.9 * roll(),
+    duration: 0.9 + 0.7 * roll(),
     age: 0,
     side,
   };
@@ -239,18 +238,11 @@ export function lookAround(
   }
   const focus = walk.focus;
   if (!focus) return;
-  // Dazed, a look only starts to count once the head has come round to it.
-  if (walk.settled < 1 && focus.stop && Math.abs(wrap(bearing(eye, focus.point) - yaw)) > 0.3) {
-    walk.nextLook += delta;
-    walk.nextGlance += delta;
-  } else focus.age += delta;
+  focus.age += delta;
   const { subject } = focus;
   const gone = subject && !subject.entity.isAlive();
   const point = subject && !gone ? target(subject)! : focus.point;
-  // The furniture is laid out again when the place past the office door changes in the dark.
-  // Taking in the first room, keep looking at the spot, where the same thing now stands.
-  const held = gone ? walk.settled < 1 : visible(walk, eye, point, subject);
-  if (held && focus.age < focus.duration) {
+  if (!gone && visible(walk, eye, point, subject) && focus.age < focus.duration) {
     focus.point = point;
     return focus;
   }

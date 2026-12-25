@@ -13,12 +13,11 @@ function ease(start: number, end: number, t: number) {
   return x * x * (3 - 2 * x);
 }
 
-/** Getting up takes three efforts, with a rest on hands and knees and a shorter one on one knee. */
+/** Getting up takes two movements: onto hands and knees and, after a rest there, to their feet. */
 function effort(rise: number) {
-  const hands = Math.exp(-(((rise - 0.37) / 0.045) ** 2));
-  const knee = Math.exp(-(((rise - 0.63) / 0.035) ** 2));
+  const hands = Math.exp(-(((rise - 0.41) / 0.05) ** 2));
   const start = Math.exp(-((rise / 0.05) ** 2));
-  return 1 - 0.93 * hands - 0.85 * knee - 0.94 * start;
+  return 1 - 0.94 * hands - 0.94 * start;
 }
 
 /** Let the player push up early. Left alone, they lie dazed first and take their time getting up. */
@@ -99,10 +98,10 @@ export const frameArrival = system((world) => {
   const winded = ease(0.3, 1.1, hit) * (1 - ease(0.55, 1, rise));
   const shaky = Math.sin(Math.PI * rise) ** 2;
   const breath = Math.sin(2.5 * age);
-  position[1] += 0.011 * winded * breath + 0.012 * shaky * Math.sin(3.7 * age);
-  position[0] += 0.022 * shaky * Math.sin(1.9 * age);
+  position[1] += 0.011 * winded * breath + 0.005 * shaky * Math.sin(3.7 * age);
+  position[0] += 0.01 * shaky * Math.sin(1.9 * age);
   pitch += 0.015 * winded * breath;
-  roll += 0.008 * winded * Math.sin(2.5 * age - 0.8) + 0.035 * shaky * Math.sin(1.9 * age + 0.6);
+  roll += 0.008 * winded * Math.sin(2.5 * age - 0.8) + 0.015 * shaky * Math.sin(1.9 * age + 0.6);
   if (bend < 0) {
     // Head first down the slope, just over the carpet, rattling harder with the speed.
     const run = bend + BANK_HIT - DARK;

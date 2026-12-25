@@ -4,7 +4,7 @@ import { Direction } from '../director/traits.ts';
 import { Activity, Guidance, LookInput, MoveInput } from '../input/traits.ts';
 import { CELL, rand, type Layout } from '../level/layout.ts';
 import { inHome, fromHome, CLOCK, DOOR, WINDOW, REST, YELLOW } from '../level/bedroom.ts';
-import { Bedroom, DoorCycle, FloorPlan, Revelation } from '../level/traits.ts';
+import { Bedroom, FloorPlan, Revelation } from '../level/traits.ts';
 import { createProbes } from '../physics/queries.ts';
 import { Character, Physics } from '../physics/traits.ts';
 import { EYE_UP, NECK_HEIGHT } from '../player/config.ts';
@@ -12,13 +12,12 @@ import { IsPlayer, Look, Stature } from '../player/traits.ts';
 import { Transform } from '../spatial/traits.ts';
 import { Time } from '../time/traits.ts';
 import { lookAround } from './attention.ts';
-import { balk, beginDaze, comeRound, flinch } from './daze.ts';
+import { beginDaze, comeRound, SETTLE_SECONDS } from './daze.ts';
 import { moveHead } from './gaze.ts';
 import { ahead, bearing, clear, distance, followRoute, wrap, type Position } from './route.ts';
 import { beginWalk, FIRST_IDLE_DELAY, Idle, IDLE_DELAY, type Walk } from './traits.ts';
 
 const WARMUP_SECONDS = 2.5;
-const SETTLE_SECONDS = 9;
 
 /** Ease the head into a turn as well as out of it. Rates are in radians per second. */
 function turn(rate: number, error: number, limit: number, dt: number, settled: number) {
@@ -64,11 +63,8 @@ function wander(
   const t = walk.warmup;
   const stride = t * t * (3 - 2 * t);
   // Dazed by the fall, make sense of the room first and be slow to set out.
-  if (!walk.daze && !walk.focus?.stop)
-    walk.settled = Math.min(1, walk.settled + delta / SETTLE_SECONDS);
+  if (!walk.daze) walk.settled = Math.min(1, walk.settled + delta / SETTLE_SECONDS);
   const settled = walk.settled * walk.settled * (3 - 2 * walk.settled);
-  // Until then the flashing lights outside get a start out of them.
-  walk.flash = world.get(DoorCycle)!.power !== 1 && walk.flash > 1 ? 0 : walk.flash + delta;
   const lookDelta = delta * (0.12 + 0.88 * stride);
   if (plan.blueDoor && !walk.followingLight) {
     walk.followingLight = true;
@@ -83,7 +79,7 @@ function wander(
   const focus = startled
     ? undefined
     : walk.daze
-      ? comeRound(world, walk, eye, look.yaw, elapsed, delta, roll)
+      ? comeRound(world, walk, eye, look.yaw, delta, roll)
       : lookAround(world, walk, eye, look.yaw, roll, direction, lookDelta);
 
   const stop = focus?.stop;
@@ -96,9 +92,7 @@ function wander(
     !walk.probes.visible([eye.x, eye.y, eye.z], [aheadOfTurn.x, eye.y, aheadOfTurn.z])
       ? walk.path[0]!
       : aheadOfTurn;
-  // Not walking quite straight either, until close to where they are going.
-  const weave = walk.daze ? 0.45 * Math.min(1, distance(eye, step)) * Math.sin(elapsed * 1.31) : 0;
-  const heading = bearing(eye, step) + weave;
+  const heading = bearing(eye, step);
   let yaw = walk.path.length ? bearing(eye, beyond) + 0.045 * Math.sin(elapsed * 0.83) : look.yaw;
   const stairs = plan.at(col, row).descent;
   let pitch = (stairs ? -0.23 : -0.07) + 0.025 * Math.sin(elapsed * 1.18);
@@ -128,33 +122,20 @@ function wander(
     yaw = bearing(eye, point) + (offset?.yaw ?? 0) + side * (0.09 + 0.16 * mystery) * sweep;
     const elevation = Math.atan2(point.y - eye.y, distance(eye, point));
     pitch = elevation + (offset?.pitch ?? 0) + (elevation < -0.3 ? 0.13 : -0.11) * sweep;
-    if (stop && focus.gait !== undefined) {
-      speed = focus.gait * Math.min(1, distance(eye, stop) / 0.2);
-    } else if (stop && walk.settled < 1) {
-      // Stand and look, then take a step or two that way and stop.
-      const set = Math.min(1, Math.max(0, age - 0.6) / 0.35);
-      speed = 0.95 * set * Math.min(1, distance(eye, stop) / 0.16);
-    } else speed *= stop ? 0.62 * Math.min(1, age / 0.55) : focus.subject ? 0.94 : 0.78;
+    // Turn towards it before taking the first step across.
+    if (focus.gait !== undefined) speed = focus.gait;
+    else speed *= stop ? 0.62 * Math.min(1, age / 0.55) : focus.subject ? 0.94 : 0.78;
   }
   if (!stop) {
     speed *= Math.max(0, Math.cos(wrap(heading - look.yaw) * 0.86));
-    speed *= 1 - balk(walk) * (1 - settled);
   }
-  if (!stop || walk.settled === 1) speed *= Math.min(1, distance(eye, step) / 0.48);
+  speed *= Math.min(1, distance(eye, step) / 0.48);
   speed *= stride * Math.max(run, 0.42 + 0.58 * settled);
   const off = wrap(yaw - look.yaw);
   let yawed: number, pitched: number;
   if (walk.turn || (walk.settled < 1 && (stop || Math.abs(off) > 0.5))) {
     // Still dazed. Once the feet are going, let the way ahead steer the head again.
-    const moved = moveHead(
-      walk.turn,
-      off,
-      pitch - look.pitch,
-      settled,
-      focus?.haste ?? 1,
-      delta,
-      roll
-    );
+    const moved = moveHead(walk.turn, off, pitch - look.pitch, settled, delta, roll);
     const steered = walk.settled === 1 || (!stop && Math.abs(off) < 0.3);
     walk.turn = steered && moved.turn.age >= moved.turn.duration ? undefined : moved.turn;
     // Whatever the head was doing runs out into the turn.
@@ -168,21 +149,24 @@ function wander(
     yawed = walk.yawRate * lookDelta;
     pitched = walk.pitchRate * lookDelta;
   }
-  // Out of breath and not quite steady, less and less.
-  const unsteady = stride * (1 - settled);
+  // Still breathing hard, less and less.
+  const winded = stride * (1 - settled);
   const sway = {
-    yaw: unsteady * (0.011 * Math.sin(elapsed * 0.93) + 0.006 * Math.sin(elapsed * 2.17 + 1)),
-    pitch:
-      unsteady * (0.013 * Math.sin(elapsed * 2.5) + 0.007 * Math.sin(elapsed * 0.71)) +
-      0.055 * flinch(walk) * (1 - settled),
+    yaw: winded * 0.006 * Math.sin(elapsed * 0.93),
+    pitch: winded * (0.007 * Math.sin(elapsed * 2.5) + 0.004 * Math.sin(elapsed * 0.71)),
   };
   yawed += sway.yaw - walk.sway.yaw;
   pitched += sway.pitch - walk.sway.pitch;
   walk.sway = sway;
+  // Until settled, every start, stop and change of direction comes on gradually.
+  const { step: feet } = walk;
+  const follow = walk.settled < 1 ? 1 - Math.exp((-2.4 * delta) / (1 - walk.settled)) : 1;
+  feet.x += (-Math.sin(heading) * speed - feet.x) * follow;
+  feet.z += (-Math.cos(heading) * speed - feet.z) * follow;
   world.set(Guidance, {
     run,
-    x: -Math.sin(heading) * speed,
-    z: -Math.cos(heading) * speed,
+    x: feet.x,
+    z: feet.z,
     yaw: yawed,
     pitch: pitched,
   });
@@ -287,7 +271,7 @@ export const updateActor = system((world) => {
     );
     if (fall && idle.first) {
       // Only a hands-free start does this. The head comes round while the body is still getting up.
-      idle.walk.daze = beginDaze(plan);
+      idle.walk.daze = beginDaze(plan, idle.seed % 2 ? 1 : -1);
       idle.walk.settled = 0;
     }
     if (!world.has(Guidance)) world.add(Guidance);

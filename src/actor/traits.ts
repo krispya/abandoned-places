@@ -27,8 +27,8 @@ export function beginWalk(probes: Probes, here: Point, plan: Layout, first: bool
     warmup: first ? 0 : 1,
     /** Still making sense of the first room, straight after the fall. */
     daze: undefined as Daze | undefined,
-    /** Seconds since the light past the office door flashed. */
-    flash: Infinity,
+    /** Where the feet are going, in Guidance units. Until settled it follows gradually. */
+    step: { x: 0, z: 0 },
     /** From 0, dazed by the fall, to 1, at their usual pace. */
     settled: 1,
     turn: undefined as Turn | undefined,

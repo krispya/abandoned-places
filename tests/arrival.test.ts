@@ -196,8 +196,8 @@ await test('the actor recovers on the carpet, gets up in their own time and look
   assert.ok(player.get(Gait)!.steps > steps + 8);
 });
 
-await test('left alone, the actor wanders the first room and sees the place outside change before leaving', async (t) => {
-  for (const seed of [47, 1, 2, 3, 9, 13]) {
+await test('left alone, the actor looks round the room, then at the hole, and sees the place outside change', async (t) => {
+  for (const seed of [47, 1, 2, 4, 9, 13]) {
     const { world, player, at } = await opening(t, seed);
     const plan = world.get(FloorPlan)!;
     const door = { x: SHAFT.center, z: -2 * CELL };
@@ -205,48 +205,56 @@ await test('left alone, the actor wanders the first room and sees the place outs
       const [x, , z] = player.get(Transform)!.position;
       return { x, z };
     };
-    const toDoor = () => Math.hypot(place().x - door.x, place().z - door.z);
+    const walk = () => world.get(Idle)!.walk!;
     let now = IMPACT + 5;
     at(now);
     let here = place();
     let walked = 0;
     let outside = plan.anteroom;
-    /** How far from the door they were when they saw the place past it change. */
     let seen = 0;
-    let recoil = 0;
     const stages: string[] = [];
-    while (world.get(Idle)!.walk!.daze) {
-      assert.ok(now < 45, 'never set out');
-      const { stage } = world.get(Idle)!.walk!.daze!;
+    const looks = new Set<object>();
+    while (walk().daze) {
+      assert.ok(now < 40, 'never set out');
+      const { stage } = walk().daze!;
       if (stages.at(-1) !== stage) stages.push(stage);
-      if (stage === 'room' || stage === 'hole')
-        walked += Math.hypot(place().x - here.x, place().z - here.z);
-      here = place();
-      if (plan.anteroom !== outside) {
-        outside = plan.anteroom;
-        const off = Math.atan2(here.x - door.x, here.z - door.z) - player.get(Look)!.yaw;
-        if (!seen && stage === 'door' && Math.cos(off) > 0.9) seen = toDoor();
-      }
-      if (seen) recoil = Math.max(recoil, toDoor() - seen);
+      if (stage === 'room') looks.add(walk().focus!);
       at((now += 0.05));
+      walked += Math.hypot(place().x - here.x, place().z - here.z);
+      here = place();
+      const off = Math.atan2(here.x - door.x, here.z - door.z) - player.get(Look)!.yaw;
+      if (plan.anteroom !== outside && stage === 'door' && Math.cos(off) > 0.9) seen = now;
+      outside = plan.anteroom;
     }
+    assert.deepEqual(stages, ['room', 'hole', 'door']);
+    assert.equal(looks.size, 2);
     assert.ok(walked > 1.2, `${seed} only walked ${walked.toFixed(1)} m`);
-    assert.ok(seen > 0 && seen < 4.8 && recoil > 0.3, `seen from ${seen.toFixed(1)} m`);
-    assert.deepEqual(
-      stages.filter((stage) => stage !== 'hole'),
-      ['room', 'door', 'doubt', 'again']
-    );
+    // They stand and take it in before they leave.
+    assert.ok(seen > 0 && now - seen > 1.5 && now - seen < 2.5);
     assert.ok(here.z > door.z + 1);
-    // Slow to set out, and at a usual pace later on.
-    assert.ok(world.get(Idle)!.walk!.settled < 0.05);
-    while (world.get(Idle)!.walk!.settled < 1) {
-      assert.ok(now < 70, 'never settled');
-      at((now += 0.25));
+
+    // From rest they gather pace all the way out, eyes on the way ahead.
+    let speed = 0;
+    let quickest = 0;
+    let gaze = player.get(Look)!.yaw;
+    const from = here;
+    while (here.z > door.z + 0.4) {
+      assert.ok(now < 45, `${seed} never left`);
+      at((now += 0.2));
+      const next = place();
+      const pace = Math.hypot(next.x - here.x, next.z - here.z) / 0.2;
+      assert.ok(Math.abs(pace - speed) < 0.15 && pace > quickest - 0.25);
+      assert.ok(next.z < here.z + 0.01);
+      const { yaw } = player.get(Look)!;
+      assert.ok(Math.abs(yaw - gaze) / 0.2 < 0.7);
+      [here, speed, gaze] = [next, pace, yaw];
+      quickest = Math.max(quickest, pace);
     }
+    assert.ok(quickest > 0.5 && Math.abs(from.x - here.x) < 1);
   }
 });
 
-await test('a dazed head comes round in separate turns, and quickly only for a flash', async (t) => {
+await test('a dazed head comes round slowly in separate turns', async (t) => {
   const { world, player, at } = await opening(t);
   // From the rest on hands and knees, before the head comes up.
   let now = IMPACT + 4;
@@ -254,23 +262,38 @@ await test('a dazed head comes round in separate turns, and quickly only for a f
   let last = player.get(Look)!.yaw;
   let before = 0;
   let turns = 0;
-  let calm = 0;
-  let startled = 0;
+  let quickest = 0;
+  let sharpest = 0;
   while (world.get(Idle)!.walk?.daze || now < IMPACT + 5) {
     at((now += 0.05));
     const { yaw } = player.get(Look)!;
     const rate = Math.abs(yaw - last) / 0.05;
-    const jerk = Math.abs(rate - before) / 0.05;
-    if (world.get(Idle)!.walk?.daze?.stage === 'room') {
-      if (rate >= 0.3 && before < 0.3) turns++;
-      calm = Math.max(calm, jerk);
-    } else startled = Math.max(startled, jerk);
+    if (rate >= 0.3 && before < 0.3) turns++;
+    quickest = Math.max(quickest, rate);
+    sharpest = Math.max(sharpest, Math.abs(rate - before) / 0.05);
     before = rate;
     last = yaw;
   }
-  assert.ok(turns >= 3 && turns <= 9, `${turns} turns`);
-  assert.ok(calm < 4, `${calm.toFixed(1)} rad/s²`);
-  assert.ok(startled > calm && startled < 14, `${startled.toFixed(1)} rad/s²`);
+  assert.ok(turns >= 4 && turns <= 9, `${turns} turns`);
+  assert.ok(quickest < 1.2, `${quickest.toFixed(1)} rad/s`);
+  assert.ok(sharpest < 4, `${sharpest.toFixed(1)} rad/s²`);
+});
+
+await test('getting up takes two movements with a rest between them', async (t) => {
+  const { world, at } = await opening(t);
+  let now = IMPACT + 1.5;
+  let last = at(now);
+  let rising = false;
+  let movements = 0;
+  while (world.has(Arrival)) {
+    const height = at((now += 0.2));
+    const up = (height - last) / 0.2 > 0.2;
+    if (up && !rising) movements++;
+    rising = up;
+    last = height;
+  }
+  assert.equal(movements, 2);
+  assert.ok(now > IMPACT + 5 && last > 1.5);
 });
 
 await test('the player can look from the floor and stand early without walking mid-fall', async (t) => {
