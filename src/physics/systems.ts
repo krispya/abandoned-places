@@ -39,7 +39,6 @@ export const createColliders = system((world) => {
 const position: Vec3 = [0, 0, 0];
 const rotation: Quat = [0, 0, 0, 1];
 const velocity: Vec3 = [0, 0, 0];
-const turning: Vec3 = [0, 0, 0];
 
 /** Whatever touches a body wakes it. Stop stepping once everything has come to rest. */
 export const updateDynamics = system((world) => {
@@ -54,7 +53,6 @@ export const updateDynamics = system((world) => {
       transform.position.write(position);
       transform.rotation.write(rotation);
       rigidBody.getLinearVelocity(velocity, physics, body.id);
-      rigidBody.getAngularVelocity(turning, physics, body.id);
       // Whatever gravity did not do to it, something it touched did.
       const { velocity: before } = motion;
       const push = Math.hypot(
@@ -64,7 +62,6 @@ export const updateDynamics = system((world) => {
       );
       motion.knock = Math.max(0, push - weight);
       motion.support = Math.min(1, push / weight);
-      motion.spin = Math.hypot(...turning);
       motion.velocity.write(velocity);
     });
   });

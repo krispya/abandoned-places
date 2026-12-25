@@ -142,12 +142,12 @@ export const playCarts = system((world) => {
   const { delta } = world.get(Time)!;
   if (rig?.context.state !== 'running' || delta <= 0) return;
   const moving: CartMotion[] = [];
-  world.query(R(Transform, Motion)).each(({ position }, { velocity, spin, knock, support }) => {
+  world.query(R(Transform, Motion)).each(({ position }, { velocity, knock, support }) => {
     const [x, y, z] = position.read();
     const speed = Math.hypot(velocity.$0, velocity.$1, velocity.$2);
-    moving.push({ x, y, z, speed, spin, knock, support });
+    moving.push({ x, y, z, speed, knock, support });
   });
-  hearCarts(rig, moving, delta);
+  hearCarts(rig, moving);
 });
 
 /** The station that can be heard once the place has begun to forget. */

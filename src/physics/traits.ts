@@ -13,8 +13,6 @@ export const DynamicCollider = trait(required<DynamicShape>());
 /** How a dynamic object moved this frame, in metres and seconds. Added and written by this domain. */
 export const Motion = trait({
   velocity: f32([0, 0, 0]),
-  /** Radians per second. */
-  spin: 0,
   /** How much of a jolt it had from whatever it hit, as a change of speed. */
   knock: 0,
   /** How much of its weight something else carries, from 0 in free fall to 1. */

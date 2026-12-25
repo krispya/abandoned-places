@@ -25,7 +25,7 @@ export type AudioRig = {
   hums: Hum[] | null;
   /** Footfalls already played. */
   steps?: number;
-  /** The voices of shopping carts, while any are moving. */
+  /** The sound of shopping carts, once there are any near enough to load. */
   carts?: Carts;
   airGain: GainNode;
   rain?: Promise<AudioBuffer | null>;

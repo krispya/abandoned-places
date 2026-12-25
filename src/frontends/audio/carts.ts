@@ -1,3 +1,4 @@
+import { takeOffset } from './footsteps.ts';
 import type { AudioRig } from './rig.ts';
 
 /** One cart as it moved this frame. See Motion in the physics domain. */
@@ -6,183 +7,130 @@ export type CartMotion = {
   y: number;
   z: number;
   speed: number;
-  spin: number;
   knock: number;
   support: number;
 };
 
-// How welded wire on a steel frame rings: pitch in hertz, seconds to lose most of it, and level.
-// The frame is low and the basket a dense, uneven clatter above it. Everything on a cart is a bit
-// loose, so nothing rings for long.
-const MODES = [
-  [283, 0.055, 0.45],
-  [437, 0.06, 0.5],
-  [596, 0.055, 0.55],
-  [823, 0.07, 0.7],
-  [1097, 0.065, 0.8],
-  [1348, 0.075, 0.95],
-  [1811, 0.06, 1],
-  [2206, 0.055, 1],
-  [2743, 0.05, 1.1],
-  [3229, 0.04, 1.2],
-  [3911, 0.035, 1.25],
-  [4787, 0.026, 1.3],
-  [5893, 0.018, 1.3],
-] as const;
-/** No two carts are bent the same way. They share these. */
-const TUNINGS = [1, 1.09, 0.92, 1.19];
-/** The most knocks played in a frame. In a crash the rest are drowned out anyway. */
-const KNOCKS = 3;
-/** Seconds of stillness before the voices are let go. */
-const QUIET = 3;
+// Recorded takes, one after another: single clinks, then short clatters and soft rattles.
+const KINDS = {
+  clink: { count: 12, start: 0, seconds: 0.35 },
+  clatter: { count: 5, start: 4.2, seconds: 0.8 },
+  rattle: { count: 3, start: 8.2, seconds: 0.8 },
+} as const;
+type Kind = keyof typeof KINDS;
+const SECONDS = 10.6;
 
-type Basket = { strike: GainNode; pan: PannerNode; drag: GainNode; heard: number };
 export type Carts = {
-  baskets: Basket[];
-  bus: GainNode;
-  scrape: AudioBufferSourceNode;
-  /** Seconds since any of them last moved. */
-  still: number;
+  /** Missing while it loads or if it could not. */
+  recording?: AudioBuffer;
+  previous: Partial<Record<Kind, number>>;
+  /** When each kind may be heard again, on the audio clock. */
+  next: Record<Kind, number>;
 };
 
-function createCarts({ context, master, room, noise }: AudioRig): Carts {
-  const bus = context.createGain();
-  // A heap of them coming down is loud. Bend the peaks over instead of clipping them.
-  const limit = context.createWaveShaper();
-  limit.curve = Float32Array.from({ length: 1025 }, (_, i) => 0.7 * Math.tanh(2 * (i / 512 - 1)));
-  bus.connect(limit).connect(master);
-  limit.connect(room.input);
-  const scrape = context.createBufferSource();
-  scrape.buffer = noise;
-  scrape.loop = true;
-  const baskets = TUNINGS.map((tuning) => {
-    const pan = context.createPanner();
-    pan.panningModel = 'HRTF';
-    pan.distanceModel = 'inverse';
-    pan.refDistance = 1.6;
-    pan.rolloffFactor = 1.1;
-    pan.connect(bus);
-    const strike = context.createGain();
-    // The bare tick of the contact, under the ringing.
-    const tick = context.createGain();
-    tick.gain.value = 0.09;
-    strike.connect(tick).connect(pan);
-    for (const [pitch, decay, level] of MODES) {
-      const mode = context.createBiquadFilter();
-      mode.type = 'bandpass';
-      mode.frequency.value = pitch * tuning * (0.985 + 0.03 * Math.random());
-      mode.Q.value = Math.PI * mode.frequency.value * decay;
-      // The longer a mode rings, the less of a short blow gets into it. Even that out.
-      const gain = context.createGain();
-      gain.gain.value = level * decay * context.sampleRate * 0.015;
-      strike.connect(mode).connect(gain).connect(pan);
-    }
-    // Wire dragged over carpet: a dull hiss that also sets the basket humming.
-    const nap = context.createBiquadFilter();
-    nap.type = 'bandpass';
-    nap.frequency.value = 1500 * tuning;
-    nap.Q.value = 0.6;
-    const drag = context.createGain();
-    drag.gain.value = 0;
-    scrape.connect(nap).connect(drag).connect(strike);
-    return { strike, pan, drag, heard: 0 };
-  });
-  scrape.start(0, Math.random() * 8);
-  return { baskets, bus, scrape, still: 0 };
+/** Fetch the takes once a cart is close enough to be loaded. They stay silent until then. */
+async function loadCarts({ context }: AudioRig, carts: Carts) {
+  try {
+    const response = await fetch('assets/audio/carts.mp3', { priority: 'low' });
+    if (!response.ok) throw new Error(`HTTP ${response.status}`);
+    carts.recording = await context.decodeAudioData(await response.arrayBuffer());
+  } catch (error) {
+    console.warn('Could not load the shopping carts', error);
+  }
 }
 
-/** A short burst of noise into the wires. Harder ones are brighter and last a little longer. */
-function strike({ context, noise }: AudioRig, basket: Basket, at: number, force: number) {
-  const hard = Math.min(1, force / 2.5);
+/** Never the same take twice running. */
+function pick(carts: Carts, kind: Kind) {
+  const { count, start, seconds } = KINDS[kind];
+  const previous = carts.previous[kind];
+  let take = Math.floor(Math.random() * (previous === undefined ? count : count - 1));
+  if (previous !== undefined && take >= previous) take++;
+  carts.previous[kind] = take;
+  return start + take * seconds;
+}
+
+function play(
+  { context, master, room }: AudioRig,
+  recording: AudioBuffer,
+  { x, y, z }: CartMotion,
+  offset: number,
+  seconds: number,
+  level: number,
+  { rate, tone }: { rate: number; tone: number }
+) {
   const source = context.createBufferSource();
-  source.buffer = noise;
-  const tone = context.createBiquadFilter();
-  tone.type = 'lowpass';
-  tone.frequency.value = 1500 + 9000 * hard ** 0.6;
-  const level = context.createGain();
-  const length = 0.004 + 0.012 * hard;
-  level.gain.setValueAtTime(0.6 * force ** 0.8, at);
-  level.gain.exponentialRampToValueAtTime(0.001, at + length);
-  source.connect(tone).connect(level).connect(basket.strike);
-  source.start(at, Math.random() * 8, length);
+  source.buffer = recording;
+  source.playbackRate.value = rate;
+  const filter = context.createBiquadFilter();
+  filter.type = 'lowpass';
+  filter.frequency.value = tone;
+  filter.Q.value = -3;
+  const gain = context.createGain();
+  gain.gain.value = level;
+  const pan = context.createPanner();
+  pan.panningModel = 'equalpower';
+  pan.distanceModel = 'inverse';
+  pan.refDistance = 2;
+  pan.rolloffFactor = 1.2;
+  pan.positionX.value = x;
+  pan.positionY.value = y;
+  pan.positionZ.value = z;
+  source.connect(filter).connect(gain).connect(pan).connect(master);
+  pan.connect(room.input);
+  source.start(context.currentTime + 0.012 * Math.random(), offset, seconds);
 }
 
-/** The weight of the frame arriving on the carpet. */
-function thump({ context }: AudioRig, { pan }: Basket, at: number, force: number) {
-  const body = context.createOscillator();
-  body.frequency.setValueAtTime(105 + 40 * Math.random(), at);
-  body.frequency.exponentialRampToValueAtTime(48, at + 0.09);
-  const level = context.createGain();
-  level.gain.setValueAtTime(0, at);
-  level.gain.linearRampToValueAtTime(Math.min(0.4, 0.12 * force), at + 0.004);
-  level.gain.exponentialRampToValueAtTime(0.001, at + 0.17);
-  body.connect(level).connect(pan);
-  body.start(at);
-  body.stop(at + 0.18);
-}
-
-/** A caster left spinning in the air ticks slower and slower. */
-function spinCaster(rig: AudioRig, basket: Basket, at: number) {
-  let gap = 0.03 + 0.02 * Math.random();
-  const slowing = 1.09 + 0.07 * Math.random();
-  for (let level = 0.05; level > 0.012; level *= 0.9) {
-    strike(rig, basket, at, level * (0.7 + 0.6 * Math.random()));
-    at += gap;
-    gap *= slowing;
+/**
+ * The physics picks the moment, the place and the force, and a recording gives the sound. Only the
+ * hardest knock is heard and there is a gap after each, so a heap coming down stays a few distinct
+ * clatters instead of a roar.
+ */
+export function hearCarts(rig: AudioRig, moving: CartMotion[]) {
+  if (!moving.length) return;
+  if (!rig.carts) {
+    rig.carts = { previous: {}, next: { clink: 0, clatter: 0, rattle: 0 } };
+    void loadCarts(rig, rig.carts);
   }
-}
-
-/** Every knock comes from the physics, so no two falls sound the same. */
-export function hearCarts(rig: AudioRig, moving: CartMotion[], delta: number) {
-  const stirring = moving.some(({ speed, knock }) => speed > 0.03 || knock > 0.04);
-  if (!stirring && !rig.carts) return;
-  const carts = (rig.carts ??= createCarts(rig));
+  const { carts } = rig;
+  const { recording, next } = carts;
+  if (!recording) return;
   const now = rig.context.currentTime;
-  carts.still = stirring ? 0 : carts.still + delta;
-  if (carts.still > QUIET) {
-    carts.scrape.stop();
-    carts.bus.disconnect();
-    rig.carts = undefined;
-    return;
-  }
-  const { baskets } = carts;
-  const drags = baskets.map(() => 0);
-  let shaking = 0;
-  const knocks: { cart: CartMotion; basket: Basket }[] = [];
-  moving.forEach((cart, i) => {
-    const basket = baskets[i % baskets.length]!;
-    if (cart.knock > 0.04) knocks.push({ cart, basket });
-    drags[i % baskets.length]! += cart.speed * cart.support;
-    shaking += (cart.speed + 0.25 * cart.spin) * cart.support;
-  });
-  baskets.forEach(({ drag }, i) => {
-    drag.gain.setTargetAtTime(0.011 * Math.min(3, drags[i]!), now, 0.05);
-  });
+  const padding = Math.max(0, recording.duration - SECONDS) / 2;
+  const hear = (kind: Kind, cart: CartMotion, level: number, rate: number, tone: number) => {
+    const offset = padding + pick(carts, kind);
+    const vary = 0.94 + 0.12 * Math.random();
+    play(rig, recording, cart, offset, KINDS[kind].seconds, level, { rate: rate * vary, tone });
+  };
 
-  knocks.sort((a, b) => b.cart.knock - a.cart.knock);
-  for (const { cart, basket } of knocks.slice(0, KNOCKS)) {
-    // The physics only says which frame it was in.
-    const at = now + 0.004 + Math.random() * delta;
-    // Each voice stands where its latest loud knock was.
-    if (cart.knock > basket.heard) {
-      for (const axis of ['x', 'y', 'z'] as const) {
-        const position = basket.pan[`position${axis.toUpperCase() as 'X' | 'Y' | 'Z'}`];
-        if (basket.heard) position.setTargetAtTime(cart[axis], now, 0.03);
-        else position.setValueAtTime(cart[axis], now);
-      }
-      basket.heard = cart.knock;
+  let hardest = moving[0]!;
+  let quickest = moving[0]!;
+  let stir = 0;
+  for (const cart of moving) {
+    if (cart.knock > hardest.knock) hardest = cart;
+    if (cart.speed > quickest.speed) quickest = cart;
+    stir += cart.speed * cart.support;
+  }
+  const { knock } = hardest;
+  const force = Math.min(1, knock / 3);
+  if (knock > 0.8 && now >= next.clatter) {
+    // The heavier it lands, the lower and fuller it sounds.
+    hear('clatter', hardest, 0.24 + 0.34 * force, 0.98 - 0.12 * force, 4200 + 4500 * force);
+    next.clatter = now + 0.3 + 0.3 * Math.random();
+    next.clink = now + 0.14;
+    // Its weight arrives on the floor like a heavy step.
+    const { recordings, floor } = rig.footsteps;
+    const ground = floor && recordings[floor];
+    if (ground && hardest.y < 0.9) {
+      const at = takeOffset(6 + Math.floor(4 * Math.random()), ground.duration);
+      play(rig, ground, hardest, at, 0.3, 0.2 + 0.5 * force, { rate: 0.62, tone: 900 });
     }
-    strike(rig, basket, at, cart.knock);
-    if (cart.knock > 0.5 && cart.y < 0.9) thump(rig, basket, at, cart.knock);
-    if (cart.knock > 0.9 && Math.random() < 0.3) spinCaster(rig, basket, at + 0.25);
+  } else if (knock > 0.14 && now >= next.clink) {
+    hear('clink', hardest, 0.06 + 0.24 * Math.min(1, knock), 1, 3000 + 5500 * Math.min(1, knock));
+    next.clink = now + 0.09 + 0.2 * Math.random();
   }
-  for (const basket of baskets) basket.heard *= Math.exp(-3 * delta);
-
-  // The child seat, the coin lock and loose wires chatter for as long as anything shakes them.
-  if (Math.random() < Math.min(45, 7 * shaking) * delta) {
-    const { basket } = knocks[Math.floor(Math.random() * knocks.length)] ?? {
-      basket: baskets[Math.floor(Math.random() * baskets.length)]!,
-    };
-    strike(rig, basket, now + Math.random() * delta, 0.04 + 0.16 * Math.random() ** 2);
+  // Wires sliding over each other, for as long as any of them are on the move.
+  if (stir > 0.35 && now >= next.rattle) {
+    hear('rattle', quickest, 0.17 * Math.min(1, stir / 7) ** 0.7, 0.95, 4500);
+    next.rattle = now + 0.5 + 0.35 * Math.random();
   }
 }

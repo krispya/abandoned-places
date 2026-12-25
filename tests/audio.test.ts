@@ -75,64 +75,78 @@ await test('the anteroom can change its sound at the same coordinates', () => {
   assert.ok(hall.far > empty.far && hall.cutoff > empty.cutoff);
 });
 
-/** Counts what is made and started, and accepts any other use of the audio graph. */
+/** Counts the takes that are started and when they begin, over an audio graph that does nothing. */
 function silentRig() {
-  const started: unknown[] = [];
-  const param = () => ({
-    value: 1,
-    setValueAtTime() {},
-    setTargetAtTime() {},
-    exponentialRampToValueAtTime() {},
-    linearRampToValueAtTime() {},
-  });
+  const offsets: number[] = [];
   const node = () => {
     const made: Record<string, unknown> = {
       connect: (next: unknown) => next,
-      disconnect() {},
-      start: () => started.push(made),
-      stop() {},
+      start: (_at: number, offset: number) => offsets.push(offset),
     };
-    for (const name of ['gain', 'frequency', 'Q', 'positionX', 'positionY', 'positionZ'])
-      made[name] = param();
+    for (const name of ['playbackRate', 'gain', 'frequency', 'Q']) made[name] = { value: 0 };
+    for (const axis of ['X', 'Y', 'Z']) made[`position${axis}`] = { value: 0 };
     return made;
   };
-  const context = new Proxy({ currentTime: 0, sampleRate: 44100 } as Record<string, unknown>, {
-    get: (target, name: string) => (name.startsWith('create') ? node : target[name]),
-  });
-  return {
-    rig: { context, master: node(), room: { input: node() } } as unknown as AudioRig,
-    started,
+  const context = {
+    currentTime: 1,
+    createBufferSource: node,
+    createBiquadFilter: node,
+    createGain: node,
+    createPanner: node,
+    decodeAudioData: async () => ({ duration: 10.6 }),
   };
+  const footsteps = { recordings: {}, previous: -1 };
+  const rig = { context, master: node(), room: { input: node() }, footsteps };
+  return { rig: rig as unknown as AudioRig, context, offsets };
 }
 
-await test('carts are silent until they move and give their voices back once they are still', () => {
-  const { rig, started } = silentRig();
+await test('carts load one small file when near and stay a few distinct knocks in a crash', async (t) => {
+  const requests: string[] = [];
+  t.mock.method(globalThis, 'fetch', async (path: string) => {
+    requests.push(path);
+    const file = readFileSync(new URL(`../public/${path}`, import.meta.url));
+    assert.ok(file.length < 80 * 1024);
+    return new Response(file);
+  });
+  const { rig, context, offsets } = silentRig();
   const cart = (changes: Partial<CartMotion> = {}) => ({
     x: 0,
     y: 0.5,
     z: 0,
     speed: 0,
-    spin: 0,
     knock: 0,
     support: 1,
     ...changes,
   });
-  const frame = (carts: CartMotion[]) => hearCarts(rig, carts, 1 / 60);
-  frame([cart(), cart()]);
-  assert.equal(rig.carts, undefined);
+  const frame = (carts: CartMotion[]) => {
+    context.currentTime += 1 / 60;
+    hearCarts(rig, carts);
+  };
+  frame([]);
+  assert.deepEqual(requests, []);
+  frame([cart({ knock: 2 })]);
+  frame([cart()]);
+  assert.deepEqual(requests, ['assets/audio/carts.mp3']);
+  await new Promise((resolve) => setTimeout(resolve, 20));
+  /** Where the takes heard since the last call begin in the file. */
+  const heard = () => offsets.splice(0);
+  for (let i = 0; i < 60; i++) frame([cart(), cart({ knock: 0.05 })]);
+  assert.deepEqual(heard(), [], 'a heap at rest makes no sound');
 
-  frame([cart({ knock: 0.4, speed: 0.5 }), cart()]);
-  assert.ok(rig.carts);
-  // One knock at least, over the scrape that runs all along.
-  assert.ok(started.length >= 2);
+  // A light touch is a single clink and a hard landing a clatter.
+  frame([cart({ knock: 0.3 })]);
+  const clinks = heard();
+  assert.ok(clinks.length === 1 && clinks[0]! < 4.2);
+  context.currentTime += 1;
+  frame([cart({ knock: 0.3 }), cart({ knock: 2 })]);
+  const clatters = heard();
+  assert.ok(clatters.length === 1 && clatters[0]! >= 4.2 && clatters[0]! < 8.2);
 
-  // A crash plays only its loudest knocks, with a thump, a rattle and a caster or two.
-  started.length = 0;
-  frame(Array.from({ length: 27 }, () => cart({ knock: 0.8, speed: 2 })));
-  assert.ok(started.length >= 3 && started.length <= 7);
-
-  for (let i = 0; i < 2.5 * 60; i++) frame([cart()]);
-  assert.ok(rig.carts, 'the last of it can finish ringing');
-  for (let i = 0; i < 60; i++) frame([cart()]);
-  assert.equal(rig.carts, undefined);
+  // Two seconds with every cart knocking in every frame.
+  context.currentTime += 1;
+  const heap = Array.from({ length: 27 }, () => cart({ knock: 1.5, speed: 2 }));
+  for (let i = 0; i < 120; i++) frame(heap);
+  const crash = heard();
+  assert.ok(crash.length >= 6 && crash.length <= 24);
+  for (let i = 1; i < crash.length; i++) assert.notEqual(crash[i], crash[i - 1]);
 });
