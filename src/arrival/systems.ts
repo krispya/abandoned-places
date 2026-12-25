@@ -13,7 +13,15 @@ function ease(start: number, end: number, t: number) {
   return x * x * (3 - 2 * x);
 }
 
-/** Let the player push up early. Left alone, they catch their breath first. */
+/** Getting up takes three efforts, with a rest on hands and knees and a shorter one on one knee. */
+function effort(rise: number) {
+  const hands = Math.exp(-(((rise - 0.37) / 0.045) ** 2));
+  const knee = Math.exp(-(((rise - 0.63) / 0.035) ** 2));
+  const start = Math.exp(-((rise / 0.05) ** 2));
+  return 1 - 0.93 * hands - 0.85 * knee - 0.94 * start;
+}
+
+/** Let the player push up early. Left alone, they lie dazed first and take their time getting up. */
 export const updateArrival = system((world) => {
   const fall = world.get(Arrival);
   if (!fall) return;
@@ -25,8 +33,10 @@ export const updateArrival = system((world) => {
   const { x, y } = world.get(MoveInput)!;
   const age = fall.age + delta;
   const moving = !!(x || y);
-  const push = fall.rise > 0 || age >= IMPACT + (moving ? 0.52 : 1.65);
-  const rise = push ? Math.min(1, fall.rise + delta / (moving ? 1.25 : 2.85)) : 0;
+  const push = fall.rise > 0 || age >= IMPACT + (moving ? 0.52 : 2.4);
+  const rise = push
+    ? Math.min(1, fall.rise + (moving ? delta / 1.25 : (delta / 2.7) * effort(fall.rise)))
+    : 0;
   world.set(Arrival, { age, rise });
 });
 
@@ -105,6 +115,14 @@ export const frameArrival = system((world) => {
       0.2 * rebound -
       0.95 * brace;
   }
+  // Winded, then shaky on the way up.
+  const winded = ease(0.3, 1.1, hit) * (1 - ease(0.55, 1, rise));
+  const shaky = Math.sin(Math.PI * rise) ** 2;
+  const breath = Math.sin(2.5 * age);
+  position[1] += 0.011 * winded * breath + 0.012 * shaky * Math.sin(3.7 * age);
+  position[0] += 0.022 * shaky * Math.sin(1.9 * age);
+  pitch += 0.015 * winded * breath;
+  roll += 0.008 * winded * Math.sin(2.5 * age - 0.8) + 0.035 * shaky * Math.sin(1.9 * age + 0.6);
   // The light grows in the bend, then the eye adjusts as the room comes into view.
   const flare = 1 - ease(-0.6, 0.45, bend);
   world.set(Dream, { breath: world.get(Dream)!.breath * (1 + 9 * flare) });

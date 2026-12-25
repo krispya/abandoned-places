@@ -2,6 +2,7 @@ import { trait } from 'koota';
 import type { Layout } from '../level/layout.ts';
 import type { Probes } from '../physics/queries.ts';
 import type { Focus } from './attention.ts';
+import type { Turn } from './gaze.ts';
 import type { Point } from './route.ts';
 
 /** Milliseconds without a hand on the controls before the actor takes over. */
@@ -23,10 +24,13 @@ export function beginWalk(probes: Probes, here: Point, plan: Layout, first: bool
     nextRoute: 0,
     detourAfter: 0,
     warmup: first ? 0 : 1,
-    /** Things still to look at before leaving the room the walk starts in. */
-    survey: 0,
-    /** From 0, still finding their feet, to 1, at their usual pace. */
+    /** Looks still to take before leaving the first room: at something to the left (1), to the right (-1) or given. */
+    survey: [] as (1 | -1 | Focus)[],
+    /** From 0, dazed by the fall, to 1, at their usual pace. */
     settled: 1,
+    turn: undefined as Turn | undefined,
+    /** Where the sway of a dazed head has it, in radians. */
+    sway: { yaw: 0, pitch: 0 },
     yawRate: 0,
     pitchRate: 0,
     pace: 1,

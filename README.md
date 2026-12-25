@@ -30,7 +30,7 @@ The bedroom adapts Jorge Andres's [Child's room (day) - House - Room](https://sk
 
 ## Idle walks
 
-Leave the controls alone and the character gets up, looks back at the shaft, then turns slowly round the room to take in three things before setting out. They start at under half their usual pace and get up to speed over 6 seconds. Direct room previews start looking around after 2 seconds. There the character's gaze moves slowly at first, then their turns and footsteps ease up to full speed over 2.5 seconds. They glance at some objects in passing, often leaving them off-center, and step aside to study others from a different angle.
+Leave the controls alone and the character lies dazed for a moment, pushes up onto their hands, rests, gets to one knee and stands. As they do, they look slowly round the room in separate turns of the head, then back up at the hole they fell through. They set out unsteadily and take 9 seconds to reach their usual pace. Press or touch anything and they get up at once. Direct room previews start looking around after 2 seconds. There the character's gaze moves slowly at first, then their turns and footsteps ease up to full speed over 2.5 seconds. They glance at some objects in passing, often leaving them off-center, and step aside to study others from a different angle.
 
 Click, touch the screen, move or look to take over where they are. After you've used the controls, the character waits for 7 seconds of inactivity and resumes exploring at their usual pace.
 
