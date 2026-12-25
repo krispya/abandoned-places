@@ -17,4 +17,4 @@ export const SHAFT = {
   landing: { x: -0.1, z: 0.9 },
 };
 /** Seconds of black before the light appears far below. By then the slide is under way. */
-export const DARK = 1;
+export const DARK = 0.8;

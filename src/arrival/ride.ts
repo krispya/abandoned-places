@@ -11,7 +11,7 @@ const PRESS = GRAVITY * ACROSS;
 const DRAG = 5.1;
 const PULL = GRAVITY * DOWN - DRAG;
 /** Already on its way before the light appears. */
-const SPEED = 6.5;
+const SPEED = 8.2;
 /** How far up the slope the last knock is. */
 const LAST = 3.1;
 const REST_HEIGHT = 0.15;
@@ -36,24 +36,14 @@ type Knock = {
  */
 const COURSE: readonly Knock[] = [
   {
-    after: 0.85,
-    over: 0.4,
-    z: 1.82,
-    keep: 0.99,
-    against: 'carpet',
-    weight: 0.2,
-    jolt: [0.1, 0.02, -0.06],
-    twist: [0, 0.02, -0.08],
-  },
-  {
-    after: 0.36,
+    after: 0.65,
     over: 0.4,
     z: 1.6,
     keep: 0.99,
     against: 'carpet',
-    weight: 0.3,
-    jolt: [0.15, 0.04, 0.12],
-    twist: [0.01, -0.04, 0.2],
+    weight: 0.2,
+    jolt: [0.1, 0.02, -0.06],
+    twist: [0, -0.02, 0.12],
   },
   {
     after: 0.4,

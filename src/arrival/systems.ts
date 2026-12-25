@@ -56,7 +56,7 @@ export const frameArrival = system((world) => {
   // Nothing at first, then a speck of light at the bottom.
   const light = Math.min(1, Math.max(0, (age - DARK) / 0.4));
   // Film is never quite black. Hold that back as well, until there are sides to see.
-  const open = 0.2 + 0.8 * ease(DARK + 2.1, DARK + 3.3, age);
+  const open = 0.2 + 0.8 * ease(EXIT - 2.1, EXIT - 0.95, age);
   world.set(Dream, { wake: wake * light * open });
 
   const impact = Math.max(0, hit);

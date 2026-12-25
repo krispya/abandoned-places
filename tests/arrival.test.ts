@@ -145,7 +145,7 @@ await test('it is black until the light appears, and by then the slide is under 
   at(DARK + 0.5);
   const speck = wake();
   assert.ok(speck > 0.1 && speck < 0.3);
-  at(DARK + 2);
+  at(DARK + 1.4);
   assert.ok(Math.abs(wake() - speck) < 1e-9);
   at(EXIT);
   assert.equal(wake(), 1);
