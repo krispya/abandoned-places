@@ -18,6 +18,8 @@ export type ModelPart = {
   material: Material;
   /** The shade or the bulb of a lamp, which stands in no way of its own light. */
   shines: boolean;
+  /** Whether some of it is cut out by what is clear in its colour map, as leaves are. */
+  cutout: boolean;
 };
 
 export type LoadedModel = {
@@ -117,7 +119,13 @@ export function createModelLoader(device: GPUDevice, createMaterial: MaterialFac
       cutout: made.cutout,
       pattern,
     });
-    return { ...createBuffers(device, mesh), levels, material, shines: !!pattern };
+    return {
+      ...createBuffers(device, mesh),
+      levels,
+      material,
+      shines: !!pattern,
+      cutout: made.cutout,
+    };
   }
 
   async function change(model: LoadedModel, level: number, signal?: AbortSignal, heard?: Heard) {

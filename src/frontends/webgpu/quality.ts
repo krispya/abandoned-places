@@ -52,6 +52,11 @@ export type Quality = {
   contactTaps: number;
   /** Texels along each side of the cube a floor lamp's shadows are kept on. */
   lampShadows: number;
+  /**
+   * Frames between two drawings of the shadows of furniture that moves. They are drawn afresh for
+   * every panel around, and a heap of falling carts costs a phone more there than in the picture.
+   */
+  shadowPace: number;
   /** Slices of air between the eye and the end of the fog. */
   fogSlices: number;
   /**
@@ -91,6 +96,7 @@ export const FULL: Quality = {
   filterTaps: 24,
   contactTaps: 9,
   lampShadows: 1024,
+  shadowPace: 1,
   fogSlices: 48,
   sharpTextures: 'all',
   textureDecodes: Infinity,
@@ -126,6 +132,7 @@ export const MOBILE: Quality = {
   filterTaps: 16,
   contactTaps: 6,
   lampShadows: 512,
+  shadowPace: 2,
   fogSlices: 32,
   sharpTextures: 'nearby',
   textureDecodes: 4,

@@ -27,6 +27,7 @@ import surfaceCache from './surface-cache.wgsl?raw';
 import surfaces from './surfaces.wgsl?raw';
 import television from './television.wgsl?raw';
 import volume from './volume.wgsl?raw';
+import wire from './wire.wgsl?raw';
 
 // Render and compute entry points share the floor plan, light sources and occlusion tests.
 export const scene = [
@@ -47,6 +48,7 @@ export const scene = [
   surfaceCache,
   television,
   volume,
+  wire,
 ].join('\n');
 /** The figure is lit as the scene is, and is a program of its own so that nobody waits for it. */
 export const figure = [scene, field, rose, unveil, figureSurface].join('\n');

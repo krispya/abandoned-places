@@ -258,6 +258,8 @@ type Region = {
   counts: Uint8Array;
 };
 
+export type LightLists = ReturnType<typeof createLightLists>;
+
 /**
  * Keeps the lists of every loaded chunk in one buffer for the scene shader. The buffer opens
  * with a word for each cell of the grid: where its list starts, and how many panels it holds.
@@ -430,6 +432,27 @@ export function createLightLists(device: GPUDevice, size: number) {
         const at = corner + row * size;
         table.fill(0, at, at + CHUNK_CELLS);
         device.queue.writeBuffer(buffer, at * 4, table, at, CHUNK_CELLS);
+      }
+    },
+    /**
+     * Calls `visit` with the place of every panel that can light something this far around a
+     * point. One that can light more than one of the cells there comes up for each.
+     */
+    panelsAt(x: number, z: number, radius: number, visit: (sx: number, sz: number) => void) {
+      for (let cz = Math.floor((z - radius) / CELL); cz <= Math.floor((z + radius) / CELL); cz++) {
+        for (let cx = Math.floor((x - radius) / CELL); cx <= Math.floor((x + radius) / CELL); cx++) {
+          const region = regions.get(
+            slotOf(Math.floor(cx / CHUNK_CELLS), Math.floor(cz / CHUNK_CELLS))
+          );
+          if (!region) continue;
+          const index = (cz & (CHUNK_CELLS - 1)) * CHUNK_CELLS + (cx & (CHUNK_CELLS - 1));
+          let at = region.starts[index]!;
+          for (let i = 0; i < region.counts[index]!; i++) {
+            const head = region.words[at]!;
+            visit(cx + (head & 15) - 8, cz + ((head >> 4) & 15) - 8);
+            at += 1 + ((head >> 8) & 31);
+          }
+        }
       }
     },
     /** Whether to list the panels a cell cannot see. The shadow view weighs them. */

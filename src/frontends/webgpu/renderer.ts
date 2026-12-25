@@ -223,6 +223,8 @@ export type RendererContext = {
     /** The passage the walk begins in. Nothing else in the level is drawn with it. */
     shaft: GPURenderPipeline;
     dynamic: GPURenderPipeline;
+    /** Thin things, lit at their vertices. See wire.wgsl. */
+    wire: GPURenderPipeline;
     sky: GPURenderPipeline;
     motes: GPURenderPipeline;
     viewDepth: GPURenderPipeline;
@@ -300,33 +302,35 @@ export async function createRenderer(
   const { samples } = quality;
   const multisample = { count: samples };
 
+  // The light is worked out at the pixels, and at the vertices of what is made of wire.
+  const bothStages = GPUShaderStage.VERTEX | GPUShaderStage.FRAGMENT;
   const frameLayout = device.createBindGroupLayout({
     entries: [
       {
         binding: 0,
-        visibility: GPUShaderStage.VERTEX | GPUShaderStage.FRAGMENT,
+        visibility: bothStages,
         buffer: { type: 'uniform' },
       },
       {
         binding: 1,
-        visibility: GPUShaderStage.VERTEX | GPUShaderStage.FRAGMENT,
+        visibility: bothStages,
         buffer: { type: 'read-only-storage' },
       },
       { binding: 2, visibility: GPUShaderStage.VERTEX, buffer: { type: 'read-only-storage' } },
-      { binding: 3, visibility: GPUShaderStage.FRAGMENT, texture: { sampleType: 'depth' } },
-      { binding: 4, visibility: GPUShaderStage.FRAGMENT, sampler: { type: 'comparison' } },
-      { binding: 5, visibility: GPUShaderStage.FRAGMENT, texture: { viewDimension: '3d' } },
-      { binding: 6, visibility: GPUShaderStage.FRAGMENT, texture: { viewDimension: '3d' } },
-      { binding: 7, visibility: GPUShaderStage.FRAGMENT, sampler: {} },
-      { binding: 11, visibility: GPUShaderStage.FRAGMENT, buffer: { type: 'read-only-storage' } },
-      { binding: 12, visibility: GPUShaderStage.FRAGMENT, texture: { sampleType: 'depth' } },
-      { binding: 13, visibility: GPUShaderStage.FRAGMENT, texture: {} },
+      { binding: 3, visibility: bothStages, texture: { sampleType: 'depth' } },
+      { binding: 4, visibility: bothStages, sampler: { type: 'comparison' } },
+      { binding: 5, visibility: bothStages, texture: { viewDimension: '3d' } },
+      { binding: 6, visibility: bothStages, texture: { viewDimension: '3d' } },
+      { binding: 7, visibility: bothStages, sampler: {} },
+      { binding: 11, visibility: bothStages, buffer: { type: 'read-only-storage' } },
+      { binding: 12, visibility: bothStages, texture: { sampleType: 'depth' } },
+      { binding: 13, visibility: bothStages, texture: {} },
       {
         binding: 17,
-        visibility: GPUShaderStage.FRAGMENT,
+        visibility: bothStages,
         texture: { sampleType: 'depth', viewDimension: 'cube-array' },
       },
-      { binding: 18, visibility: GPUShaderStage.FRAGMENT, sampler: { type: 'non-filtering' } },
+      { binding: 18, visibility: bothStages, sampler: { type: 'non-filtering' } },
     ],
   });
   const materialLayout = createMaterialLayout(device);
@@ -347,24 +351,25 @@ export async function createRenderer(
     HALL_COLUMN,
     SURFACE_CACHE: Number(!!quality.surfaceCache),
   };
-  const scenePipeline = (singleSided: boolean, entryPoint = 'fs') =>
+  const sceneConstants = {
+    ...surfaceConstants,
+    WING_SPAN: SPAN,
+    BLOCKER_TAPS: quality.blockerTaps,
+    FILTER_TAPS: quality.filterTaps,
+  };
+  const scenePipeline = (singleSided: boolean, entryPoint = 'fs', vertex = 'vs') =>
     device.createRenderPipeline({
       layout: device.createPipelineLayout({ bindGroupLayouts: [frameLayout, materialLayout] }),
       vertex: {
         module: sceneModule,
-        entryPoint: 'vs',
-        constants: { CELL, GRID_SIZE },
+        entryPoint: vertex,
+        constants: vertex === 'vsWire' ? sceneConstants : { CELL, GRID_SIZE },
         buffers: [VERTEX_LAYOUT],
       },
       fragment: {
         module: sceneModule,
         entryPoint,
-        constants: {
-          ...surfaceConstants,
-          WING_SPAN: SPAN,
-          BLOCKER_TAPS: quality.blockerTaps,
-          FILTER_TAPS: quality.filterTaps,
-        },
+        constants: sceneConstants,
         targets: sceneTargets,
       },
       // Scanned models are modelled with open backs, so they draw both sides
@@ -403,7 +408,16 @@ export async function createRenderer(
   device.queue.writeBuffer(instances, 0, motion.instances, 0, INSTANCE_FLOATS);
 
   const frame = uniform(FRAME_FLOATS * 4);
-  const propShadows = createPropShadows(device, sceneModule, shaders.cover, materialLayout, frame);
+  const lightLists = createLightLists(device, GRID_SIZE);
+  const propShadows = createPropShadows(
+    device,
+    sceneModule,
+    shaders.cover,
+    materialLayout,
+    frame,
+    lightLists,
+    quality.shadowPace
+  );
   const lampShadows = createLampShadows(
     device,
     sceneModule,
@@ -428,7 +442,6 @@ export async function createRenderer(
     quality.fogSlices,
     quality.surfaceCache
   );
-  const lightLists = createLightLists(device, GRID_SIZE);
   const television = createTelevision(device);
   const createMaterial = createMaterialFactory(device, materialLayout, textures, quality.anisotropy);
   const modelLoader = createModelLoader(device, createMaterial, ASSETS);
@@ -513,6 +526,7 @@ export async function createRenderer(
       static: scenePipeline(true),
       shaft: scenePipeline(true, 'fsShaft'),
       dynamic: scenePipeline(false),
+      wire: scenePipeline(true, 'fsWire', 'vsWire'),
       sky: device.createRenderPipeline({
         layout: device.createPipelineLayout({ bindGroupLayouts: [frameLayout, materialLayout] }),
         vertex: { module: sceneModule, entryPoint: 'vsSky' },

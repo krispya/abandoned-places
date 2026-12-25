@@ -47,6 +47,8 @@ export type ModelDescription = {
   tint?: Color;
   /** For a lamp, how its shade looks with the light on, and the light that comes through it. */
   lamp?: { shade: Color; glow: Color };
+  /** Made of wire a pixel or two wide, and closed, so that nobody can see its back faces. */
+  wire?: boolean;
   /** In kilograms. With a mass the boxes move together as one body. */
   mass?: number;
   /** How wide a shadow it leaves on the floor under it, in metres from its middle. */
@@ -276,6 +278,7 @@ export const MODELS = {
   },
   shoppingCart: {
     url: 'models/shopping_cart/cart.gltf',
+    wire: true,
     mass: 10,
     footprint: 0.48,
     // Open basket, handle, back, lower rack and the four casters. A wheel

@@ -52,6 +52,13 @@ fn fsCaster(in: Caster) -> @builtin(frag_depth) f32 {
   return in.depth;
 }
 
+// A discard anywhere in a shader stops the GPU from passing over what is hidden. Most things have
+// nothing to cut out, and a heap of wire carts draws a quarter faster without it.
+@fragment
+fn fsSolidCaster(in: Caster) -> @builtin(frag_depth) f32 {
+  return in.depth;
+}
+
 // How many lookups a tier can afford: depths read in search of what stands between a
 // surface and its light, and comparisons in the soft shadow of what was found.
 override BLOCKER_TAPS: i32 = 12;

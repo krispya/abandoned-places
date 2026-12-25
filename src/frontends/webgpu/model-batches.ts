@@ -103,6 +103,9 @@ export function createModelBatches(models: LoadedModel[]) {
     let count = 0;
     for (const { id, model, level, rows } of batches) {
       if (!rows.length) continue;
+      const { dynamic, wire } = renderer.pipelines;
+      // The debug views are drawn by the shader that lights each pixel.
+      pass.setPipeline(model.description.wire && !renderer.settings.debug ? wire : dynamic);
       const first = count + 1;
       for (let i = 0; i < rows.length; i += 2) {
         const [matrix, , table] = tables[rows[i]!]!;

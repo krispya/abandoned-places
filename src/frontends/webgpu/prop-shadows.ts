@@ -3,6 +3,7 @@ import { CELL, CHUNK_CELLS } from '../../level/maze.ts';
 import { Chunk, ChunkCells, Model } from '../../level/traits.ts';
 import { WorldMatrix } from '../../spatial/traits.ts';
 import { VERTEX_LAYOUT } from './gpu.ts';
+import type { LightLists } from './light-lists.ts';
 import type { LoadedModel } from './models.ts';
 
 // One depth pass. The sun gets the top left quarter of the atlas. The
@@ -24,22 +25,44 @@ const tiles = Array.from({ length: VIEWS }, (_, id) => {
 /** How far the depth may drift from what the sun's map was drawn for. See `prepare`. */
 const SUN_STEP = 0.001;
 
-/** Track the lights and mesh transforms that determine the cached depth atlas. */
-export function createShadowPlan() {
+/** Metres of floor across a panel's tile. Keep in step with PANEL_SPAN in prop-shadows.wgsl. */
+const PANEL_SPAN = 14.4;
+
+/** What tells which panels a model can stand in the light of. Without it, any that are near. */
+export type Reach = {
+  lists: Pick<LightLists, 'panelsAt'>;
+  /** How far each model gets from its origin, whichever way it is turned. */
+  radii: number[];
+};
+
+/**
+ * Track the lights and mesh transforms that determine the cached depth atlas. While things move
+ * about it is drawn again every `pace` frames.
+ */
+export function createShadowPlan(pace = 1) {
   let data = new Float32Array(STRIDE * 512);
   const rows: number[][] = [];
   const sources = new Float32Array(SHADOW_FLOATS);
   const active: number[] = [];
   const lastSources = new Float32Array(SHADOW_FLOATS);
   const sizes: number[] = [];
+  /** The panels already found to light the model at hand. */
+  const lit = new Uint8Array(VIEWS);
   /** The depth the sun's map was last drawn for. */
   let drawnDepth = -1;
   /** The models' geometry it was last drawn with. */
   let drawnStamp = 0;
+  /** Frames since the atlas was drawn, and whether something has changed in the meantime. */
+  let age = 0;
+  let stale = false;
+
+  /** The panel in the middle of those that get a tile, counted in panels. */
+  let cx = 0;
+  let cz = 0;
 
   function gatherLights(world: World, x: number, z: number) {
-    const cx = Math.floor((x / CELL - 0.5) / 2 + 0.5);
-    const cz = Math.floor((z / CELL - 0.5) / 2 + 0.5);
+    cx = Math.floor((x / CELL - 0.5) / 2 + 0.5);
+    cz = Math.floor((z / CELL - 0.5) / 2 + 0.5);
     active.length = 0;
     sources.fill(0);
     function source(id: number, px: number, py: number, pz: number) {
@@ -91,7 +114,8 @@ export function createShadowPlan() {
     z: number,
     depth: number,
     /** Changes when a model's geometry does. */
-    stamp = 0
+    stamp = 0,
+    reach?: Reach
   ) {
     const skylight = gatherLights(world, x, z);
     rows.length = count * VIEWS;
@@ -109,14 +133,36 @@ export function createShadowPlan() {
         const px = m[at + 12]!,
           pz = m[at + 14]!;
         if (Math.abs(px - x) > 26 || Math.abs(pz - z) > 26) continue;
+        const each = model.id[r]!;
         for (const id of active) {
           const dx = px - sources[id * 8]!,
             dz = pz - sources[id * 8 + 2]!;
           if (id === 1 && (dx < 0 || dx > 7.2 || Math.abs(dz) > 3.6)) continue;
-          if (id >= 2 && dx * dx + dz * dz > 9 * 9) continue;
-          rows[id * count + model.id[r]!]!.push(t, at);
+          if (id >= 2 && (reach || dx * dx + dz * dz > 9 * 9)) continue;
+          rows[id * count + each]!.push(t, at);
           total++;
         }
+        if (!reach) continue;
+        const scale = Math.hypot(m[at]!, m[at + 1]!, m[at + 2]!);
+        const radius = reach.radii[each]! * scale;
+        const low = Math.max(0, m[at + 13]! - radius);
+        lit.fill(0);
+        reach.lists.panelsAt(px, pz, radius, (sx, sz) => {
+          const tx = sx / 2 - cx,
+            tz = sz / 2 - cz;
+          if (Math.abs(tx) > 2 || Math.abs(tz) > 2) return;
+          const id = 2 + (tz + 2) * 5 + tx + 2;
+          const height = sources[id * 8 + 1]!;
+          if (lit[id] || !height) return;
+          // The tile widens from the panel down to the floor. What stands past its edge leaves
+          // nothing on it.
+          const edge = (PANEL_SPAN / 2) * Math.max(0, 1 - low / height) + radius;
+          if (Math.abs(px - sources[id * 8]!) > edge || Math.abs(pz - sources[id * 8 + 2]!) > edge)
+            return;
+          lit[id] = 1;
+          rows[id * count + each]!.push(t, at);
+          total++;
+        });
       }
     }
     // Cache the depth pass by its actual inputs. The player can turn, walk
@@ -151,13 +197,18 @@ export function createShadowPlan() {
         data[out + 16] = id;
       }
     }
-    changed ||= stamp !== drawnStamp || !lastSources.every((v, i) => v === sources[i]);
-    if (changed) {
+    age++;
+    stale ||= changed || stamp !== drawnStamp;
+    // The shader looks for a light's shadows where this frame says they are, so those cannot wait.
+    const due = !lastSources.every((v, i) => v === sources[i]) || (stale && age >= pace);
+    if (due) {
+      stale = false;
+      age = 0;
       lastSources.set(sources);
       drawnDepth = depth;
       drawnStamp = stamp;
     }
-    return { sources, sizes, data, upload: changed ? cursor * STRIDE : 0 };
+    return { sources, sizes, data, upload: due ? cursor * STRIDE : 0 };
   };
 }
 
@@ -232,7 +283,10 @@ export function createPropShadows(
   module: GPUShaderModule,
   coverShader: string,
   materialLayout: GPUBindGroupLayout,
-  frame: GPUBuffer
+  frame: GPUBuffer,
+  lists: LightLists,
+  /** While things move about, their shadows are drawn again every this many frames. */
+  pace: number
 ) {
   const texture = device.createTexture({
     size: [SIZE, SIZE],
@@ -249,32 +303,37 @@ export function createPropShadows(
     layout,
     entries: [{ binding: 0, resource: { buffer: frame } }],
   });
-  const pipeline = device.createRenderPipeline({
-    layout: device.createPipelineLayout({ bindGroupLayouts: [layout, materialLayout] }),
-    vertex: {
-      module,
-      entryPoint: 'vsCaster',
-      buffers: [
-        VERTEX_LAYOUT,
-        {
-          arrayStride: STRIDE * 4,
-          stepMode: 'instance',
-          attributes: [
-            ...[0, 1, 2, 3].map((i) => ({
-              shaderLocation: i + 3,
-              offset: i * 16,
-              format: 'float32x4' as const,
-            })),
-            { shaderLocation: 7, offset: 64, format: 'float32' },
-          ],
-        },
-      ],
-    },
-    fragment: { module, entryPoint: 'fsCaster', targets: [] },
-    depthStencil: { format: 'depth16unorm', depthWriteEnabled: true, depthCompare: 'less' },
-  });
+  const casters = (entryPoint: string) =>
+    device.createRenderPipeline({
+      layout: device.createPipelineLayout({ bindGroupLayouts: [layout, materialLayout] }),
+      vertex: {
+        module,
+        entryPoint: 'vsCaster',
+        buffers: [
+          VERTEX_LAYOUT,
+          {
+            arrayStride: STRIDE * 4,
+            stepMode: 'instance',
+            attributes: [
+              ...[0, 1, 2, 3].map((i) => ({
+                shaderLocation: i + 3,
+                offset: i * 16,
+                format: 'float32x4' as const,
+              })),
+              { shaderLocation: 7, offset: 64, format: 'float32' },
+            ],
+          },
+        ],
+      },
+      fragment: { module, entryPoint, targets: [] },
+      depthStencil: { format: 'depth16unorm', depthWriteEnabled: true, depthCompare: 'less' },
+    });
+  const solid = casters('fsSolidCaster');
+  const cutout = casters('fsCaster');
 
-  const prepare = createShadowPlan();
+  const prepare = createShadowPlan(pace);
+  let measured: LoadedModel[] = [];
+  let radii: number[] = [];
   let buffer: GPUBuffer | undefined;
 
   return {
@@ -299,7 +358,16 @@ export function createPropShadows(
       stamp: number
     ) {
       const count = models.length;
-      const { sources, sizes, data, upload } = prepare(world, count, x, z, depth, stamp);
+      if (measured !== models) {
+        measured = models;
+        radii = models.map(({ min, max }) =>
+          Math.hypot(...min.map((low, axis) => Math.max(-low, max[axis]!)))
+        );
+      }
+      const { sources, sizes, data, upload } = prepare(world, count, x, z, depth, stamp, {
+        lists,
+        radii,
+      });
       if (!upload) return sources;
       if (!buffer || buffer.size < data.byteLength) {
         buffer?.destroy();
@@ -319,7 +387,6 @@ export function createPropShadows(
           depthClearValue: 1,
         },
       });
-      pass.setPipeline(pipeline);
       pass.setBindGroup(0, group);
       pass.setVertexBuffer(1, buffer);
       let first = 0;
@@ -331,6 +398,7 @@ export function createPropShadows(
           const instances = sizes[id * count + b]!;
           if (!instances) continue;
           for (const part of models[b]!.parts) {
+            pass.setPipeline(part.cutout ? cutout : solid);
             pass.setBindGroup(1, part.material.bindGroup);
             pass.setVertexBuffer(0, part.vertexBuffer);
             pass.setIndexBuffer(part.indexBuffer, part.indexFormat);

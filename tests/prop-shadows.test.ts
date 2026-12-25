@@ -2,15 +2,15 @@
 import { strict as assert } from 'node:assert';
 import { test } from 'node:test';
 import { createWorld } from 'koota';
-import { createShadowPlan } from '../src/frontends/webgpu/prop-shadows.ts';
+import { createShadowPlan, type Reach } from '../src/frontends/webgpu/prop-shadows.ts';
 import { CELL, CHUNK_CELLS, cellAt } from '../src/level/maze.ts';
 import { Chunk, ChunkCells, Model } from '../src/level/traits.ts';
 import { WorldMatrix } from '../src/spatial/traits.ts';
 
 const panel = cellAt({ seed: 47 }, 0, 0);
-function fixture(outdoors = false) {
+function fixture(outdoors = false, pace = 1) {
   const world = createWorld();
-  const plan = createShadowPlan();
+  const plan = createShadowPlan(pace);
   const size = CHUNK_CELLS ** 2;
   for (const x of [-1, 0])
     for (const z of [-1, 0]) {
@@ -24,7 +24,11 @@ function fixture(outdoors = false) {
       WorldMatrix({ value: [1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1, 0, x, 0, z, 1] })
     );
   }
-  return { world, prop, frame: (depth = 0) => plan(world, 1, 0, 0, depth) };
+  return {
+    world,
+    prop,
+    frame: (depth = 0, reach?: Reach) => plan(world, 1, 0, 0, depth, 0, reach),
+  };
 }
 
 await test('every nearby panel, the window and sun have disjoint depth tiles', () => {
@@ -69,6 +73,52 @@ await test('static indoor maps survive light flicker and update on movement or r
     const empty = frame(0.2);
     assert.ok(empty.sizes.every((n) => n === 0));
     for (let i = 6; i < empty.sources.length; i += 8) assert.equal(empty.sources[i], 0);
+  } finally {
+    world.destroy();
+  }
+});
+
+await test('at a slower pace moving shadows are drawn every other frame and the last one always is', () => {
+  const { world, prop, frame } = fixture(false, 2);
+  try {
+    const cart = prop(0, 0);
+    const move = (y: number) =>
+      cart.set(WorldMatrix, { value: [1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1, 0, 0, y, 0, 1] });
+    assert.ok(frame().upload > 0);
+    const drawn = [1, 2, 3, 4].map((y) => (move(y), frame().upload > 0));
+    assert.deepEqual(drawn, [false, true, false, true]);
+    move(5);
+    assert.equal(frame().upload, 0);
+    const last = frame();
+    assert.ok(last.upload > 0);
+    assert.equal(last.data[13], 5);
+    assert.equal(frame().upload, 0);
+  } finally {
+    world.destroy();
+  }
+});
+
+await test('a prop is drawn only for the panels that can light it', () => {
+  const { world, prop, frame } = fixture();
+  try {
+    prop(0.2, 0.2);
+    const all = frame().sizes.reduce((sum, n) => sum + n, 0);
+    const lists = {
+      panelsAt: (_x: number, _z: number, _radius: number, visit: (x: number, z: number) => void) => {
+        visit(0, 0);
+        // The same panel again, from the next square along.
+        visit(0, 0);
+      },
+    };
+    const { sizes, sources } = frame(0, { lists, radii: [0.7] });
+    const panels = Array.from(sizes).slice(2);
+    assert.ok(all > 1);
+    assert.equal(
+      panels.reduce((sum, n) => sum + n, 0),
+      1
+    );
+    const lit = 2 + panels.indexOf(1);
+    assert.ok(Math.hypot(sources[lit * 8]! - 0.2, sources[lit * 8 + 2]! - 0.2) < 2 * CELL);
   } finally {
     world.destroy();
   }
