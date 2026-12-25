@@ -17,6 +17,7 @@ import { ahead, bearing, clear, distance, followRoute, wrap, type Position } fro
 import { beginWalk, FIRST_IDLE_DELAY, Idle, IDLE_DELAY, type Walk } from './traits.ts';
 
 const WARMUP_SECONDS = 2.5;
+const SETTLE_SECONDS = 6;
 
 /** Ease the head into a turn as well as out of it. Rates are in radians per second. */
 function turn(rate: number, error: number, limit: number, dt: number) {
@@ -61,6 +62,10 @@ function wander(
   walk.warmup = Math.min(1, walk.warmup + delta / WARMUP_SECONDS);
   const t = walk.warmup;
   const stride = t * t * (3 - 2 * t);
+  // Fresh from the fall, take in the room first and be slow to set out.
+  if (!walk.survey && !walk.focus?.stop)
+    walk.settled = Math.min(1, walk.settled + delta / SETTLE_SECONDS);
+  const settled = walk.settled * walk.settled * (3 - 2 * walk.settled);
   const lookDelta = delta * (0.12 + 0.88 * stride);
   if (plan.blueDoor && !walk.followingLight) {
     walk.followingLight = true;
@@ -68,7 +73,10 @@ function wander(
     walk.nextRoute = 0;
   }
   const startled = !!plan.blueDoor || fear > 0.51 || walk.flight > 0;
-  if (startled) walk.focus = undefined;
+  if (startled) {
+    walk.focus = undefined;
+    walk.survey = 0;
+  }
   const focus = startled
     ? undefined
     : lookAround(world, walk, eye, look.yaw, roll, direction, lookDelta);
@@ -118,8 +126,9 @@ function wander(
   if (!stop) {
     speed *= Math.max(0, Math.cos(wrap(heading - look.yaw) * 0.86));
   }
-  speed *= stride * Math.min(1, distance(eye, step) / 0.48);
-  walk.yawRate = turn(walk.yawRate, wrap(yaw - look.yaw), 1.65 + tension * 0.72, lookDelta);
+  speed *= stride * Math.max(run, 0.42 + 0.58 * settled) * Math.min(1, distance(eye, step) / 0.48);
+  const quick = (1.65 + tension * 0.72) * (0.55 + 0.45 * settled);
+  walk.yawRate = turn(walk.yawRate, wrap(yaw - look.yaw), quick, lookDelta);
   walk.pitchRate = turn(walk.pitchRate, pitch - look.pitch, 0.95, lookDelta);
   world.set(Guidance, {
     run,
@@ -232,10 +241,11 @@ export const updateActor = system((world) => {
         point: { x: SHAFT.center, y: SHAFT.ceiling - 0.035, z: CELL - 0.36 },
         stop: { x, z },
         side: -1,
-        duration: 3.8,
+        duration: 4.6,
         age: 0,
       };
-      idle.walk.nextLook = 5.8;
+      idle.walk.survey = 3;
+      idle.walk.settled = 0;
     }
     if (!world.has(Guidance)) world.add(Guidance);
   }

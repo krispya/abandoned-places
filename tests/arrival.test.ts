@@ -2,6 +2,7 @@
 import { strict as assert } from 'node:assert';
 import { test, type TestContext } from 'node:test';
 import { vec3 } from 'math';
+import { Idle } from '../src/actor/traits.ts';
 import { BANK_HIT, DARK, EXIT, IMPACT, SHAFT } from '../src/arrival/config.ts';
 import { Arrival } from '../src/arrival/traits.ts';
 import { IsActive, View } from '../src/camera/traits.ts';
@@ -176,6 +177,50 @@ await test('the actor recovers on the carpet and looks up at the split between c
   assert.equal(player.get(Gait)!.steps, 0);
   at(IMPACT + 21);
   assert.ok(player.get(Gait)!.steps > 0);
+});
+
+await test('left alone, the actor looks slowly round the first room and gathers pace on the way out', async (t) => {
+  const { world, player, at } = await opening(t);
+  world.get(Idle)!.seed = 47;
+  const place = () => {
+    const [x, , z] = player.get(Transform)!.position;
+    return { x, z };
+  };
+  let now = IMPACT + 5.2;
+  at(now);
+  const start = place();
+  const looks = new Set<object>();
+  let quickest = 0;
+  let last = player.get(Look)!.yaw;
+  while (world.get(Idle)!.walk!.settled === 0) {
+    assert.ok(now < 30, 'never set out');
+    at((now += 0.25));
+    const focus = world.get(Idle)!.walk!.focus;
+    if (focus?.subject) looks.add(focus);
+    const { yaw } = player.get(Look)!;
+    quickest = Math.max(quickest, Math.abs(yaw - last) / 0.25);
+    last = yaw;
+  }
+  assert.equal(looks.size, 3);
+  assert.ok(now > 18 && quickest < 1.35);
+  const { x, z } = place();
+  assert.ok(Math.hypot(x - start.x, z - start.z) < 1.5);
+
+  // The first steps are half as quick as those out of the door.
+  function pace() {
+    const from = place();
+    at((now += 1));
+    const to = place();
+    return Math.hypot(to.x - from.x, to.z - from.z);
+  }
+  const first = pace();
+  while (world.get(Idle)!.walk!.settled < 1) {
+    assert.ok(now < 60, 'never settled');
+    at((now += 0.25));
+  }
+  let best = 0;
+  for (let i = 0; i < 6; i++) best = Math.max(best, pace());
+  assert.ok(first > 0.05 && best > 2 * first);
 });
 
 await test('the player can look from the floor and stand early without walking mid-fall', async (t) => {

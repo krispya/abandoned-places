@@ -156,6 +156,47 @@ function notice(
   return { subject: best, point, stop, offset, duration, age: 0, side };
 }
 
+/** Turn on to the next thing in the room, always the same way round, with a slow step towards it. */
+function survey(
+  world: World,
+  walk: Walk,
+  eye: Position,
+  yaw: number,
+  roll: () => number
+): Focus | undefined {
+  let best: Subject | undefined;
+  let least = Infinity;
+  let angle = 0;
+  // Carry on the way the look back at the shaft went.
+  const side = -1;
+  world.query(R(Transform, Model), Self).each(({ position }, { id }, entity) => {
+    if (Math.abs(position.$0 - eye.x) > 9 || Math.abs(position.$2 - eye.z) > 9) return;
+    const subject = { entity, ...(subjects.get(id) ?? { height: 0.2, priority: 0.6 }) };
+    const p = target(subject)!;
+    const turn = side * wrap(bearing(eye, p) - yaw);
+    const cost = turn - 0.12 * subject.priority;
+    if (turn < 0.45 || cost >= least || distance(eye, p) < 1.2) return;
+    if (!visible(walk, eye, p, subject)) return;
+    least = cost;
+    angle = turn;
+    best = subject;
+  });
+  if (!best) return;
+  const point = target(best)!;
+  walk.seen.push(point);
+  const reach = Math.min(0.7, distance(eye, point) - 1.1) / distance(eye, point);
+  const step = { x: eye.x + reach * (point.x - eye.x), z: eye.z + reach * (point.z - eye.z) };
+  return {
+    subject: best,
+    point,
+    stop: clear(walk.probes, eye, step) ? step : eye,
+    offset: { yaw: 0, pitch: (roll() - 0.5) * 0.1 },
+    duration: 1.4 + 0.9 * angle + 0.9 * roll(),
+    age: 0,
+    side,
+  };
+}
+
 /** Follow a moving subject until the glance ends or something blocks it. */
 export function lookAround(
   world: World,
@@ -169,6 +210,12 @@ export function lookAround(
   // A slower opening look should leave the same pause before the next one.
   walk.lookTime += delta;
   const elapsed = walk.lookTime;
+  if (walk.survey && !walk.focus) {
+    walk.focus = survey(world, walk, eye, yaw, roll);
+    walk.survey = walk.focus ? walk.survey - 1 : 0;
+    walk.nextLook = elapsed + (walk.focus?.duration ?? 0) + 2.4;
+    walk.nextGlance = walk.nextLook + 4;
+  }
   if (elapsed >= walk.nextLook && !walk.focus) {
     walk.focus = notice(world, walk, eye, yaw, roll, direction, elapsed >= walk.nextGlance);
     // Let a new sight catch the eye between the less frequent looks down side aisles.
@@ -181,8 +228,13 @@ export function lookAround(
   const focus = walk.focus;
   if (!focus) return;
   focus.age += delta;
-  const point = focus.subject ? target(focus.subject) : focus.point;
-  if (point && focus.age < focus.duration && visible(walk, eye, point, focus.subject)) {
+  const { subject } = focus;
+  const gone = subject && !subject.entity.isAlive();
+  const point = subject && !gone ? target(subject)! : focus.point;
+  // The furniture is laid out again when the place past the office door changes in the dark.
+  // Taking in the first room, keep looking at the spot, where the same thing now stands.
+  const held = gone ? walk.settled < 1 : visible(walk, eye, point, subject);
+  if (held && focus.age < focus.duration) {
     focus.point = point;
     return focus;
   }

@@ -23,6 +23,10 @@ export function beginWalk(probes: Probes, here: Point, plan: Layout, first: bool
     nextRoute: 0,
     detourAfter: 0,
     warmup: first ? 0 : 1,
+    /** Things still to look at before leaving the room the walk starts in. */
+    survey: 0,
+    /** From 0, still finding their feet, to 1, at their usual pace. */
+    settled: 1,
     yawRate: 0,
     pitchRate: 0,
     pace: 1,
