@@ -151,6 +151,11 @@ const RELIGHT_PROOF_HI : f32 = 0.45;
 const RELIGHT_AGREE_LO : f32 = 0.5;
 const RELIGHT_AGREE_HI : f32 = 0.8;
 const RELIGHT_NOISE : f32 = 1.0;
+// Summed weight from which a tile can speak for itself. Stained wallpaper reads
+// 600 and up. A wire mesh reads under 300 and proves nothing by agreeing: its
+// wires drop in and out of the texels all together.
+const RELIGHT_HEARD_LO : f32 = 150.0;
+const RELIGHT_HEARD_HI : f32 = 500.0;
 // Stops too small to act on, and the most to act on.
 const RELIGHT_LO : f32 = 0.003;
 const RELIGHT_HI : f32 = 0.009;
@@ -263,6 +268,9 @@ fn readQuad(origin : vec2i, state : FrameState) -> Quad {
     least = mix(least, current, disocclusion);
     most = mix(most, current, disocclusion);
     between = mix(between, current, disocclusion);
+    // Past the edge every texel repeats the last one, which would read as the
+    // flattest wall there is and outvote the whole tile.
+    if (any(origin >= maxCoord)) { return quad; }
     quad.votes = relightVote(
         quad.sums.x, vec2f(min(min(current.x, current.y), min(current.z, current.w)), max(max(current.x, current.y), max(current.z, current.w))),
         dot(between, vec4f(1.0)), vec2f(min(min(least.x, least.y), min(least.z, least.w)), max(max(most.x, most.y), max(most.z, most.w))),
@@ -382,7 +390,8 @@ fn relightStops(mid : vec4f, coarse : vec4f, wide : vec4f) -> f32 {
     let stops = votes.x;
     let apart = smoothstep(RELIGHT_PROOF_LO, RELIGHT_PROOF_HI, votes.y / select(stops, 1.0, abs(stops) < 1.0e-4));
     let agreed = smoothstep(RELIGHT_AGREE_LO, RELIGHT_AGREE_HI, agreement) * heard;
-    return clamp(stops, -RELIGHT_MAX, RELIGHT_MAX) * max(apart, agreed) * smoothstep(RELIGHT_LO, RELIGHT_HI, abs(stops));
+    return clamp(stops, -RELIGHT_MAX, RELIGHT_MAX) * max(apart, agreed) *
+        smoothstep(RELIGHT_LO, RELIGHT_HI, abs(stops)) * smoothstep(RELIGHT_HEARD_LO, RELIGHT_HEARD_HI, wide.w);
 }
 
 @compute @workgroup_size(8, 8)
@@ -452,6 +461,14 @@ fn main(
     var votes3 = vec4f(0.0);
     for (var i = 0u; i < 16u; i++) {
         votes3 += tileVotes[(base3.y + (i >> 2u)) * 8u + base3.x + (i & 3u)];
+    }
+    // A tile that cannot speak for itself asks the 32×32 around it, which counts as
+    // one tile: four that prove nothing prove nothing together.
+    let heard = smoothstep(RELIGHT_HEARD_LO, RELIGHT_HEARD_HI, votes3.w);
+    if (heard < 1.0) {
+        var around = vec4f(0.0);
+        for (var i = 0u; i < 64u; i++) { around += tileVotes[i]; }
+        votes3 = mix(around * 0.25, votes3, heard);
     }
     let brighter = exp2(relightStops(votes1, votes2, votes3)) - 1.0;
 
