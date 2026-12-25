@@ -9,7 +9,7 @@ import { Model, ModelColliders } from '../level/traits.ts';
 import { RigidBody } from '../physics/traits.ts';
 import { Transform } from '../spatial/traits.ts';
 import type { Walk } from './traits.ts';
-import { bearing, clear, distance, wrap, type Point, type Position } from './route.ts';
+import { ahead, bearing, clear, distance, wrap, type Point, type Position } from './route.ts';
 
 type Subject = { entity: Entity; height: number; priority: number };
 export type Focus = {
@@ -91,6 +91,8 @@ function notice(
   glance: boolean
 ): Focus | undefined {
   const { probes, seen } = walk;
+  // Where they will be once they have slowed down for it.
+  const here = ahead(eye, walk.path, walk.run);
   let best: Subject | undefined;
   let most = -Infinity;
   function consider(subject: Subject, reach: number) {
@@ -143,15 +145,15 @@ function notice(
     return { subject: best, point, offset, duration, age: 0, side };
   }
   const offset = { yaw: -side * 0.2 * roll() ** 2, pitch };
-  const d = distance(eye, point);
-  const dx = (point.x - eye.x) / d,
-    dz = (point.z - eye.z) / d;
+  const d = distance(here, point);
+  const dx = (point.x - here.x) / d,
+    dz = (point.z - here.z) / d;
   const toward = Math.min(1.7, Math.max(0, d - 2.7 + interest));
-  let stop: Point = eye;
+  let stop: Point = here;
   const sidestep = side * (0.6 + 0.75 * roll());
   for (const aside of [sidestep, -sidestep, 0]) {
-    const p = { x: eye.x + dx * toward - dz * aside, z: eye.z + dz * toward + dx * aside };
-    if (clear(probes, eye, p) && visible(walk, { ...p, y: eye.y }, point, best)) {
+    const p = { x: here.x + dx * toward - dz * aside, z: here.z + dz * toward + dx * aside };
+    if (clear(probes, here, p) && visible(walk, { ...p, y: eye.y }, point, best)) {
       stop = p;
       break;
     }
@@ -253,7 +255,8 @@ function attend(
   }
   focus.point = point;
   focus.duration = 2 + 4 * interest;
-  focus.stop = rapt ? { x: eye.x, z: eye.z } : undefined;
+  // Out of a run they slow to a walk before they stand still.
+  focus.stop = rapt && walk.run < 0.15 ? { x: eye.x, z: eye.z } : undefined;
   walk.nextLook = walk.nextGlance = lookTime + 3;
 }
 
@@ -272,7 +275,9 @@ export function lookAround(
   const elapsed = walk.lookTime;
   attend(walk, eye, yaw, roll, direction);
   if (elapsed >= walk.nextLook && !walk.focus) {
-    walk.focus = notice(world, walk, eye, yaw, roll, direction, elapsed >= walk.nextGlance);
+    // Nobody looks down a side aisle at a run.
+    const glance = elapsed >= walk.nextGlance && walk.run < 0.3;
+    walk.focus = notice(world, walk, eye, yaw, roll, direction, glance);
     // Let a new sight catch the eye between the less frequent looks down side aisles.
     if (walk.focus) {
       const end = elapsed + walk.focus.duration;

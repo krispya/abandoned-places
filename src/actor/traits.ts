@@ -53,7 +53,15 @@ export function beginWalk(probes: Probes, here: Point, plan: Layout, first: bool
     alarm: 0,
     flight: 0,
     recover: 0,
+    /** How much they feel like running for its own sake, from 0 to 1. */
+    urge: 0,
+    /** Seconds left of doing so, and until they feel like it again. */
+    dash: 0,
+    rest: 6,
+    /** From a walk, 0, to a run, 1. */
     run: 0,
+    /** Out of breath, from 0 to 1. */
+    winded: 0,
   };
 }
 export type Walk = ReturnType<typeof beginWalk>;

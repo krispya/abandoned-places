@@ -15,6 +15,7 @@ import { lookAround } from './attention.ts';
 import { beginDaze, comeRound, SETTLE_SECONDS } from './daze.ts';
 import { moveHead } from './gaze.ts';
 import { ahead, bearing, clear, distance, followRoute, wrap, type Position } from './route.ts';
+import { run as chooseRun, stretchAhead } from './running.ts';
 import { beginWalk, FIRST_IDLE_DELAY, Idle, IDLE_DELAY, type Walk } from './traits.ts';
 
 const WARMUP_SECONDS = 2.5;
@@ -23,25 +24,6 @@ const WARMUP_SECONDS = 2.5;
 function turn(rate: number, error: number, limit: number, dt: number, settled: number) {
   const want = limit * Math.tanh(((1.5 + 2.5 * settled) * error) / limit);
   return rate + (want - rate) * (1 - Math.exp(-dt * (2.5 + 8.5 * settled)));
-}
-
-// A scare interrupts an inspection. Give it a beat before breaking into a run,
-// then wait for a straight stretch long enough to take two strides.
-function flight(walk: Walk, fear: number, canRun: boolean, delta: number, roll: () => number) {
-  walk.recover = Math.max(0, walk.recover - delta);
-  if (walk.flight > 0) {
-    walk.flight = fear < 0.32 ? 0 : Math.max(0, walk.flight - delta);
-    if (!walk.flight) walk.recover = 1.6 + 2.3 * roll();
-  } else if (!walk.recover) {
-    walk.alarm = Math.min(1, Math.max(0, walk.alarm + delta * (fear - 0.51) * 3));
-    if (walk.alarm === 1 && canRun) {
-      walk.flight = 3.1 + 2.5 * roll() + fear;
-      walk.alarm = 0;
-    }
-  }
-  const goal = walk.flight > 0 && canRun ? 1 : 0;
-  walk.run += (goal - walk.run) * (1 - Math.exp(-delta * (goal ? 3.2 : 7.5)));
-  return walk.run;
 }
 
 function wander(
@@ -86,7 +68,8 @@ function wander(
   followRoute(walk, plan, eye, look.yaw, mystery, roll, time);
 
   const step = stop ?? ahead(eye, walk.path, 0.68);
-  const aheadOfTurn = ahead(eye, walk.path, 2.2);
+  // Look further off at a run.
+  const aheadOfTurn = ahead(eye, walk.path, 2.2 + 2 * walk.run);
   const beyond =
     walk.path.length > 1 &&
     !walk.probes.visible([eye.x, eye.y, eye.z], [aheadOfTurn.x, eye.y, aheadOfTurn.z])
@@ -102,10 +85,16 @@ function wander(
     distance(eye, beyond) > 1.65 &&
     Math.cos(heading - look.yaw) > 0.83 &&
     Math.cos(heading - bearing(eye, beyond)) > 0.93;
-  const run = flight(
+  // They set off facing the way they are going, and may glance aside once they are.
+  const facing = walk.dash > 0 || Math.cos(heading - look.yaw) > 0.94;
+  const free =
+    facing && !stairs && !startled && !walk.shoving && walk.settled === 1 && walk.warmup === 1;
+  const run = chooseRun(
     walk,
-    fear,
+    direction,
+    startled,
     open && (fear > 0.51 || walk.flight > 0) && clear(walk.probes, eye, beyond, 1.12),
+    free ? stretchAhead(plan, eye, walk.path) : 0,
     delta,
     roll
   );
@@ -113,6 +102,7 @@ function wander(
   yaw += 0.3 * hesitate * Math.sin(elapsed * 3.4);
   let speed =
     walk.pace * (1 - 0.42 * tension + 0.04 * Math.sin(elapsed * 1.41)) * (1 - 0.48 * hesitate);
+  speed *= 1 - 0.2 * walk.winded;
   speed += (0.95 + 0.035 * Math.sin(elapsed * 2.1) - speed) * run;
 
   if (focus) {
@@ -124,7 +114,11 @@ function wander(
     pitch = elevation + (offset?.pitch ?? 0) + (elevation < -0.3 ? 0.13 : -0.11) * sweep;
     // Turn towards it before taking the first step across.
     if (focus.gait !== undefined) speed = focus.gait;
-    else speed *= stop ? 0.62 * Math.min(1, age / 0.55) : focus.subject ? 0.94 : 0.78;
+    else {
+      // A run takes a few steps to come out of.
+      const slower = stop ? 0.62 * Math.min(1, age / 0.55) : focus.subject ? 0.94 : 0.78;
+      speed *= slower + (1 - slower) * run;
+    }
   }
   if (!stop) {
     speed *= Math.max(0, Math.cos(wrap(heading - look.yaw) * 0.86));
@@ -149,8 +143,8 @@ function wander(
     yawed = walk.yawRate * lookDelta;
     pitched = walk.pitchRate * lookDelta;
   }
-  // Still breathing hard, less and less.
-  const winded = stride * (1 - settled);
+  // Still breathing hard after the fall or a run, less and less.
+  const winded = stride * Math.max(1 - settled, 0.8 * walk.winded * (1 - run));
   const sway = {
     yaw: winded * 0.006 * Math.sin(elapsed * 0.93),
     pitch: winded * (0.007 * Math.sin(elapsed * 2.5) + 0.004 * Math.sin(elapsed * 0.71)),
@@ -160,7 +154,9 @@ function wander(
   walk.sway = sway;
   // Until settled, every start, stop and change of direction comes on gradually.
   const { step: feet } = walk;
-  const follow = walk.settled < 1 ? 1 - Math.exp((-2.4 * delta) / (1 - walk.settled)) : 1;
+  // At a run the weight of the body carries them on.
+  const loose = Math.min(2.4 / (1 - walk.settled), 3.5 / run);
+  const follow = 1 - Math.exp(-delta * loose);
   feet.x += (-Math.sin(heading) * speed - feet.x) * follow;
   feet.z += (-Math.cos(heading) * speed - feet.z) * follow;
   world.set(Guidance, {

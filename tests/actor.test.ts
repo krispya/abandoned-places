@@ -10,10 +10,10 @@ import { modelId } from '../src/level/catalog.ts';
 import { FIRST_ATTEMPT } from '../src/level/config.ts';
 import { BoxCollider } from '../src/physics/traits.ts';
 import { playerActions } from '../src/player/actions.ts';
-import { CELL, cellKey } from '../src/level/layout.ts';
+import { CELL, cellKey, Edge } from '../src/level/layout.ts';
 import { DoorCycle, FloorPlan, Model, ModelColliders } from '../src/level/traits.ts';
 import { createPhysics } from '../src/physics/context.ts';
-import { LOOK_SENSITIVITY, WALK_SPEED } from '../src/player/config.ts';
+import { LOOK_SENSITIVITY, SPRINT_SPEED, WALK_SPEED } from '../src/player/config.ts';
 import { Gait, IsPlayer, Look } from '../src/player/traits.ts';
 import { runSchedule } from '../src/schedule.ts';
 import { Transform } from '../src/spatial/traits.ts';
@@ -181,6 +181,87 @@ await test('the actor watches a point of interest the more the director wants th
   assert.ok((await watch(1, true)).walked > 8);
 });
 
+await test('the actor runs where the way is long and clear, but not when tense or absorbed', async (t) => {
+  /** Wanders for two minutes under one direction and measures every run. */
+  async function wander(cue: Partial<Direction>) {
+    const { world, player, step } = await scene(t, 21);
+    world.set(Activity, { changed: true });
+    step(0);
+    for (let i = 0; i < IDLE_DELAY / 50; i++) step();
+    directorActions(world).direct({ fear: 0, ...cue });
+    const plan = world.get(FloorPlan)!;
+    let runs = 0,
+      top = 0,
+      doorway = 0,
+      last = 0,
+      jolt = 0;
+    for (let i = 0; i < 120 * 60; i++) {
+      const [ax, , az] = player.get(Transform)!.position;
+      const { dash } = world.get(Idle)!.walk!;
+      step(1000 / 60);
+      const [bx, , bz] = player.get(Transform)!.position;
+      const speed = Math.hypot(bx - ax, bz - az) * 60;
+      if (!dash && world.get(Idle)!.walk!.dash) runs++;
+      // The body hops a little up a stair, but nobody runs there.
+      if (world.get(Guidance)!.run) {
+        top = Math.max(top, speed);
+        jolt = Math.max(jolt, Math.abs(speed - last) * 60);
+      }
+      last = speed;
+      const a = [Math.floor(ax / CELL), Math.floor(az / CELL)] as const;
+      const b = [Math.floor(bx / CELL), Math.floor(bz / CELL)] as const;
+      const { east } = plan.at(Math.min(a[0], b[0]), a[1]);
+      const { north } = plan.at(b[0], Math.min(a[1], b[1]));
+      if ((a[0] !== b[0] && east === Edge.doorway) || (a[1] !== b[1] && north === Edge.doorway))
+        doorway = Math.max(doorway, speed);
+    }
+    return { runs, top, doorway, jolt };
+  }
+  const carefree = await wander({ tension: 0, interest: 0, mystery: 0 });
+  assert.ok(carefree.runs >= 3);
+  assert.ok(carefree.top > 1.7 * WALK_SPEED);
+  // They slow down for a doorway, and never start or stop with a jerk.
+  assert.ok(carefree.doorway > 0 && carefree.doorway < 1.45 * WALK_SPEED);
+  assert.ok(carefree.jolt < 12);
+  for (const cue of [{ tension: 0.5 }, { interest: 1 }]) {
+    const careful = await wander(cue);
+    assert.equal(careful.runs, 0);
+    assert.equal(careful.top, 0);
+  }
+});
+
+await test('something worth seeing brings a run to a stop within a few steps', async (t) => {
+  const { world, player, step } = await scene(t, 21);
+  const { direct } = directorActions(world);
+  world.set(Activity, { changed: true });
+  step(0);
+  for (let i = 0; i < IDLE_DELAY / 50; i++) step();
+  const calm = { tension: 0, interest: 0, mystery: 0, fear: 0 };
+  direct(calm);
+  for (let i = 0; i < 120 * 20 && world.get(Guidance)!.run < 0.95; i++) step();
+  assert.ok(world.get(Guidance)!.run >= 0.95);
+  const [x, y, z] = player.get(Transform)!.position;
+  const { yaw } = player.get(Look)!;
+  direct({
+    ...calm,
+    interest: 1,
+    point: { x: x - 4 * Math.sin(yaw), y: y + 1, z: z - 4 * Math.cos(yaw) },
+  });
+  let travelled = 0;
+  let before = [x, z] as const;
+  const speeds = Array.from({ length: 60 }, () => {
+    step();
+    const [px, , pz] = player.get(Transform)!.position;
+    const moved = Math.hypot(px - before[0], pz - before[1]);
+    travelled += moved;
+    before = [px, pz];
+    return moved / 0.05;
+  });
+  assert.ok(speeds[3]! > WALK_SPEED, 'it takes a moment to slow down');
+  assert.ok(travelled > 0.8 && travelled < 3);
+  assert.ok(Math.max(...speeds.slice(40)) < 0.05);
+});
+
 await test('a passing glance falls short of the subject and returns to the path mid-stride', async (t) => {
   const { world, player, step } = await scene(t, 9);
   const start = player.get(Transform)!.position[2];
@@ -230,7 +311,7 @@ await test('the idle actor studies a visible object, rounds corners and keeps fi
     const moved = Math.hypot(px - x, pz - z);
     assert.ok(Math.hypot(guide.x, guide.z) <= 1);
     // The controller can carry the feet a little further over the lip of a stair.
-    assert.ok(moved < (WALK_SPEED * frame) / 1000 + 0.05);
+    assert.ok(moved < (SPRINT_SPEED * frame) / 1000 + 0.05);
     travel += moved;
     x = px;
     z = pz;

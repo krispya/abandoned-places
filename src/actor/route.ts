@@ -216,7 +216,8 @@ export function followRoute(
   )
     path.shift();
   const blocked = walk.stalled > 2;
-  const nearEnd = !path.length || (path.length === 1 && distance(eye, path[0]!) < 2);
+  // At a run, look for the way on in time to keep going.
+  const nearEnd = !path.length || (path.length === 1 && distance(eye, path[0]!) < 2 + 3.5 * walk.run);
   const extend = nearEnd && elapsed >= walk.nextRoute;
   if (!blocked && !extend && walk.anteroom === plan.anteroom) return;
   walk.jammed = blocked && walk.shoving ? path[0] : undefined;

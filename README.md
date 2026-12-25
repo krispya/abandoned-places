@@ -36,6 +36,8 @@ Click, touch the screen, move or look to take over where they are. After you've 
 
 The director responds to the rooms and the lights. Tension slows the walk and sharpens turns. Interest draws the character closer to objects and holds their gaze. Mystery encourages detours and longer looks into adjoining spaces. Fear interrupts an inspection. If it persists, the actor can break into a run on clear ground, slow for corners and catch their breath. The repeating bare rooms build fear on their own.
 
+They also run for its own sake. In a large room or down a long hallway, with little to look at and nothing to worry about, the urge builds up and they jog for a few seconds. They ease off for corners, doorways and stairs, when they are out of breath, and when something catches their eye or the lights go. High tension, interest or mystery keeps them walking, so `game.direct({ tension: 0, interest: 0, mystery: 0 })` brings on more of it.
+
 The director can also pick out a point of interest. The more interest there is, the longer the actor watches it and the sooner they look back. Above 0.6 they stop for it, and at full interest they never look away. When a lamp or a heap of shopping carts starts to fall nearby, the director points to it until it has come down.
 
 During development, try a cue in the browser console while the character is exploring. Each value runs from 0 to 1. This cue raises tension and mystery for 12 seconds while interest follows the scene.
