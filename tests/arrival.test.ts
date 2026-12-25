@@ -48,10 +48,16 @@ function shaftFaces() {
   const layout = createMaze(47);
   const plan = { cells: [cellAt(layout, 0, 0)], ambient: new Float32Array(4) };
   const { vertices, indices, batches } = buildChunkMesh(0, 0, plan, () => 1, layout);
-  const lining = batches.find((b) => b.material === materialId('shaft'))!;
-  const points = Array.from(
-    indices.subarray(lining.firstIndex, lining.firstIndex + lining.indexCount),
-    (i) => vertices.slice(i * VERTEX_FLOATS, i * VERTEX_FLOATS + 3)
+  // The part too far up to see from the room is drawn on its own, and only on the way down.
+  const linings = batches.filter((b) => b.material === materialId('shaft'));
+  assert.deepEqual(
+    linings.map((b) => !!b.falling),
+    [true, false]
+  );
+  const points = linings.flatMap(({ firstIndex, indexCount }) =>
+    Array.from(indices.subarray(firstIndex, firstIndex + indexCount), (i) =>
+      vertices.slice(i * VERTEX_FLOATS, i * VERTEX_FLOATS + 3)
+    )
   );
   return { points, batches };
 }
@@ -128,19 +134,23 @@ await test('the slide has a clear way and a clear view down, and nothing shows t
   }
 });
 
-await test('it is black until the light appears, and the slide starts with it', async (t) => {
+await test('it is black until the light appears, and by then the slide is under way', async (t) => {
   const { world, at } = await opening(t);
   const wake = () => world.get(Dream)!.wake;
   const start = at(0);
   assert.equal(wake(), 0);
-  assert.ok(Math.abs(at(DARK) - start) < 1e-9);
+  assert.ok(at(DARK) < start - 2);
   assert.ok(wake() < 1e-9);
-  assert.ok(at(DARK + 0.2) < start && wake() > 0.1 && wake() < 0.5);
-  at(DARK + 0.9);
+  at(DARK + 0.2);
+  assert.ok(wake() > 0.1 && wake() < 0.5);
+  at(DARK + 0.7);
   assert.equal(wake(), 1);
+  // Far enough up for the hole to be a pinprick, and not so far that it is not drawn.
+  const [top, hole] = [ride(vec3.create(), 0), ride(vec3.create(), EXIT)];
+  assert.ok(vec3.distance(top, hole) > 40 && vec3.distance(top, hole) < 55);
 });
 
-await test('the slide is knocked from side to side, then drops out of the hole in one fall', async (t) => {
+await test('the slide is knocked about ever harder and faster, then drops out of the hole in one fall', async (t) => {
   const { world, camera, at } = await opening(t);
   at(DARK);
   // Head first, looking down a slope that drops further than it goes along.
@@ -153,15 +163,23 @@ await test('the slide is knocked from side to side, then drops out of the hole i
     const [from, to] = [ride(vec3.create(), age - 0.001), ride(vec3.create(), age + 0.001)];
     return { from, to, speed: vec3.scale(vec3.create(), vec3.subtract(to, to, from), 500) };
   }
-  assert.ok(KNOCKS.length >= 4 && KNOCKS.at(-1)!.at < EXIT);
-  for (const { at: time } of KNOCKS) {
+  assert.ok(KNOCKS.length >= 8 && KNOCKS.at(-1)!.at < EXIT);
+  let fastest = 0;
+  let hardest = 0;
+  for (const knock of KNOCKS) {
+    const { at: time, weight } = knock;
     const [before, after] = [moving(time - 0.002).speed, moving(time + 0.002).speed];
-    // Each knock takes some of the speed and changes the direction, and none of them stops it.
-    assert.ok(vec3.length(after) < vec3.length(before));
-    assert.ok(vec3.dot(after, slope) > 3 && vec3.distance(before, after) > 2);
+    // Each one is harder than the last, and there is more speed behind it.
+    const speed = vec3.dot(before, slope);
+    assert.ok(speed > fastest && weight > hardest);
+    [fastest, hardest] = [speed, weight];
+    // They change its direction and hardly slow it, until the last throws it out.
+    assert.ok(vec3.distance(before, after) > 1);
+    assert.ok(vec3.dot(after, slope) > (knock === KNOCKS.at(-1) ? 0.5 : 0.9) * speed);
     at(time);
     assert.ok(vec3.dot(ahead(), slope) > 0.8);
   }
+  assert.ok(fastest > 12);
   // From the last one down to the carpet nothing touches it.
   let [x, y] = [0, 0];
   for (let age = KNOCKS.at(-1)!.at + 0.05; age < IMPACT - 0.05; age += 0.05) {
@@ -171,7 +189,7 @@ await test('the slide is knocked from side to side, then drops out of the hole i
   }
   const lip = at(EXIT - 0.001);
   const office = at(EXIT + 0.001);
-  assert.ok(lip > SHAFT.ceiling && office < SHAFT.ceiling && lip - office < 0.05);
+  assert.ok(lip > SHAFT.ceiling && office < SHAFT.ceiling && lip - office < 0.06);
   assert.ok(Math.abs(camera.get(View)!.position[0] - SHAFT.center) < CUT.width / 2);
   assert.ok(!world.has(Guidance));
 });

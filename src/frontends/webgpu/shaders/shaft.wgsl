@@ -137,7 +137,7 @@ fn shaftLight(p: vec3f, normal: vec3f, metres: vec2f, scan: vec3f) -> vec3f {
     + shaftOpening(p, n, vec3f(SHAFT_CENTER, SHAFT_CEILING - 0.44, 2.32), vec3f(0.66, 0.42, 0.0), vec3f(0.0, 0.0, 1.0), 1.11);
   // Light goes back and forth between the sides on its way up, and thins out.
   let climbed = max(0.0, p.y - SHAFT_CEILING);
-  let passed = 0.16 / (1.0 + 0.008 * climbed * climbed) * (0.7 - 0.3 * n.y);
+  let passed = 0.16 / (1.0 + 0.008 * climbed * min(climbed, 10.0)) * (0.7 - 0.3 * n.y);
   let light = lit.x / (1.0 + 0.7 * lit.y) + 0.25 * lit.y + passed;
   // The air is full of plaster dust, brighter towards the light.
   let far = length(p - frame.cameraPos.xyz);

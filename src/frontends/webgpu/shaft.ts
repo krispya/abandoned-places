@@ -46,13 +46,13 @@ type Cut = {
   along: 'x' | 'z';
   /** Depth of the cavity between its two boards, or of the wall if it is solid. */
   depth: number;
-  build: 'studs' | 'lath' | 'solid';
+  build: 'studs' | 'lath' | 'solid' | 'board';
   /** How far the wall leans from square to the passage, along x and z. */
   tilt: readonly [number, number];
 };
 
 // The walls the passage was cut through, from the last to the first.
-export const CUTS: readonly Cut[] = [
+const CUTS: Cut[] = [
   { h: 2.5, along: 'z', depth: 0.11, build: 'studs', tilt: [0.16, 0.05] },
   { h: 3.75, along: 'x', depth: 0.09, build: 'lath', tilt: [-0.12, 0.1] },
   { h: 5.15, along: 'z', depth: 0.11, build: 'studs', tilt: [0.08, -0.14] },
@@ -66,7 +66,8 @@ export const CUTS: readonly Cut[] = [
   { h: 15.0, along: 'x', depth: 0.09, build: 'lath', tilt: [0.08, 0.1] },
   { h: 16.1, along: 'z', depth: 0.11, build: 'studs', tilt: [-0.14, -0.06] },
 ];
-const TOP = 18;
+const NEAR = CUTS.length;
+const TOP = SHAFT.length;
 /** Over this much of it the passage folds from the hole in the ceiling to its slant. */
 const FOLD = 1.05;
 /** Where it has opened out from the hole to its full size. */
@@ -81,6 +82,18 @@ function hash(i: number) {
   return x - Math.floor(x);
 }
 const mix = (a: number, b: number, t: number) => a + (b - a) * t;
+
+// Further up they go by in the dark, and too fast to look into.
+for (let h = 17.5; h < TOP - 1.5; h += 1.2 + 0.7 * hash(h)) {
+  const build = hash(h + 3) < 0.3 ? 'solid' : 'board';
+  CUTS.push({
+    h,
+    along: 'x',
+    depth: build === 'solid' ? 0.2 : BOARD,
+    build,
+    tilt: [0.32 * (hash(h + 1) - 0.5), 0.32 * (hash(h + 2) - 0.5)],
+  });
+}
 
 /**
  * The passage is worked out standing straight up from the ceiling, then leaned over. It turns
@@ -147,6 +160,7 @@ function crossing(ring: readonly Point[], along: 'x' | 'z', at: number) {
 /**
  * A corridor that goes the wrong way: down, at a steep slant, floor and ceiling and all. It was cut
  * through every wall it met, and at the end it breaks out through the corner of the office.
+ * Returns how many of its indices, the first ones, are for the part too far up to see from there.
  */
 export function buildShaft(polygon: Polygon, surface: (name: MaterialName) => Surface, wall: number) {
   // Only one side of a face is drawn: the one that can be seen from `from`, or without it the one
@@ -355,7 +369,9 @@ export function buildShaft(polygon: Polygon, surface: (name: MaterialName) => Su
 
   /** The floor, the ceiling and the two walls of the passage, from one cut to the next. */
   function lining(bottom: readonly number[], top: readonly number[]) {
-    const rows = Math.max(3, Math.round((top[0]! - bottom[0]!) / 0.26));
+    const rows = Math.max(3, Math.round((top[0]! - bottom[0]!) / (bottom[0]! < 17 ? 0.26 : 0.5)));
+    // Start again every so often on the way up, or it would run on into the next band.
+    const shift = 24 * Math.floor(bottom[0]! / 24);
     const { vertices, group, tile } = surface('shaft');
     const at = (i: number, k: number): Vector => {
       const n = (i + N) % N;
@@ -395,7 +411,7 @@ export function buildShaft(polygon: Polygon, surface: (name: MaterialName) => Su
               ? Math.hypot(p[0] - from[0], p[2] - from[2])
               : p[2] - (a[2] + b[2]) / 2;
           vertices.push(...lean(p), n[0] * open, n[1] * open, n[2] * open);
-          vertices.push((p[1] + kind * BAND) / tile, v / tile);
+          vertices.push((p[1] - shift + kind * BAND) / tile, v / tile);
         }
       }
       for (let k = 0; k < rows; k++)
@@ -466,9 +482,12 @@ export function buildShaft(polygon: Polygon, surface: (name: MaterialName) => Su
       );
     const down = (by: number) => top.map((h) => h - by);
     const first = broken(1);
-    const thick = cut.build === 'solid' ? cut.depth : cut.depth + 2 * BOARD;
+    const whole = cut.build === 'solid' || cut.build === 'board';
+    const thick = whole ? cut.depth : cut.depth + 2 * BOARD;
     const above = torn(top, 1, 11);
     const below = torn(down(thick), -1, 23);
+    // In the dark further up, the pale torn edges are nearly all there is to see.
+    const pale = cut.h < 17 ? 1 : 2.2;
     const at = (heights: readonly number[]) => heights.map((h, i) => sideAt(h, i));
 
     band(
@@ -477,24 +496,26 @@ export function buildShaft(polygon: Polygon, surface: (name: MaterialName) => Su
       above,
       grow(outline, () => -0.002),
       top,
-      [1, 1]
+      [1, pale]
     );
-    band(Kind.board, outline, top, first, top, [1, 1], 'above');
-    if (cut.build === 'solid') {
+    band(Kind.board, outline, top, first, top, [pale, pale], 'above');
+    if (whole) {
+      const kind = cut.build === 'solid' ? Kind.concrete : Kind.plaster;
+      const layers = cut.h < 17 ? 4 : 1;
       let upper = first;
-      for (let k = 0; k < 4; k++) {
+      for (let k = 0; k < layers; k++) {
         const lower = broken(20 + k * 91, 0.11);
         band(
-          Kind.concrete,
+          kind,
           upper,
-          down((k * cut.depth) / 4),
+          down((k * cut.depth) / layers),
           lower,
-          down(((k + 1) * cut.depth) / 4),
-          [1, 1]
+          down(((k + 1) * cut.depth) / layers),
+          [pale, pale]
         );
         upper = lower;
       }
-      band(Kind.concrete, upper, down(thick), outline, down(thick), [0.8, 0.8], 'below');
+      band(kind, upper, down(thick), outline, down(thick), [0.8, 0.8], 'below');
     } else {
       const [inside, floor] = [down(BOARD), down(BOARD + cut.depth)];
       const under = broken(3);
@@ -579,6 +600,7 @@ export function buildShaft(polygon: Polygon, surface: (name: MaterialName) => Su
   // From the top down, so that on the way past each length hides the ones still to come
   // before anything is spent on them.
   let from = Array.from({ length: N }, () => TOP);
+  let far = 0;
   const lid = Array.from({ length: N }, (_, i) => sideAt(TOP, i));
   const [x, , z] = centreOf(lid, 0);
   band(
@@ -594,6 +616,7 @@ export function buildShaft(polygon: Polygon, surface: (name: MaterialName) => Su
     const { above, below } = through(CUTS[n]!, 11 + n * 7);
     lining(above, from);
     from = below;
+    if (n === NEAR) far = surface('shaft').group.length;
   }
   lining(
     Array.from({ length: N }, () => TILE),
@@ -603,6 +626,7 @@ export function buildShaft(polygon: Polygon, surface: (name: MaterialName) => Su
   // The hole itself is square to the room.
   place = (p) => p;
   buildMouth({ polygon, sheet, timber, strip }, wall, outline);
+  return far;
 }
 
 type Tools = {

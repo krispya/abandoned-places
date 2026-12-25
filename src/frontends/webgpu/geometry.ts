@@ -30,7 +30,13 @@ const TRIM_DEPTH = 0.012;
 // A corner pillar with its trim extends furthest beyond the chunk boundary.
 export const CHUNK_OVERHANG = HALL_COLUMN + 0.22;
 
-export type Batch = { material: number; firstIndex: number; indexCount: number };
+export type Batch = {
+  material: number;
+  firstIndex: number;
+  indexCount: number;
+  /** Only in sight on the way down into the first room. */
+  falling?: boolean;
+};
 
 /** Each cell owns its east and north edges. UVs stay continuous across chunk boundaries. */
 export function buildChunkMesh(
@@ -44,6 +50,8 @@ export function buildChunkMesh(
   const walls: Wall[] = [];
   const groups = new Map<number, number[]>();
   let folded: [number, number] | undefined;
+  /** How many of the shaft's indices are for the part that cannot be seen from the room. */
+  let above = 0;
   function surface(name: MaterialName) {
     const id = materialId(name);
     const group = groups.get(id) ?? [];
@@ -265,7 +273,7 @@ export function buildChunkMesh(
       for (const sign of [-1, 1]) side(sign * (width + jamb), jamb);
       wallSection(paper, x, z, width, t, Sides.north | Sides.south, base, drop);
       face(paper, [x, (height + base) / 2, z + t], 2, 1, width, (height - base) / 2);
-      buildShaft(polygon, surface, z - t);
+      above = buildShaft(polygon, surface, z - t);
     } else if (edge === Edge.wall) side(0, half + t);
     else {
       // The casing hides the end of the trim. Only the frame has faces
@@ -515,8 +523,14 @@ export function buildChunkMesh(
   const batches: Batch[] = [];
   const indices: number[] = [];
   for (const [material, group] of groups) {
-    batches.push({ material, firstIndex: indices.length, indexCount: group.length });
-    indices.push(...group);
+    let firstIndex = indices.length;
+    // Not all in one call. Safari takes no more than 65536 arguments.
+    for (const index of group) indices.push(index);
+    if (material === materialId('shaft') && above) {
+      batches.push({ material, firstIndex, indexCount: above, falling: true });
+      firstIndex += above;
+    }
+    batches.push({ material, firstIndex, indexCount: indices.length - firstIndex });
   }
   return { vertices: new Float32Array(vertices), indices: new Uint32Array(indices), batches, walls };
 }

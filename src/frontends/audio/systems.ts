@@ -1,6 +1,6 @@
 import { Global, R, Self, system } from 'koota';
 import { vec3 } from 'math';
-import { EXIT, IMPACT, KNOCKS } from '../../arrival/ride.ts';
+import { IMPACT, KNOCKS, rush } from '../../arrival/ride.ts';
 import { Arrival } from '../../arrival/traits.ts';
 import { IsActive, View } from '../../camera/traits.ts';
 import { Dream } from '../../dream/traits.ts';
@@ -181,13 +181,11 @@ export const updateRoom = system((world) => {
       wind = 0.09 * Math.max(0, 1 - Math.hypot(dx, dz) / 5) * breath;
     }
     const age = world.get(Arrival)?.age;
-    const rush =
-      age === undefined
-        ? 0
-        : Math.min(1, age / (EXIT - 0.36)) ** 2 * Math.max(0, Math.min(1, (EXIT - age) / 0.36));
-    rig.wind.gain.setTargetAtTime(wind + 1.1 * rush, now, age === undefined ? 0.65 : 0.046);
+    // The air is already going past in the dark, and rises with the speed.
+    const air = age === undefined || age >= IMPACT ? 0 : 0.25 + 0.75 * rush(age);
+    rig.wind.gain.setTargetAtTime(wind + 1.1 * air, now, age === undefined ? 0.65 : 0.046);
     rig.draft.gain.setTargetAtTime(
-      0.075 + (age === undefined ? (breath - 1) * 0.38 : 0.5 * rush),
+      0.075 + (age === undefined ? (breath - 1) * 0.38 : 0.5 * air),
       now,
       age === undefined ? 0.45 : 0.12
     );

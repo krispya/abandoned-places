@@ -2,7 +2,7 @@
 
 [Play Abandoned Places](https://krispya.github.io/abandoned-places/) in a browser with WebGPU, on a computer or a phone.
 
-You begin in the dark. A light appears far below and you slide towards it, head first down an office corridor that was built at a steep slant. It knocks you from side to side, then throws you out through the ceiling of an office. Click or tap on the way down to hear the air rush past, the knocks and the landing. Once you hit the carpet, look around or hold a movement control to get up sooner.
+You begin in the dark, already sliding. A pinprick of light far below opens up as you race towards it, head first down an office corridor that was built at a steep slant. It knocks you about harder and harder, then throws you out through the ceiling of an office. Click or tap on the way down to hear the air rush past, the knocks and the landing. Once you hit the carpet, look around or hold a movement control to get up sooner.
 
 Click to take control. Move with WASD or the arrow keys, look with the mouse, and hold Shift to sprint. Press Escape to release the mouse.
 

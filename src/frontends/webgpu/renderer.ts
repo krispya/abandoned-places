@@ -1,6 +1,7 @@
 import type { UpscalerCore } from '../../../vendor/upscaler/index.ts';
 import { R, Self, type Entity, type World } from 'koota';
 import { vec3, type Mat4, type Vec3 } from 'math';
+import { Arrival } from '../../arrival/traits.ts';
 import { IsActive, View } from '../../camera/traits.ts';
 import { ENTRY, openFraction, thresholdPosition, YELLOW } from '../../level/bedroom.ts';
 import { Dream } from '../../dream/traits.ts';
@@ -1236,11 +1237,13 @@ export function drawFrame(renderer: RendererContext, world: World) {
   });
   pass.setBindGroup(0, renderer.frameBindGroup);
   pass.setPipeline(pipelines.static);
+  const falling = world.has(Arrival);
   for (const mesh of nearby) {
     if (!visibleChunk(mesh)) continue;
     pass.setVertexBuffer(0, mesh.vertexBuffer);
     pass.setIndexBuffer(mesh.indexBuffer, 'uint32');
     for (const batch of mesh.batches) {
+      if (batch.falling && !falling) continue;
       if (batch.material === SHAFT) pass.setPipeline(pipelines.shaft);
       pass.setBindGroup(1, renderer.materials[batch.material]!.bindGroup);
       pass.drawIndexed(batch.indexCount, 1, batch.firstIndex);

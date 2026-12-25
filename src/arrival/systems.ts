@@ -6,7 +6,7 @@ import { MoveInput } from '../input/traits.ts';
 import { IsPlayer, Look } from '../player/traits.ts';
 import { Time } from '../time/traits.ts';
 import { DARK, SHAFT } from './config.ts';
-import { EXIT, IMPACT, ride, tumble } from './ride.ts';
+import { EXIT, IMPACT, ride, rush, tumble } from './ride.ts';
 import { Arrival } from './traits.ts';
 
 function ease(start: number, end: number, t: number) {
@@ -54,7 +54,7 @@ export const frameArrival = system((world) => {
   const hit = age - IMPACT;
   const wake = 1 - ease(-0.02, 0.065, hit) * (1 - ease(0.21, 0.87, hit));
   // Nothing at first. Then the light at the bottom, and the sides as the eye finds them.
-  const light = Math.min(1, Math.max(0, (age - DARK) / 0.8));
+  const light = Math.min(1, Math.max(0, (age - DARK) / 0.6));
   world.set(Dream, { wake: wake * light });
 
   const impact = Math.max(0, hit);
@@ -80,7 +80,9 @@ export const frameArrival = system((world) => {
   roll += 0.008 * winded * Math.sin(2.5 * age - 0.8) + 0.015 * shaky * Math.sin(1.9 * age + 0.6);
   // The light grows on the way down, then the eye adjusts as the room comes into view.
   const flare = 1 - ease(EXIT - 0.96, EXIT + 0.09, age);
-  world.set(Dream, { breath: world.get(Dream)!.breath * (1 + 9 * flare) });
+  // From the top it has to get through forty metres of haze to be seen at all.
+  const away = Math.min(1, Math.max(0, (EXIT - age) / (EXIT - DARK)));
+  world.set(Dream, { breath: world.get(Dream)!.breath * (1 + 9 * flare + 70 * away ** 3) });
   quat.setAxisAngle(rotation, [0, 1, 0], yaw);
   quat.rotateX(rotation, rotation, pitch);
   quat.rotateZ(rotation, rotation, roll);
@@ -96,6 +98,8 @@ export const frameArrival = system((world) => {
     quat.slerp(rotation, sliding, rotation, thrown);
   }
   world.query(ShakenShot, IsActive).each((shot) => {
+    // The faster it goes, the wider the view.
+    shot.fov += 16 * rush(age);
     vec3.lerp(shot.position, position, shot.position, ease(0.43, 1, rise));
     quat.slerp(shot.quaternion, rotation, shot.quaternion, ease(0.48, 1, rise));
   });
